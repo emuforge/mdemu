@@ -1,11 +1,12 @@
 //! mdemu's standalone mode. The app is forge's: this says what the Mega Drive is, and joins its
-//! core to it.
+//! core to it, with forge's reader of discs for the Mega CD.
 #![forbid(unsafe_code)]
 
 use std::process::ExitCode;
 
 use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Setting, Values};
-use mdemu_core::{ControllerKind, FrameSize, MegaDrive, Pad, Region, Settings};
+use forge_disc::TrackKind;
+use mdemu_core::{ControllerKind, DiscTrack, FrameSize, MegaDrive, Pad, Region, SECTOR, Settings};
 
 const fn button(name: &'static str, pad: &'static str) -> Button {
     Button { name, pad }
@@ -85,26 +86,81 @@ fn pad(held: u16) -> Pad {
     Pad { up, down, left, right, a, b, c, x, y, z, start, mode }
 }
 
+fn console_settings(settings: &[i32]) -> Settings {
+    Settings {
+        region: match settings[REGION] {
+            1 => Some(Region::Americas),
+            2 => Some(Region::Japan),
+            3 => Some(Region::Europe),
+            _ => None,
+        },
+        controllers: controllers(settings[CONTROLLERS]),
+        ..Settings::default()
+    }
+}
+
+/// A disc for the core, which reads no files.
+struct Disc(forge_disc::Disc);
+
+impl mdemu_core::Disc for Disc {
+    fn tracks(&self) -> Vec<DiscTrack> {
+        let track = |track: &forge_disc::Track| DiscTrack {
+            number: track.number,
+            audio: track.kind == TrackKind::Audio,
+            pause: track.pause,
+            start: track.start,
+            end: track.end,
+        };
+        self.0.tracks().iter().map(track).collect()
+    }
+
+    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        let read = self.0.read(sector, bytes);
+        if let Err(e) = &read {
+            log::warn!(target: "disc", "cannot read sector {sector}: {e}");
+        }
+        read.is_ok()
+    }
+}
+
+/// What tells a disc from others, from any kind of image: where its tracks are, and the data of its
+/// first 16 sectors, which have its header and its first programs.
+fn disc_data(disc: &mut dyn mdemu_core::Disc) -> Vec<u8> {
+    let mut data = Vec::new();
+    for track in disc.tracks() {
+        data.extend([track.number, track.audio.into()]);
+        for place in [track.pause, track.start, track.end] {
+            data.extend(place.to_be_bytes());
+        }
+    }
+    let mut sector = [0; SECTOR];
+    for at in 0..16 {
+        if disc.read(at, &mut sector) {
+            data.extend(&sector[16..][..2048]);
+        }
+    }
+    data
+}
+
 struct Game {
     console: MegaDrive,
-    /// The cartridge's data, without what a copier added.
+    /// What its id is made from: a cartridge's data, without what a copier added, or what
+    /// [`disc_data`] gives.
     data: Vec<u8>,
 }
 
 impl Game {
     fn load(game: &[u8], settings: &[i32]) -> Result<Self, String> {
-        let settings = Settings {
-            region: match settings[REGION] {
-                1 => Some(Region::Americas),
-                2 => Some(Region::Japan),
-                3 => Some(Region::Europe),
-                _ => None,
-            },
-            controllers: controllers(settings[CONTROLLERS]),
-            ..Settings::default()
-        };
-        let console = MegaDrive::load(game, None, &settings).map_err(|e| e.to_string())?;
+        let console = MegaDrive::load(game, None, &console_settings(settings));
+        let console = console.map_err(|e| e.to_string())?;
         Ok(Self { console, data: mdemu_core::cartridge_data(game) })
+    }
+
+    fn load_disc(disc: forge_disc::Disc, settings: &[i32]) -> Result<Self, String> {
+        let mut disc = Box::new(Disc(disc));
+        let data = disc_data(&mut *disc);
+        let console = MegaDrive::load_disc(disc, None, &console_settings(settings));
+        Ok(Self { console: console.map_err(|e| e.to_string())?, data })
     }
 }
 
@@ -175,7 +231,9 @@ impl Console for Game {
 }
 
 fn main() -> ExitCode {
-    standalone::main(&MDEMU)
+    standalone::main_with_discs(&MDEMU, |disc, settings| {
+        Ok(Box::new(Game::load_disc(disc, settings)?))
+    })
 }
 
 #[cfg(test)]
@@ -188,6 +246,24 @@ mod tests {
         assert_eq!(shape(320, 224), 320.0 / 224.0);
         assert_eq!(shape(320, 448), 320.0 / 224.0);
         assert!((shape(1293, 224) / shape(320, 224) - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn a_disc_is_told_from_others_by_its_tracks_and_its_first_sectors() {
+        struct Made(u32, u8);
+        impl mdemu_core::Disc for Made {
+            fn tracks(&self) -> Vec<DiscTrack> {
+                vec![DiscTrack { number: 1, audio: false, pause: 0, start: 0, end: self.0 }]
+            }
+            fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+                bytes.fill(if sector == 15 { self.1 } else { 0 });
+                true
+            }
+        }
+        let data = |end, last| disc_data(&mut Made(end, last));
+        assert_eq!(data(100, 1), data(100, 1));
+        assert_ne!(data(100, 1), data(101, 1));
+        assert_ne!(data(100, 1), data(100, 2));
     }
 
     #[test]

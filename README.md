@@ -4,7 +4,7 @@
 
 A Mega Drive / Genesis emulator core in Rust, part of [emuforge](https://emuforge.org).
 Mega Drive and 32X games run. The Mega CD comes next (with CUE/BIN and CHD images): its
-hardware is there, and its BIOS, which is our own, is started. The app cannot open discs yet.
+hardware is there, and its BIOS, which is our own, is started. Space Ace (USA) starts with it.
 Then comes it and the 32X together. A game is all you need: mdemu never requires a BIOS or a
 boot ROM.
 
