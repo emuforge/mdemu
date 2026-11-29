@@ -27,6 +27,8 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   the 32X's boot ROMs in its repository. They are not covered by its license, and
   are never copied. Our own replacements
   [are part of the work](https://github.com/emuforge/harness/blob/main/guides/porting.md#what-the-console-itself-runs).
+  The Mega CD's is 68000 code in `crates/mdemu-core/src/mega_cd/boot/`. After a change, run
+  `tools/boot.sh`, and commit what it makes too.
 
 ## Code
 

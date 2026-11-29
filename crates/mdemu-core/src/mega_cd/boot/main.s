@@ -1,0 +1,207 @@
+| What the console runs when there is a Mega CD, from address 0: our own code. boot.rs says what
+| it rests on. tools/boot.sh assembles it.
+
+        .equ    STACK, 0xFFFD00
+        .equ    PROGRAM, 0xFF0000       | Where the game's program for the console goes
+        .equ    JUMPS, 0xFFFD00         | The table of jumps that games change
+        .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
+        .equ    LOADED, SUB_MEMORY + 0x10000
+        .equ    SUB_PROGRAM, SUB_MEMORY + 0x6000
+
+        .equ    VDP_DATA, 0xC00000
+        .equ    VDP_CONTROL, 0xC00004
+        .equ    INTERRUPT_SUB, 0xA12000
+        .equ    CONTROL_SUB, 0xA12001
+        .equ    MEMORY_MODE, 0xA12002
+        .equ    LINE_VECTOR, 0xA12006
+        .equ    MAIN_FLAG, 0xA1200E
+        .equ    SUB_FLAG, 0xA1200F
+
+        .text
+        .org    0
+        .long   STACK, start
+        .set    n, 2
+        .rept   64 - 2
+        .if     n == 26
+        .long   0xFFFD12                | Level 2
+        .elseif n == 28
+        .long   0xFFFD0C                | Not read, as a register has the lower half
+        .elseif n == 30
+        .long   0xFFFD06                | The picture interrupt
+        .elseif n >= 32 && n < 48
+        .long   0xFFFD18 + 6 * (n - 32) | TRAP 0 to 15, which go back when a game does not change them
+        .else
+        .long   stops + 2 * n
+        .endif
+        .set    n, n + 1
+        .endr
+
+        | What games call, from $280 on. None of them does anything yet
+        .org    0x280
+        .rept   (0x400 - 0x280) / 4
+        bra.w   nothing
+        .endr
+
+        .org    0x400
+start:
+        move.w  #0x2700, %sr
+        move.b  0xA10001, %d0           | Later consoles want this first
+        and.b   #0x0F, %d0
+        beq     1f
+        move.l  #0x53454741, 0xA14000   | SEGA
+1:      moveq   #0x40, %d0              | TH goes out at all three ports, which games rely on
+        move.b  %d0, 0xA10009
+        move.b  %d0, 0xA1000B
+        move.b  %d0, 0xA1000D
+        tst.w   VDP_CONTROL
+        lea     VDP_CONTROL, %a1
+        lea     vdp_registers(%pc), %a0
+        move.w  #0x8000, %d0
+        moveq   #19 - 1, %d1
+1:      move.b  (%a0)+, %d0
+        move.w  %d0, (%a1)
+        add.w   #0x100, %d0
+        dbra    %d1, 1b
+
+        lea     VDP_DATA, %a0
+        moveq   #0, %d0
+        move.l  #0x40000000, (%a1)      | Its memory
+        move.w  #0x10000 / 4 - 1, %d1
+1:      move.l  %d0, (%a0)
+        dbra    %d1, 1b
+        move.l  #0xC0000000, (%a1)      | Its colours
+        moveq   #128 / 4 - 1, %d1
+1:      move.l  %d0, (%a0)
+        dbra    %d1, 1b
+        move.l  #0x40000010, (%a1)      | Its vertical scrolling
+        moveq   #80 / 4 - 1, %d1
+1:      move.l  %d0, (%a0)
+        dbra    %d1, 1b
+
+        lea     0xFF0000, %a0
+        move.w  #0x10000 / 4 - 1, %d1
+1:      move.l  %d0, (%a0)+
+        dbra    %d1, 1b
+
+        | The jumps: errors stop, and interrupts do what they do here
+        lea     JUMPS, %a0
+        moveq   #32 - 1, %d1
+1:      move.w  #0x4EF9, (%a0)+
+        move.l  #return_from_exception, (%a0)+
+        dbra    %d1, 1b
+        move.l  #picture, JUMPS + 0x06 + 2
+        move.l  #nothing, JUMPS + 0xA8 + 2
+        move.w  #0xFD0C, LINE_VECTOR
+
+        | The sub CPU's code, while it is held
+        move.b  #2, CONTROL_SUB
+1:      btst    #1, CONTROL_SUB
+        beq     1b
+        move.w  #0, MEMORY_MODE         | Bank 0, with nothing protected
+        lea     sub_code, %a0
+        lea     SUB_MEMORY, %a1
+        move.w  #(sub_code_end - sub_code) / 2 - 1, %d1
+1:      move.w  (%a0)+, (%a1)+
+        dbra    %d1, 1b
+        move.b  #0, MAIN_FLAG
+        move.b  #0, CONTROL_SUB         | It starts from its vectors
+        moveq   #100, %d1
+1:      dbra    %d1, 1b
+        move.b  #1, CONTROL_SUB
+
+1:      cmp.b   #1, SUB_FLAG            | The disc's first sectors are there
+        bne     1b
+        move.b  #3, CONTROL_SUB
+1:      btst    #1, CONTROL_SUB
+        beq     1b
+
+        | This program, with what is before it from $200 on
+        lea     LOADED, %a0
+        move.l  0x30(%a0), %d1
+        add.l   0x34(%a0), %d1
+        sub.l   #0x200, %d1
+        bls     stop
+        cmp.l   #0x7E00, %d1            | No more than there is
+        bls     1f
+        move.l  #0x7E00, %d1
+1:      addq.l  #1, %d1
+        lsr.l   #1, %d1
+        subq.l  #1, %d1
+        lea     0x200(%a0), %a2
+        lea     PROGRAM, %a1
+1:      move.w  (%a2)+, (%a1)+
+        dbra    %d1, 1b
+
+        | And the sub CPU's
+        move.l  0x40(%a0), %d0
+        cmp.l   #0x8000, %d0
+        bcc     stop
+        move.l  0x44(%a0), %d1
+        move.l  #0x8000, %d2
+        sub.l   %d0, %d2
+        cmp.l   %d2, %d1
+        bls     1f
+        move.l  %d2, %d1
+1:      addq.l  #1, %d1
+        lsr.l   #1, %d1
+        beq     stop
+        subq.l  #1, %d1
+        lea     (%a0, %d0.l), %a2
+        lea     SUB_PROGRAM, %a1
+1:      move.w  (%a2)+, (%a1)+
+        dbra    %d1, 1b
+
+        move.b  #1, MAIN_FLAG
+        move.b  #1, CONTROL_SUB
+1:      tst.b   SUB_FLAG                | It has its entries
+        bne     1b
+        move.b  #0, MAIN_FLAG
+
+        moveq   #0, %d0
+        moveq   #0, %d1
+        moveq   #0, %d2
+        moveq   #0, %d3
+        moveq   #0, %d4
+        moveq   #0, %d5
+        moveq   #0, %d6
+        moveq   #0, %d7
+        move.l  %d0, %a0
+        move.l  %d0, %a1
+        move.l  %d0, %a2
+        move.l  %d0, %a3
+        move.l  %d0, %a4
+        move.l  %d0, %a5
+        move.l  %d0, %a6
+        jmp     PROGRAM
+
+stop:   bra     stop
+
+| Each exception that is not handled stops at its own place, which says which one it was
+stops:  .rept   64
+        bra.s   .
+        .endr
+
+nothing:
+        rts
+
+return_from_exception:
+        rte
+
+| The picture interrupt, which the sub CPU gets too
+picture:
+        movem.l %d0-%d7/%a0-%a6, -(%sp)
+        move.b  #1, INTERRUPT_SUB
+        jsr     JUMPS + 0xA8
+        movem.l (%sp)+, %d0-%d7/%a0-%a6
+        rte
+
+vdp_registers:
+        .byte   0x04, 0x64, 0x30, 0x2C, 0x07, 0x5C, 0x00, 0x00, 0x00, 0x00
+        .byte   0xFF, 0x00, 0x81, 0x2E, 0x00, 0x02, 0x01, 0x00, 0x00
+        .balign 2
+
+        .org    0x1000
+sub_code:
+        .incbin "sub.bin"
+        .balign 2
+sub_code_end:

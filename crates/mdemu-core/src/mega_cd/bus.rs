@@ -206,7 +206,7 @@ impl Bus {
             match address & 0x1FFFE {
                 0x70 => 0xFFFF,
                 0x72 => self.registers.h_interrupt_vector,
-                address => boot::MAIN.get((address >> 1) as usize).copied().unwrap_or(0),
+                address => boot::read(address),
             }
         };
         if WORD { word } else { word.be_byte(address & 1).into() }

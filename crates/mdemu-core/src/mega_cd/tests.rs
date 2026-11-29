@@ -243,6 +243,72 @@ fn a_state_goes_on_the_same_and_is_only_for_a_console_with_a_disc() {
     assert!(console.load_state(&plain.save_state()).is_err());
 }
 
+/// A disc with the programs in `boot/test.s`.
+struct Programs;
+
+impl Disc for Programs {
+    fn tracks(&self) -> Vec<DiscTrack> {
+        vec![track(1, false, [0, 0, 3000])]
+    }
+
+    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        static PROGRAMS: &[u8] = include_bytes!("boot/test.bin");
+        let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
+        let time = sector + LEAD_IN;
+        bytes.fill(sector as u8);
+        bytes[12..16].copy_from_slice(&[bcd(time / 4500), bcd(time / 75 % 60), bcd(time % 75), 1]);
+        if sector < 16 {
+            let mut first = vec![0; 16 * 2048];
+            first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+            for (at, long) in [(0x30, 0x200_u32), (0x34, 0x600), (0x40, 0x800), (0x44, 0x7800)] {
+                first[at..at + 4].copy_from_slice(&long.to_be_bytes());
+            }
+            first[0x200..][..PROGRAMS.len()].copy_from_slice(PROGRAMS);
+            bytes[16..2064].copy_from_slice(&first[sector as usize * 2048..][..2048]);
+        }
+        true
+    }
+}
+
+#[test]
+fn our_code_starts_a_disc_and_does_what_games_call() {
+    let mut console = MegaDrive::load_disc(Box::new(Programs), None, &Settings::default()).unwrap();
+    for _ in 0..600 {
+        console.run_frame([Pad::default(); 2]);
+    }
+
+    // The console's program
+    let ram = console.ram();
+    assert_eq!([ram[0x4000], ram[0x4001]], [0x40, 0x1234]);
+    // Its picture interrupt went on to ours, which told the sub CPU
+    assert!((300..600).contains(&ram[0x4002]));
+
+    let prg = console.prg_ram().unwrap();
+    let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
+    // Each of its entries ran, and the main one got to its end
+    assert_eq!(prg[0x13000 / 2..][..5], [0x1111, 0x2222, 0x3333, 0x4444, 0x5555]);
+    // Sector 20 is at 0:02:20. This CPU reads its time and mode, and then its data
+    assert_eq!([long(0x10000), long(0x10004)], [0x0002_2001; 2]);
+    assert_eq!([long(0x10008), long(0x1000C)], [0x10810, 0x10008]);
+    let data = prg[0x10010 / 2..][..1024].iter();
+    assert!(data.eq([0x1414; 1024].iter()));
+    // With DMA, only the data
+    assert_eq!(long(0x11000), 0x0002_2101);
+    let data = &prg[0x20000 / 2..][..1025];
+    assert!(data[..1024] == [0x1515; 1024] && data[1024] == 0);
+    assert_eq!(prg[0x11004 / 2] >> 8, 0xFF);
+    // It says so when the drive does not have a command yet
+    assert_eq!(prg[0x11006 / 2] >> 8, 0xFF);
+    // None is missed, comes twice or is written over, although the disc was faster than the program
+    for i in 0..30 {
+        let time = 30 + LEAD_IN + i;
+        let bcd = |n: u32| n / 10 * 16 + n % 10;
+        let expected = bcd(time / 75) << 16 | bcd(time % 75) << 8 | 1;
+        let at = 0x12000 + 8 * i as usize;
+        assert_eq!([long(at), long(at + 4)], [expected, (30 + i) * 0x0101_0101], "{i}");
+    }
+}
+
 #[test]
 fn values_that_it_cannot_have_are_found() {
     let valid = |damage: fn(&mut MegaCd)| {

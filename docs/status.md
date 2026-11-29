@@ -4,8 +4,9 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
 
 Mega Drive games run, and can be played in the app. 32X games run too, with our own
 replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that it works.
-The Mega CD's hardware is there, and **no Mega CD game can run** until our own
-replacement for its BIOS is there too.
+The Mega CD's hardware is there, and our own replacement for its BIOS is started. With it,
+Space Ace (USA) starts, and it is the only Mega CD game that was run. **The app does not open
+discs yet,** so nobody has played one.
 
 ## What is ported
 
@@ -19,7 +20,7 @@ replacement for its BIOS is there too.
 | SH-2 | Done, apart from what is below. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
 | 32X | Done, apart from what is below. Compared with the base in 25 games (24 of them as they are, and Stellar Assault as an American console) for 3,000 frames each, with one script of buttons, and the same boot code in both: the 68000's memory and all of the 32X's SDRAM are the same after each of the 75,000 frames, and so is each of 50 pictures of every game. A changed bit in SDRAM was found. All 25 show pictures of the game, and 84 Mega Drive files have the same results as before. The PWM sound was not compared |
 | The 32X's boot code | Our own, and done as far as these games need it (`crates/mdemu-core/src/s32x/boot.rs` says what it rests on). As the base has it too in the comparison, that cannot find what is wrong with it: the pictures were looked at for that |
-| Mega CD | Its hardware is there, apart from what is below. It has no BIOS, so no game starts, and the app does not open discs yet. Compared with the base without a BIOS: the same random use of both, with a disc that was made for it and with Space Ace, in 200 runs (140,000 steps, for about 930 seconds of a disc). Programs of the sub CPU use the drive, the decoder and its DMA, the graphics chip, PCM, timers, interrupts and memory. All of the memory, the registers that the console sees, and each sample of the disc's music and of PCM are the same, with the two differences below made as in the base. Six faults in six parts were each put into a copy, and all were found. Two of them, in the music's volume and in how soon the drive plays, were each found in only one run of 24 |
+| Mega CD | Its hardware is there, apart from what is below. The app does not open discs yet. Compared with the base without a BIOS: the same random use of both, with a disc that was made for it and with Space Ace, in 200 runs (140,000 steps, for about 930 seconds of a disc). Programs of the sub CPU use the drive, the decoder and its DMA, the graphics chip, PCM, timers, interrupts and memory. All of the memory, the registers that the console sees, and each sample of the disc's music and of PCM are the same, with the two differences below made as in the base. Six faults in six parts were each put into a copy, and all were found. Two of them, in the music's volume and in how soon the drive plays, were each found in only one run of 24 |
 
 Open in the 68000, which is the same as the base in these:
 
@@ -78,7 +79,23 @@ Where the 32X is not as in the base, or not done:
   wait while something else uses the bus, and what it reads where nothing is, is
   an estimate.
 
-Where the Mega CD is not as in the base, or not done:
+Where the Mega CD's BIOS is not done. `crates/mdemu-core/src/mega_cd/boot.rs` says what is known, and
+how:
+
+- **Space Ace (USA)** was run with it for up to 6,000 frames, and its pictures were looked at: its logos, title and
+  intro (491 different pictures, and then it starts again), and then, with Start, its menu and the first
+  scene, the one after a life is lost, and "Lives 4" and "Lives 3". A press of Start pauses it, and another
+  one goes on. No move was pressed, and nobody has listened to its sound. It was not compared with
+  the base.
+- **Other games call more,** and were not run with it. When the start of 566 discs was run for 300 frames,
+  before this code, with a BIOS that did nothing, they called $5F22 with 20 numbers. Ours has eleven, and one
+  more ($04) that Space Ace uses later. Music is not there, and nor are saves through the BIOS.
+- **The console's side** has only the start and its interrupts. 278 of the 566 discs stop in or call the BIOS's
+  place in those 300 frames, 144 of them in the security code. All of its calls come back at once.
+- **Guesses:** they are named there. A test with programs for both processors has what was seen, and
+  some of the guesses. Eleven planted faults were found by it.
+
+Where the Mega CD's hardware is not as in the base, or not done:
 
 - **A short seek is never before the disc.** In the base, the place of the drive during
   one can go round from the start to near 80 minutes. Another seek then takes more than a second,

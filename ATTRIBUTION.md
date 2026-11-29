@@ -34,7 +34,8 @@ its problems here, and not to them.
   - the Mega CD (`mega_cd.rs` and `mega_cd/`: its bus, word RAM, graphics, PCM sound,
     decoder, drive and memory for saves), from `backend/segacd-core`, with its tests of
     word RAM and graphics, and what is on a disc outside its tracks, from `common/cdrom`.
-    How its sound is brought to the mixer is mdemu's own, and so is `mega_cd/boot.rs`;
+    How its sound is brought to the mixer is mdemu's own, and so is its boot code
+    (`mega_cd/boot.rs` and `mega_cd/boot/`), which says what it rests on;
   - how loud the PSG, the PWM and the Mega CD's sound are and the frequencies of the filters (`sound.rs`), from
     `backend/genesis-core`. The mixer itself is mdemu's own;
   - reading bits and bytes (`crates/md-bits`), from
