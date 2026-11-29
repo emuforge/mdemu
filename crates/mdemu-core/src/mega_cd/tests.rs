@@ -1,0 +1,280 @@
+//! Tests of the Mega CD, with discs and programs that were made for them.
+
+use crate::mega_cd::cdd::CdDrive;
+use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, LEAD_IN, SECTOR};
+use crate::mega_cd::{MegaCd, backup};
+use crate::video::TimingMode;
+use crate::{LoadError, MegaDrive, Pad, Region, Settings};
+use forge_state::{StateIo, Stateful};
+
+/// A disc of data and then sound. Each byte of a sector says which sector it is, after the header
+/// that data has.
+struct Made(Vec<DiscTrack>);
+
+impl Disc for Made {
+    fn tracks(&self) -> Vec<DiscTrack> {
+        self.0.clone()
+    }
+
+    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        bytes.fill(sector as u8);
+        if sector == 0 {
+            bytes[16..32].copy_from_slice(b"SEGADISCSYSTEM  ");
+            bytes[16 + 0x1F0..][..16].copy_from_slice(b"E               ");
+        }
+        true
+    }
+}
+
+fn track(number: u8, audio: bool, [pause, start, end]: [u32; 3]) -> DiscTrack {
+    DiscTrack { number, audio, pause, start, end }
+}
+
+fn made() -> Box<Made> {
+    Box::new(Made(vec![track(1, false, [0, 0, 300]), track(2, true, [300, 450, 1000])]))
+}
+
+fn inserted() -> Inserted {
+    Inserted::new(made()).unwrap()
+}
+
+#[test]
+fn a_disc_has_its_tracks_in_order_and_ends_where_one_can() {
+    let wrong = |tracks: Vec<DiscTrack>| {
+        assert!(Inserted::new(Box::new(Made(tracks))).is_err());
+    };
+    wrong(vec![]);
+    wrong(vec![track(2, true, [0, 0, 10])]);
+    wrong(vec![track(1, true, [1, 1, 10])]);
+    wrong(vec![track(1, true, [0, 10, 10])]);
+    wrong(vec![track(1, true, [0, 0, 10]), track(2, true, [11, 11, 20])]);
+    wrong(vec![track(1, true, [0, 0, u32::MAX])]);
+    // Longer than 80 minutes is not too long
+    let long = vec![track(1, true, [0, 0, 95 * 60 * 75])];
+    assert!(Inserted::new(Box::new(Made(long))).is_ok());
+}
+
+#[test]
+fn a_disc_has_sectors_before_and_after_its_tracks() {
+    let mut disc = inserted();
+    let mut sector = [0xAA; SECTOR];
+    // The first two seconds are data that the image does not have
+    disc.read(LEAD_IN - 1, &mut sector);
+    assert_eq!(sector[12..18], [0x00, 0x01, 0x74, 0x01, 0, 0]);
+    disc.read(LEAD_IN + 7, &mut sector);
+    assert_eq!(sector, [7; SECTOR]);
+    disc.read(LEAD_IN + 1000, &mut sector);
+    assert_eq!(sector, [0; SECTOR]);
+
+    let at = |time| disc.track_at(time).map(|track| track.number);
+    assert_eq!([0, LEAD_IN + 299].map(at), [Some(1); 2]);
+    assert_eq!([LEAD_IN + 300, disc.end()].map(at), [Some(2); 2]);
+    assert_eq!(at(disc.end() + 1), None);
+}
+
+/// Sends a command, whose last digit is not looked at.
+fn send(drive: &mut CdDrive, command: &[u8]) -> [u8; 10] {
+    let mut bytes = [0; 10];
+    bytes[..command.len()].copy_from_slice(command);
+    drive.send_command(bytes);
+    drive.status()
+}
+
+#[test]
+fn the_drive_says_what_is_on_the_disc() {
+    let mut drive = CdDrive::new(Some(inserted()));
+    // How long it is: 1,000 sectors, and two seconds before and after
+    assert_eq!(send(&mut drive, &[2, 0, 0, 3])[1..8], [3, 0, 0, 1, 7, 2, 5]);
+    assert_eq!(send(&mut drive, &[2, 0, 0, 4])[1..6], [4, 0, 1, 0, 2]);
+    // Where tracks start. The first is data
+    assert_eq!(send(&mut drive, &[2, 0, 0, 5, 0, 1])[1..9], [5, 0, 0, 0, 2, 8, 0, 1]);
+    let status = send(&mut drive, &[2, 0, 0, 5, 0, 2]);
+    assert_eq!(status[1..9], [5, 0, 0, 0, 8, 0, 0, 2]);
+    assert_eq!(status.iter().map(|&n| u32::from(n)).sum::<u32>() & 0xF, 0xF);
+}
+
+#[test]
+fn no_command_stops_the_emulator() {
+    let mut random = 0x1234_5678_u32;
+    let mut next = || {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        random as u8
+    };
+    for disc in [true, false] {
+        let mut cd = MegaCd::new(disc.then(inserted), TimingMode::Ntsc);
+        for n in 0..3000 {
+            let mut command = [0; 10].map(|_| next());
+            command[0] %= 16;
+            if n % 2 == 0 {
+                // Digits, and often a track that is not there, such as track 0
+                command[1..].iter_mut().for_each(|digit| *digit %= 10);
+                command[3] %= 6;
+            }
+            cd.bus.drive.send_command(command);
+            for _ in 0..u32::from(next()) * 8 {
+                cd.tick(1000);
+            }
+            while cd.sound().pop().is_some() {}
+            assert!(cd.is_sane());
+        }
+    }
+}
+
+#[test]
+fn a_short_seek_is_never_before_the_disc() {
+    let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc);
+    send(&mut cd.bus.drive, &[2]);
+    send(&mut cd.bus.drive, &[4, 0, 0, 0, 0, 3, 0, 0]);
+    // Two of its seven clocks, and then to another place. That takes seven again, and not the
+    // hundred of a seek from the other end of a disc
+    for _ in 0..1600 {
+        cd.tick(1000);
+    }
+    send(&mut cd.bus.drive, &[4, 0, 0, 0, 0, 4, 0, 0]);
+    for _ in 0..8 * 720 {
+        cd.tick(1000);
+    }
+    assert_eq!(send(&mut cd.bus.drive, &[0])[..8], [4, 0, 0, 0, 0, 4, 0, 0]);
+}
+
+#[test]
+fn the_sub_cpu_runs_when_the_console_lets_it() {
+    let mut cd = MegaCd::new(None, TimingMode::Ntsc);
+    // Its stack, where it starts, and: move.w #$1234, $FF8020, and a jump to itself
+    let program = [0x0007, 0xFF00, 0x0000, 0x0100];
+    let code = [0x33FC, 0x1234, 0x00FF, 0x8020, 0x60FE];
+    cd.write_register::<true>(0xA12000, 2);
+    for (start, words) in [(0x20000, &program[..]), (0x20100, &code[..])] {
+        for (i, &word) in words.iter().enumerate() {
+            cd.write::<true>(start + 2 * i as u32, word);
+        }
+    }
+    cd.tick(1000);
+    assert_eq!(cd.read_register::<true>(0xA12020), 0);
+
+    cd.write_register::<true>(0xA12000, 1);
+    cd.tick(1000);
+    assert_eq!(cd.read_register::<true>(0xA12020), 0x1234);
+    // While it runs, its memory can be read and not written
+    cd.write::<true>(0x20000, 0xFFFF);
+    assert_eq!(cd.read::<true>(0x20000), 0x0007);
+}
+
+#[test]
+fn the_console_and_the_sub_cpu_each_have_word_ram_in_turn() {
+    let mut cd = MegaCd::new(None, TimingMode::Ntsc);
+    cd.write::<true>(0x200000, 0xBEEF);
+    assert_eq!(cd.read::<true>(0x200000), 0xBEEF);
+    let mut open_bus = 0x1111;
+    // The console's DMA gets what was read before
+    assert_eq!(cd.read_word_for_dma(0x200000, &mut open_bus), 0x1111);
+    assert_eq!(cd.read_word_for_dma(0x200002, &mut open_bus), 0xBEEF);
+
+    cd.write_register::<false>(0xA12003, 2);
+    cd.write::<true>(0x200000, 0);
+    cd.bus.word_ram.sub_cpu_write_control(1);
+    assert_eq!(cd.read::<true>(0x200000), 0xBEEF);
+}
+
+#[test]
+fn saves_start_formatted_and_are_kept() {
+    let load =
+        |save: Option<&[u8]>| MegaDrive::load_disc(made(), save, &Settings::default()).unwrap();
+    let mut console = load(None);
+    assert_eq!(console.save(), backup::formatted().as_slice());
+    assert_eq!(&console.save()[0x1FF0..0x2000], b"RAM_CARTRIDGE___");
+    assert!(!console.take_save_written());
+
+    let mut kept = console.save().to_vec();
+    kept[5] = 0x77;
+    assert_eq!(load(Some(&kept)).save(), kept);
+    assert!(!console.load_save(&kept[1..]));
+    assert!(console.load_save(&kept));
+}
+
+#[test]
+fn a_disc_says_which_console_it_is_for() {
+    let console = MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    assert_eq!(console.region(), Region::Europe);
+    let settings = Settings { region: Some(Region::Japan), ..Settings::default() };
+    let console = MegaDrive::load_disc(made(), None, &settings).unwrap();
+    assert_eq!(console.region(), Region::Japan);
+
+    struct Other;
+    impl Disc for Other {
+        fn tracks(&self) -> Vec<DiscTrack> {
+            made().tracks()
+        }
+        fn read(&mut self, _: u32, bytes: &mut [u8; SECTOR]) -> bool {
+            bytes.fill(0);
+            true
+        }
+    }
+    let error = MegaDrive::load_disc(Box::new(Other), None, &Settings::default()).unwrap_err();
+    assert_eq!(error, LoadError::NotADisc);
+}
+
+#[test]
+fn a_state_goes_on_the_same_and_is_only_for_a_console_with_a_disc() {
+    let load = || MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    let frame = |console: &mut MegaDrive| {
+        console.run_frame([Pad::default(); 2]);
+        // A frame in which the disc's sound did not come has none
+        assert!(console.sound().len() > 1500);
+    };
+    let (mut console, mut other) = (load(), load());
+    for _ in 0..5 {
+        frame(&mut console);
+    }
+    let state = console.save_state();
+    assert_eq!(forge_state::check(&state).unwrap().last(), Some(b"MCD "));
+    other.load_state(&state).unwrap();
+    for console in [&mut console, &mut other] {
+        for _ in 0..5 {
+            frame(console);
+        }
+    }
+    assert!(console.save_state() == other.save_state());
+
+    let mut plain = MegaDrive::load(&[0; 0x400], None, &Settings::default()).unwrap();
+    assert!(plain.load_state(&state).is_err());
+    assert!(console.load_state(&plain.save_state()).is_err());
+}
+
+#[test]
+fn values_that_it_cannot_have_are_found() {
+    let valid = |damage: fn(&mut MegaCd)| {
+        let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc);
+        damage(&mut cd);
+        cd.is_sane()
+    };
+    assert!(valid(|_| {}));
+    let damages: [fn(&mut MegaCd); 5] = [
+        |cd| cd.cycles = u64::MAX,
+        |cd| cd.cycles_left = cd.console_clock,
+        |cd| cd.sub_cpu_wait = 1 << 20,
+        |cd| cd.bus.registers.prg_ram_bank = 4,
+        |cd| {
+            // The last byte of the drive's state is the high one of its clock
+            let mut io = StateIo::save();
+            cd.bus.drive.state(&mut io);
+            let mut bytes = io.into_bytes();
+            *bytes.last_mut().unwrap() = 0xFF;
+            cd.bus.drive.state(&mut StateIo::load(bytes));
+        },
+    ];
+    for damage in damages {
+        assert!(!valid(damage));
+    }
+}
+
+/// When this fails, what is in a state changed: give its section a new version, and still read
+/// the one before.
+#[test]
+fn the_layout_of_a_state_is_the_one_of_its_version() {
+    let mut io = StateIo::probe();
+    MegaCd::new(None, TimingMode::Ntsc).state(&mut io);
+    assert_eq!(io.shape_hash(), 5647547217278582682);
+}

@@ -3,8 +3,9 @@
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
 Mega Drive games run, and can be played in the app. 32X games run too, with our own
-replacement for its boot ROMs, and nobody has played one yet. No Mega CD game can run
-until our own replacement for its BIOS is there.
+replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that it works.
+The Mega CD's hardware is there, and **no Mega CD game can run** until our own
+replacement for its BIOS is there too.
 
 ## What is ported
 
@@ -18,7 +19,7 @@ until our own replacement for its BIOS is there.
 | SH-2 | Done, apart from what is below. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
 | 32X | Done, apart from what is below. Compared with the base in 25 games (24 of them as they are, and Stellar Assault as an American console) for 3,000 frames each, with one script of buttons, and the same boot code in both: the 68000's memory and all of the 32X's SDRAM are the same after each of the 75,000 frames, and so is each of 50 pictures of every game. A changed bit in SDRAM was found. All 25 show pictures of the game, and 84 Mega Drive files have the same results as before. The PWM sound was not compared |
 | The 32X's boot code | Our own, and done as far as these games need it (`crates/mdemu-core/src/s32x/boot.rs` says what it rests on). As the base has it too in the comparison, that cannot find what is wrong with it: the pictures were looked at for that |
-| Mega CD | Not started |
+| Mega CD | Its hardware is there, apart from what is below. It has no BIOS, so no game starts, and the app does not open discs yet. Compared with the base without a BIOS: the same random use of both, with a disc that was made for it and with Space Ace, in 200 runs (140,000 steps, for about 930 seconds of a disc). Programs of the sub CPU use the drive, the decoder and its DMA, the graphics chip, PCM, timers, interrupts and memory. All of the memory, the registers that the console sees, and each sample of the disc's music and of PCM are the same, with the two differences below made as in the base. Six faults in six parts were each put into a copy, and all were found. Two of them, in the music's volume and in how soon the drive plays, were each found in only one run of 24 |
 
 Open in the 68000, which is the same as the base in these:
 
@@ -76,6 +77,28 @@ Where the 32X is not as in the base, or not done:
 - **Not there:** the base's setting for the SH-2s' clock. As in the base, an SH-2 does not
   wait while something else uses the bus, and what it reads where nothing is, is
   an estimate.
+
+Where the Mega CD is not as in the base, or not done:
+
+- **A short seek is never before the disc.** In the base, the place of the drive during
+  one can go round from the start to near 80 minutes. Another seek then takes more than a second,
+  and not a tenth of one, and music starts late.
+- **A time that cannot be is refused.** A digit of a command to the drive can have eight bits. In
+  the base, a number that is too large goes round and can be a time. What a drive does is
+  not known, and neither is whether it has only four bits of each digit.
+- **Other commands that stop the base do not stop mdemu:** where track 0 starts, and places
+  after 80 minutes. They were read in its code.
+- **The music's volume** is the whole value that is written to its register, as in the base. Whether
+  that is right was not looked into.
+- **After the last track,** the drive goes on for two seconds, as in the base. That was not
+  compared with a console.
+- **Games are not recognised.** The base has another region for The Smurfs and Snatcher than
+  their discs say. Here, a setting chooses it.
+- **Sound:** music and PCM are brought to the mixer's rate with a curve through four samples, and the
+  base does that in another way. Their volumes and PCM's filter are the base's numbers. The mix was
+  not compared, and nobody has listened to it.
+- **Not there:** changing the disc, a cartridge with a disc, the 32X with the Mega CD, and
+  subcode.
 
 Where the Mega Drive is not as in the base, or not done:
 

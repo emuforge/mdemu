@@ -38,3 +38,13 @@ pub enum TimingMode {
     /// About 50, as in Europe.
     Pal,
 }
+
+impl TimingMode {
+    /// How many cycles the console's master clock has in a second.
+    pub(crate) const fn master_clock(self) -> u64 {
+        match self {
+            Self::Ntsc => 53_693_175,
+            Self::Pal => 53_203_424,
+        }
+    }
+}

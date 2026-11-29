@@ -177,6 +177,11 @@ impl Sound {
         }
     }
 
+    /// Whether the next sample is there.
+    pub fn is_ready(&self) -> bool {
+        !self.ready.is_empty()
+    }
+
     /// The next sample, when it is there.
     pub fn pop(&mut self) -> Option<[f64; 2]> {
         self.ready.pop_front()

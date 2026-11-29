@@ -13,6 +13,7 @@ mod bus;
 mod cartridge;
 mod console;
 mod input;
+mod mega_cd;
 mod memory;
 mod psg;
 mod s32x;
@@ -26,6 +27,7 @@ mod ym2612;
 pub use cartridge::cartridge_data;
 pub use console::{LoadError, MegaDrive, Region, Settings};
 pub use input::{ControllerKind, Pad};
+pub use mega_cd::{Disc, DiscTrack, SECTOR};
 pub use video::{Color, FrameSize, TimingMode};
 
 /// An array that was never on the stack.

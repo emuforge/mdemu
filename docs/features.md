@@ -43,9 +43,9 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 
 | Mega CD | State |
 |---|---|
-| Its 68000, graphics, PCM sound, CD controller and drive, and CD audio | planned |
-| CUE/BIN and CHD images, with a part from forge, and games on several discs | planned |
-| Backup memory, and the cartridge with more of it | planned |
+| Its 68000, graphics, PCM sound, CD controller and drive, and CD audio | started: the hardware is there, and no game can use it without a BIOS |
+| CUE/BIN and CHD images, with a part from forge, and games on several discs | started: forge reads them, and the app does not open them yet |
+| Backup memory, and the cartridge with more of it | started: both are there, and formatted |
 | Our own replacement for its BIOS | planned |
 | A cartridge and a disc together, and the 32X with the Mega CD | planned |
 

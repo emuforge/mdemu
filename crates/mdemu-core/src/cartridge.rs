@@ -380,6 +380,22 @@ impl Cartridge {
         Ok(Self { rom: Rom::new(&rom_bytes), external: external_memory, mapper, region, needs_32x })
     }
 
+    /// What is in the slot when a disc is in the drive: nothing.
+    pub fn none(region: Region) -> Self {
+        Self {
+            rom: Rom::new(&[]),
+            external: ExternalMemory::None,
+            mapper: Mapper::Basic(BasicMapper::new(false)),
+            region,
+            needs_32x: false,
+        }
+    }
+
+    /// The console that a header is for, which is as in a cartridge at the start of a disc's data.
+    pub fn header_region(header: &[u8]) -> Region {
+        region(header).unwrap_or(Region::Americas)
+    }
+
     /// Whether it is for a 32X.
     pub fn needs_32x(&self) -> bool {
         self.needs_32x

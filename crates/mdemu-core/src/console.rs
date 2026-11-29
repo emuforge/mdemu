@@ -3,6 +3,7 @@
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::input::{ControllerKind, Pad, Ports};
+use crate::mega_cd::{Disc, Inserted, MegaCd, SECTOR};
 use crate::sound;
 use crate::vdp::{self, VdpTickEffect};
 use crate::video::{Color, FrameSize, TimingMode};
@@ -52,6 +53,8 @@ pub enum LoadError {
     TooShort,
     /// It is larger than any cartridge.
     TooLong,
+    /// It is not a disc for a Mega CD, or its tracks are not as on any disc.
+    NotADisc,
 }
 
 impl std::fmt::Display for LoadError {
@@ -59,6 +62,7 @@ impl std::fmt::Display for LoadError {
         f.write_str(match self {
             Self::TooShort => "the file is too short to be a Mega Drive game",
             Self::TooLong => "the file is too long to be a Mega Drive game",
+            Self::NotADisc => "it is not a Mega CD disc",
         })
     }
 }
@@ -84,13 +88,46 @@ impl MegaDrive {
     pub fn load(file: &[u8], save: Option<&[u8]>, settings: &Settings) -> Result<Self, LoadError> {
         let cartridge = Cartridge::new(file, save)?;
         let region = settings.region.unwrap_or(cartridge.region());
+        Ok(Self::start(cartridge, None, region, settings))
+    }
+
+    /// Turns a console with a Mega CD on, with a disc in its drive. `save` is what its memory for
+    /// saves had the last time ([`MegaDrive::save`]).
+    ///
+    /// # Errors
+    ///
+    /// When it is not a disc for a Mega CD.
+    pub fn load_disc(
+        mut disc: Box<dyn Disc>,
+        save: Option<&[u8]>,
+        settings: &Settings,
+    ) -> Result<Self, LoadError> {
+        // The first sector has a header as a cartridge's, after what every sector of data has
+        let mut sector = [0; SECTOR];
+        if !disc.read(0, &mut sector) || &sector[16..30] != b"SEGADISCSYSTEM" {
+            return Err(LoadError::NotADisc);
+        }
+        let region = settings.region.unwrap_or(Cartridge::header_region(&sector[16..]));
+        let mut mega_cd = MegaCd::new(Some(Inserted::new(disc)?), region.timing());
+        if let Some(save) = save {
+            mega_cd.load_saves(save);
+        }
+        Ok(Self::start(Cartridge::none(region), Some(mega_cd), region, settings))
+    }
+
+    fn start(
+        cartridge: Cartridge,
+        mega_cd: Option<MegaCd>,
+        region: Region,
+        settings: &Settings,
+    ) -> Self {
         let ports = Ports::new(settings.controllers);
-        let bus = Bus::new(cartridge, region, ports, settings.ram_fill);
+        let bus = Bus::new(cartridge, mega_cd, region, ports, settings.ram_fill);
         // The console does not let TAS lock the bus, so it cannot write
         let mut console =
             Self { m68k: M68000::new(false), z80: Z80::new(), bus, ram_fill: settings.ram_fill };
         console.reset_m68k();
-        Ok(console)
+        console
     }
 
     fn reset_m68k(&mut self) {
@@ -175,10 +212,7 @@ impl MegaDrive {
     }
 
     fn master_clock(&self) -> u64 {
-        match self.bus.region.timing() {
-            TimingMode::Ntsc => 53_693_175,
-            TimingMode::Pal => 53_203_424,
-        }
+        self.bus.region.timing().master_clock()
     }
 
     /// Which console it is.
@@ -193,6 +227,12 @@ impl MegaDrive {
         self.bus.memory.main()
     }
 
+    /// The memory of the Mega CD's own 68000, in words, when there is one.
+    #[must_use]
+    pub fn prg_ram(&self) -> Option<&[u16]> {
+        self.bus.mega_cd.as_ref().map(|mega_cd| mega_cd.prg_ram())
+    }
+
     /// The 32X's memory, in words, when there is one.
     #[must_use]
     pub fn sdram(&self) -> Option<&[u16]> {
@@ -203,17 +243,26 @@ impl MegaDrive {
     /// cartridge keeps nothing.
     #[must_use]
     pub fn save(&self) -> &[u8] {
-        self.bus.cartridge.save()
+        match &self.bus.mega_cd {
+            Some(mega_cd) => mega_cd.saves(),
+            None => self.bus.cartridge.save(),
+        }
     }
 
     /// Puts back what was kept, and says whether it fits the cartridge.
     pub fn load_save(&mut self, save: &[u8]) -> bool {
-        self.bus.cartridge.load_save(save)
+        match &mut self.bus.mega_cd {
+            Some(mega_cd) => mega_cd.load_saves(save),
+            None => self.bus.cartridge.load_save(save),
+        }
     }
 
     /// Whether that was written since the last time this was asked.
     pub fn take_save_written(&mut self) -> bool {
-        self.bus.cartridge.take_save_written()
+        match &mut self.bus.mega_cd {
+            Some(mega_cd) => mega_cd.take_saves_written(),
+            None => self.bus.cartridge.take_save_written(),
+        }
     }
 
     fn state(&mut self, io: &mut StateIo) {
@@ -230,6 +279,9 @@ impl MegaDrive {
         io.section(*b"BUS ", 1, |io, _| self.bus.state(io));
         if let Some(s32x) = &mut self.bus.s32x {
             io.section(*b"32X ", 1, |io, _| s32x.state(io));
+        }
+        if let Some(mega_cd) = &mut self.bus.mega_cd {
+            io.section(*b"MCD ", 1, |io, _| mega_cd.state(io));
         }
         if io.loading() && !self.bus.is_sane() {
             io.fail("the state has values that no console can have");
@@ -251,8 +303,10 @@ impl MegaDrive {
     /// Why it cannot be used.
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
         let tags = forge_state::check(state)?;
-        let expected = [*b"CONS", *b"M68K", *b"Z80 ", *b"BUS ", *b"32X "];
-        if tags != expected[..4 + usize::from(self.bus.s32x.is_some())] {
+        let mut expected = vec![*b"CONS", *b"M68K", *b"Z80 ", *b"BUS "];
+        expected.extend(self.bus.s32x.is_some().then_some(*b"32X "));
+        expected.extend(self.bus.mega_cd.is_some().then_some(*b"MCD "));
+        if tags != expected {
             return Err("it is not a state of this console".into());
         }
         let before = self.save_state();

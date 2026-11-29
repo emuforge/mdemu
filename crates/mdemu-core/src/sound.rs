@@ -9,6 +9,7 @@
 //! the bilinear transform and written here, as `tan` can differ between machines. Adding and
 //! multiplying cannot. A front end changes the rate to the host's.
 
+use crate::mega_cd;
 use crate::s32x::Sound;
 use crate::video::TimingMode;
 use std::collections::VecDeque;
@@ -132,26 +133,29 @@ impl Mixer {
 
     /// Makes all the samples that the chips are far enough for. `pwm` is a 32X's, which has its
     /// samples at this rate too.
-    pub fn mix(&mut self, mut pwm: Option<&mut Sound>) {
+    pub fn mix(&mut self, mut pwm: Option<&mut Sound>, mut disc: Option<&mut mega_cd::Sound>) {
         while !self.ym2612.is_empty() {
             let ready = self.psg.len() * usize::from(PSG_PARTS)
                 - usize::from(if self.psg.is_empty() { 0 } else { PSG_PARTS - self.psg_parts });
             if ready < usize::from(YM2612_PARTS) {
                 return;
             }
-            let pwm = match &mut pwm {
-                Some(pwm) => match pwm.pop() {
-                    Some(sample) => sample,
-                    None => return,
-                },
-                None => [0.0; 2],
-            };
+            // None is taken before all are there, or one would go ahead of the others
+            if pwm.as_ref().is_some_and(|pwm| !pwm.is_ready())
+                || disc.as_ref().is_some_and(|disc| !disc.is_ready())
+            {
+                return;
+            }
+            let pwm = pwm.as_mut().and_then(|pwm| pwm.pop()).unwrap_or_default();
+            let disc = disc.as_mut().and_then(|disc| disc.pop()).unwrap_or_default();
             let psg = self.psg_mean() * PSG_VOLUME;
             let Some((left, right)) = self.ym2612.pop_front() else { return };
             for (side, sample) in [left, right].into_iter().enumerate() {
                 let [high, low] = &mut self.filters[side];
                 let mixed = f64::from(sample) / YM2612_MAX + psg + pwm[side] * PWM_VOLUME;
-                let filtered = low.next(&self.numbers[1], high.next(&self.numbers[0], mixed));
+                // The Mega CD's sound does not go through the console's filters
+                let filtered =
+                    low.next(&self.numbers[1], high.next(&self.numbers[0], mixed)) + disc[side];
                 self.output.push((filtered.clamp(-1.0, 1.0) * 32767.0).round() as i16);
             }
         }
@@ -187,7 +191,7 @@ mod tests {
         }
         for n in 0..21 {
             mixer.push_psg(f64::from(n));
-            mixer.mix(None);
+            mixer.mix(None, None);
             // The samples end after 4.2, 8.4, 12.6, 16.8 and 21 of the PSG's
             assert_eq!(mixer.output().len() / 2, (n as usize + 1) * 5 / 21, "after {}", n + 1);
         }
@@ -214,7 +218,7 @@ mod tests {
                     mixer.push_ym2612((wave * 16384, wave * 16384));
                     mixer.psg.extend([0.0; 5]);
                 }
-                mixer.mix(None);
+                mixer.mix(None, None);
                 mixer.psg.clear();
                 mixer.output()[100_000..].iter().map(|s| s.unsigned_abs()).max().unwrap()
             };

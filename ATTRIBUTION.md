@@ -31,7 +31,11 @@ its problems here, and not to them.
   - the 32X (`s32x.rs` and `s32x/`: its registers, VDP, PWM sound and memory), from
     `backend/s32x-core`, and how it is joined to the console, from `backend/genesis-core`.
     Its bus is mdemu's own, and its boot code (`s32x/boot.rs`) is not from there;
-  - how loud the PSG and the PWM are and the frequencies of the filters (`sound.rs`), from
+  - the Mega CD (`mega_cd.rs` and `mega_cd/`: its bus, word RAM, graphics, PCM sound,
+    decoder, drive and memory for saves), from `backend/segacd-core`, with its tests of
+    word RAM and graphics, and what is on a disc outside its tracks, from `common/cdrom`.
+    How its sound is brought to the mixer is mdemu's own, and so is `mega_cd/boot.rs`;
+  - how loud the PSG, the PWM and the Mega CD's sound are and the frequencies of the filters (`sound.rs`), from
     `backend/genesis-core`. The mixer itself is mdemu's own;
   - reading bits and bytes (`crates/md-bits`), from
     `common/jgenesis-common/src/num.rs`.
