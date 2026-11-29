@@ -18,6 +18,7 @@ its problems here, and not to them.
 - **What is ported:**
   - the 68000 (`crates/md-m68000`), from `cpu/m68000-emu`, without its debugger,
     disassembler and log;
+  - the Z80 (`crates/md-z80`), from `cpu/z80-emu`, in the same way;
   - reading bits and bytes (`crates/md-bits`), from
     `common/jgenesis-common/src/num.rs`.
 - **What is never ported:** the files `sh2_master_boot_rom.bin`,
@@ -33,6 +34,9 @@ Its license is in `licenses/jgenesis-LICENSE`.
 - **SingleStepTests' 68000 tests,** <https://github.com/SingleStepTests/m68000>, MIT, at
   `64b253116a3de04aaac4346c43680960dc9b67e5`, made with MAME's 68000. They are used
   to test the port, and are not in this repository.
+
+- **SingleStepTests' Z80 tests,** <https://github.com/SingleStepTests/z80>, MIT, at
+  `ebe1875d48f374bcfd4b505d8eb8ee751568b5f7`, in the same way.
 
 This one is not used yet:
 

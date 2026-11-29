@@ -20,5 +20,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "md-z80"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "md-bits",
+]
+
+[[package]]
 name = "mdemu-core"
 version = "0.1.0"
