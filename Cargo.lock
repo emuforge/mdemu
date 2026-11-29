@@ -3,5 +3,22 @@
 version = 4
 
 [[package]]
+name = "forge-state"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=f74103882ad65bebde69877bcaeda757d0718650#f74103882ad65bebde69877bcaeda757d0718650"
+
+[[package]]
+name = "md-bits"
+version = "0.1.0"
+
+[[package]]
+name = "md-m68000"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "md-bits",
+]
+
+[[package]]
 name = "mdemu-core"
 version = "0.1.0"

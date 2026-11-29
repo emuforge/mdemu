@@ -1,0 +1,167 @@
+use super::*;
+
+/// Memory, and an interrupt that is asked for until it is taken.
+struct Bus {
+    memory: Vec<u8>,
+    interrupt: u8,
+    reset: bool,
+}
+
+impl Bus {
+    /// A program at $1000, with the stack from $8000 down. Each vector leads to 0x2000 and 0x10 for
+    /// each number.
+    fn new(program: &[u16]) -> Self {
+        let mut bus = Self { memory: vec![0; 0x10000], interrupt: 0, reset: false };
+        for vector in 2..64 {
+            bus.write_long_word(vector * 4, 0x2000 + vector * 0x10);
+        }
+        bus.write_long_word(0, 0x8000);
+        bus.write_long_word(4, 0x1000);
+        for (address, &word) in (0x1000..).step_by(2).zip(program) {
+            bus.write_word(address, word);
+        }
+        bus
+    }
+}
+
+impl BusInterface for Bus {
+    fn read_byte(&mut self, address: u32) -> u8 {
+        self.memory[address as usize & 0xFFFF]
+    }
+
+    fn read_word(&mut self, address: u32) -> u16 {
+        u16::from_be_bytes([self.read_byte(address), self.read_byte(address + 1)])
+    }
+
+    fn write_byte(&mut self, address: u32, value: u8) {
+        self.memory[address as usize & 0xFFFF] = value;
+    }
+
+    fn write_word(&mut self, address: u32, value: u16) {
+        let [high, low] = value.to_be_bytes();
+        self.write_byte(address, high);
+        self.write_byte(address + 1, low);
+    }
+
+    fn interrupt_level(&self) -> u8 {
+        self.interrupt
+    }
+
+    fn acknowledge_interrupt(&mut self, _: u8) {
+        self.interrupt = 0;
+    }
+
+    fn halt(&self) -> bool {
+        false
+    }
+
+    fn reset(&self) -> bool {
+        self.reset
+    }
+}
+
+fn start(bus: &mut Bus, allow_tas_writes: bool) -> M68000 {
+    let mut cpu = M68000::new(allow_tas_writes);
+    bus.reset = true;
+    assert_eq!(cpu.execute_instruction(bus), RESET_CYCLES);
+    bus.reset = false;
+    cpu
+}
+
+fn saved(cpu: &mut M68000) -> Vec<u8> {
+    let mut io = StateIo::save();
+    cpu.state(&mut io);
+    io.into_bytes()
+}
+
+#[test]
+fn a_reset_reads_the_stack_pointer_and_where_to_start() {
+    let cpu = start(&mut Bus::new(&[0x4E71]), false);
+    assert_eq!((cpu.supervisor_stack_pointer(), cpu.pc()), (0x8000, 0x1000));
+    assert_eq!((cpu.status_register() >> 8, cpu.next_opcode()), (0x27, 0x4E71));
+}
+
+#[test]
+fn tas_writes_only_where_it_can() {
+    for (allowed, after) in [(false, 0x01), (true, 0x81)] {
+        // TAS $3000.w
+        let mut bus = Bus::new(&[0x4AF8, 0x3000]);
+        bus.memory[0x3000] = 0x01;
+        start(&mut bus, allowed).execute_instruction(&mut bus);
+        assert_eq!(bus.memory[0x3000], after);
+    }
+}
+
+#[test]
+fn a_word_at_an_odd_address_is_an_address_error() {
+    // MOVE.w $3001.w, D0
+    let mut bus = Bus::new(&[0x3038, 0x3001]);
+    let mut cpu = start(&mut bus, false);
+    cpu.execute_instruction(&mut bus);
+    assert!(cpu.address_error());
+    assert_eq!(cpu.pc(), 0x2000 + ADDRESS_ERROR_VECTOR * 0x10);
+}
+
+#[test]
+fn reset_is_privileged() {
+    // MOVE #$0000, SR, which leaves supervisor mode, then RESET
+    let mut bus = Bus::new(&[0x46FC, 0x0000, 0x4E70]);
+    let mut cpu = start(&mut bus, false);
+    cpu.execute_instruction(&mut bus);
+    assert_eq!(cpu.execute_instruction(&mut bus), 34);
+    assert_eq!(cpu.pc(), 0x2000 + PRIVILEGE_VIOLATION_VECTOR * 0x10);
+    // In supervisor mode it takes its time and goes on.
+    let mut bus = Bus::new(&[0x4E70, 0x4E71]);
+    let mut cpu = start(&mut bus, false);
+    assert_eq!((cpu.execute_instruction(&mut bus), cpu.pc()), (132, 0x1002));
+}
+
+#[test]
+fn an_interrupt_is_taken_after_the_time_to_notice_it() {
+    // MOVE #$2000, SR, then NOP
+    let mut bus = Bus::new(&[0x46FC, 0x2000, 0x4E71, 0x4E71]);
+    let mut cpu = start(&mut bus, false);
+    cpu.execute_instruction(&mut bus);
+    bus.interrupt = 6;
+    assert_eq!((cpu.execute_instruction(&mut bus), bus.interrupt), (10, 6));
+    assert_eq!((cpu.execute_instruction(&mut bus), bus.interrupt), (44, 0));
+    assert_eq!((cpu.pc(), cpu.status_register() >> 8), (0x2000 + 30 * 0x10, 0x26));
+}
+
+#[test]
+fn a_processor_goes_on_from_a_state_as_the_one_that_was_saved() {
+    // MOVEQ #1, D0, then ADD.l D0, D1, MULU D1, D0, ROXL.l #1, D0, and back to ADD
+    let mut bus = Bus::new(&[0x7001, 0xD280, 0xC0C1, 0xE390, 0x60F8]);
+    let mut cpu = start(&mut bus, false);
+    for _ in 0..7 {
+        cpu.execute_instruction(&mut bus);
+    }
+    let mut io = StateIo::load(saved(&mut cpu));
+    let mut other = M68000::new(false);
+    other.state(&mut io);
+    assert_eq!(io.failed(), None);
+    for _ in 0..100 {
+        assert_eq!(cpu.execute_instruction(&mut bus), other.execute_instruction(&mut bus));
+        assert_eq!(saved(&mut cpu), saved(&mut other));
+    }
+}
+
+#[test]
+fn a_damaged_state_has_no_interrupt_level_above_7() {
+    let mut cpu = M68000::new(false);
+    cpu.registers.pending_interrupt_level = Some(0xFF);
+    cpu.registers.interrupt_priority_mask = 0xFF;
+    let mut io = StateIo::load(saved(&mut cpu));
+    cpu.state(&mut io);
+    assert_eq!(cpu.registers.pending_interrupt_level, Some(7));
+    assert_eq!(cpu.registers.interrupt_priority_mask, 7);
+}
+
+/// When this fails, what is in a state changed: give its section a new version, and still read
+/// the one before.
+#[test]
+fn the_layout_of_a_state_is_the_one_of_its_version() {
+    let mut io = StateIo::probe();
+    M68000::new(false).state(&mut io);
+    assert_eq!(io.shape_hash(), 4552836070638935542, "{}", io.shape());
+}

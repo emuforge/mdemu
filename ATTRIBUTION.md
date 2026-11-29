@@ -15,7 +15,11 @@ its problems here, and not to them.
   consoles for other licenses and copyrights, which found none. Each file is
   read again when it is ported.
 - **Commit:** `c00da91eaf406d7bef8775a498646b2e2db51d6c` (2026-11-23)
-- **What is ported:** nothing yet.
+- **What is ported:**
+  - the 68000 (`crates/md-m68000`), from `cpu/m68000-emu`, without its debugger,
+    disassembler and log;
+  - reading bits and bytes (`crates/md-bits`), from
+    `common/jgenesis-common/src/num.rs`.
 - **What is never ported:** the files `sh2_master_boot_rom.bin`,
   `sh2_slave_boot_rom.bin` and `m68k_vectors.bin` in `backend/s32x-core/src`. They are
   the console's and not the project's.
@@ -24,7 +28,13 @@ Its license is in `licenses/jgenesis-LICENSE`.
 
 ## Others
 
-None of these is used yet.
+- **forge,** emuforge's shared parts, for savestates:
+  <https://github.com/emuforge/forge>, GPL-3.0-or-later.
+- **SingleStepTests' 68000 tests,** <https://github.com/SingleStepTests/m68000>, MIT, at
+  `64b253116a3de04aaac4346c43680960dc9b67e5`, made with MAME's 68000. They are used
+  to test the port, and are not in this repository.
+
+This one is not used yet:
 
 - **ares,** <https://github.com/ares-emulator/ares>, ISC, at
   `1875ec6ec4942e162b1ac84ed482dc8d960ed69f`: a second reference. What is ported from
