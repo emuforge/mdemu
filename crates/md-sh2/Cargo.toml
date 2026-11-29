@@ -1,0 +1,17 @@
+[package]
+name = "md-sh2"
+description = "The Hitachi SH-2 and the rest of its SH7604, for any bus."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-state = { git = "https://github.com/emuforge/forge", rev = "ea5ed4f1585eaaed67fcfed6571d4205826d6af6" }
+md-bits = { path = "../md-bits" }

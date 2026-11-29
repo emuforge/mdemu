@@ -15,7 +15,9 @@ BIOS is there.
 | Mega Drive | Done, apart from what is below. Compared with the base in 84 files for 3,000 frames each, with one script of buttons: the 68000's memory is the same after each of the 252,000 frames, and so is each of 50 pictures of every file, but for one in three of them (below). The files have the SVP, EEPROMs, battery memory, banks, two games in one file, and PAL. Two of them may not have run, as their memory hardly changed. What the Z80's and the video memory hold was not compared |
 | The app | Started, on forge's `standalone`. On a hidden screen, with Sonic 3, real keys were pressed and the pictures looked at: the menu, which stops the game, settings (also kept), regions (after a reset), reset and quit, a new key, full screen (with a double click too), and states, which were loaded after the app was closed. Damaged and empty slots, and a save that does not fit, say so. A person played Sonic 3 and Comix Zone in it, and said that they run well. Not tested: that the press that closes the menu is hidden, that the game follows a new key, a save made in a game, gamepads, how it sounds, speed and Wayland |
 | Savestates | Done. 8,000 damaged ones were tried: 305 were refused, and 7,695 ran without stopping the core. The tests try 600 |
-| 32X and Mega CD | Not started |
+| SH-2 | Done, apart from what is below, and not used yet. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
+| The rest of the 32X | Not started |
+| Mega CD | Not started |
 
 Open in the 68000, which is the same as the base in these:
 
@@ -36,6 +38,17 @@ Open in the Z80. No case is wrong in anything but the flags, or in its cycles:
   OUTI and the six like them). The Mega Drive has nothing on the Z80's ports.
 - **Interrupt mode 2** is treated as mode 1, as in the base. The cases have no
   interrupts.
+
+Open in the SH-2:
+
+- **Three things stop the base,** and do not stop mdemu: DMA registers at an address
+  that is not a multiple of four (they read as 0, and writes do nothing), DMA with a single
+  address (it does nothing), and dividing the lowest number by -1 (the highest number, and the
+  overflow flag, as for other quotients that do not fit). The first two were seen to stop the
+  base in those programs, and the third was read in its code.
+- **Not emulated, as in the base:** the free-running timer (its registers can be written), the
+  watchdog as more than a timer, SLEEP's low power, interrupts of the division unit, and
+  address errors.
 
 Where the Mega Drive is not as in the base, or not done:
 

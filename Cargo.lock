@@ -995,6 +995,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "md-sh2"
+version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "md-bits",
+]
+
+[[package]]
 name = "md-z80"
 version = "0.1.0"
 dependencies = [

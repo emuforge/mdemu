@@ -19,6 +19,8 @@ its problems here, and not to them.
   - the 68000 (`crates/md-m68000`), from `cpu/m68000-emu`, without its debugger,
     disassembler and log;
   - the Z80 (`crates/md-z80`), from `cpu/z80-emu`, in the same way;
+  - the SH-2 (`crates/md-sh2`), from `cpu/sh2-emu`, in the same way, with its tests of
+    division. Its table of opcodes is mdemu's own;
   - the VDP (`vdp.rs` and `vdp/`), YM2612 (`ym2612.rs` and `ym2612/`), cartridges with
     their EEPROMs and the SVP (`cartridge.rs`, `cartridge/`, `svp.rs` and `svp/`)
     and memory (`memory.rs`), all in `crates/mdemu-core/src`, from
