@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=mdemu
+Comment=Mega Drive / Genesis emulator
+Exec=mdemu %f
+Icon=mdemu
+Terminal=false
+Categories=Game;Emulator;

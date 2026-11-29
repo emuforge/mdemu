@@ -1,11 +1,14 @@
-# mdemu
+<p align="center">
+  <img src="assets/logo/mdemu-text.svg" alt="mdemu" width="420">
+</p>
 
 A Mega Drive / Genesis emulator core in Rust, part of [emuforge](https://emuforge.org).
-The Mega Drive comes first, then the 32X, the Mega CD (with CUE/BIN and CHD
-images), and both together. A game is all you need: mdemu never requires a BIOS or
-a boot ROM.
+Mega Drive games run. The 32X comes next, then the Mega CD (with CUE/BIN and CHD
+images), and both together. A game is all you need: mdemu never requires a BIOS or a
+boot ROM.
 
-It has only just been started: `docs/status.md` says what works.
+It is early: `docs/status.md` says what works. Each commit to main is a
+[pre-release](https://github.com/emuforge/mdemu/releases) with packages for Linux.
 
 - **Documentation:** <https://emuforge.org/emulators/mdemu/docs/>
 - **What games do on it:** <https://emuforge.org/emulators/mdemu/compatibility/>

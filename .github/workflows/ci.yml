@@ -8,3 +8,11 @@ permissions:
 jobs:
   emulator:
     uses: emuforge/forge/.github/workflows/emulator.yml@main
+  # The Linux packages, published as a pre-release for each commit to main.
+  release:
+    needs: emulator
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    uses: emuforge/forge/.github/workflows/emulator-release.yml@main
