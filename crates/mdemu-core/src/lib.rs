@@ -5,23 +5,31 @@
 //! The core has no window, sound device, gamepad, clock or file dialog: a mode
 //! gives it input and shows what it makes. The same settings, game and input
 //! give the same output on every machine.
+//!
+//! It is ported from jgenesis (`ATTRIBUTION.md`).
 #![forbid(unsafe_code)]
 
-/// What has to be the same for two runs to be the same.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PowerOn {
-    /// What every byte of RAM holds when the console is turned on.
-    pub ram_fill: u8,
-    /// What the console's random numbers, if it has any, start from.
-    pub seed: u64,
-}
+mod bus;
+mod cartridge;
+mod console;
+mod input;
+mod memory;
+mod psg;
+mod sound;
+mod svp;
+mod timing;
+mod vdp;
+mod video;
+mod ym2612;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+pub use console::{LoadError, MegaDrive, Region, Settings};
+pub use input::{ControllerKind, Pad};
+pub use video::{Color, FrameSize, TimingMode};
 
-    #[test]
-    fn two_consoles_are_turned_on_alike_by_default() {
-        assert_eq!(PowerOn::default(), PowerOn { ram_fill: 0, seed: 0 });
+/// An array that was never on the stack.
+fn boxed<T: Copy + Default, const N: usize>() -> Box<[T; N]> {
+    match vec![T::default(); N].into_boxed_slice().try_into() {
+        Ok(array) => array,
+        Err(_) => unreachable!("it was made with this length"),
     }
 }

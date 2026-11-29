@@ -5,7 +5,7 @@ version = 4
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=f74103882ad65bebde69877bcaeda757d0718650#f74103882ad65bebde69877bcaeda757d0718650"
+source = "git+https://github.com/emuforge/forge?rev=9434b13e9376562bb6a8a107defbfbdb9ee8fc61#9434b13e9376562bb6a8a107defbfbdb9ee8fc61"
 
 [[package]]
 name = "md-bits"
@@ -30,3 +30,9 @@ dependencies = [
 [[package]]
 name = "mdemu-core"
 version = "0.1.0"
+dependencies = [
+ "forge-state",
+ "md-bits",
+ "md-m68000",
+ "md-z80",
+]

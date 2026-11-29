@@ -19,6 +19,15 @@ its problems here, and not to them.
   - the 68000 (`crates/md-m68000`), from `cpu/m68000-emu`, without its debugger,
     disassembler and log;
   - the Z80 (`crates/md-z80`), from `cpu/z80-emu`, in the same way;
+  - the VDP (`vdp.rs` and `vdp/`), YM2612 (`ym2612.rs` and `ym2612/`), cartridges with
+    their EEPROMs and the SVP (`cartridge.rs`, `cartridge/`, `svp.rs` and `svp/`)
+    and memory (`memory.rs`), all in `crates/mdemu-core/src`, from
+    `backend/genesis-components`, with its tests of the VDP and the EEPROMs;
+  - the PSG (`psg.rs`), from `backend/ti-sn76489`, as this console has it;
+  - the bus, its timing, controllers and how the console runs (`bus.rs`, `timing.rs`,
+    `input.rs` and `console.rs`), from `backend/genesis-core`;
+  - how loud the PSG is and the frequencies of the filters (`sound.rs`), from
+    `backend/genesis-core`. The mixer itself is mdemu's own;
   - reading bits and bytes (`crates/md-bits`), from
     `common/jgenesis-common/src/num.rs`.
 - **What is never ported:** the files `sh2_master_boot_rom.bin`,
@@ -26,6 +35,10 @@ its problems here, and not to them.
   the console's and not the project's.
 
 Its license is in `licenses/jgenesis-LICENSE`.
+
+Its sources name others' research that its code rests on: the gendev.spritesmind.net
+forum (with its list of EEPROM games), Kabuto's notes on plutiedev.com, and notaz's
+and Tasco Deluxe's documentation of the SVP. The comments in the code say where.
 
 ## Others
 

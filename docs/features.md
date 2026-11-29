@@ -26,13 +26,14 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 
 | Mega Drive | State |
 |---|---|
-| ROM files as they are, and in the formats of old copiers | planned |
-| NTSC (Japan and America) and PAL | planned |
-| 68000, Z80, VDP, YM2612 and PSG | planned |
-| Battery memory and the kinds of EEPROM that games use | planned |
-| Bank switching for large cartridges, and lock-on cartridges | planned |
-| The SVP chip. What its own ROM does is surveyed first | to be surveyed |
-| Controllers with three and six buttons | planned |
+| ROM files as they are, and in the formats of old copiers | done |
+| NTSC (Japan and America) and PAL | done. The cartridge says which, or a setting does |
+| 68000, Z80, VDP, YM2612 and PSG | done, apart from what `status.md` says |
+| Battery memory and the kinds of EEPROM that games use | done |
+| Bank switching for large cartridges | done |
+| Lock-on cartridges | started: as one file with both games |
+| The SVP chip | done. It needs no ROM of its own |
+| Controllers with three and six buttons | done |
 | Mouse, adapters for more players (with those in cartridges), light guns, XE-1AP and other devices | to be surveyed |
 
 | 32X | State |

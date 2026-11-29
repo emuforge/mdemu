@@ -11,3 +11,9 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+forge-state = { git = "https://github.com/emuforge/forge", rev = "9434b13e9376562bb6a8a107defbfbdb9ee8fc61" }
+md-bits = { path = "../md-bits" }
+md-m68000 = { path = "../md-m68000" }
+md-z80 = { path = "../md-z80" }

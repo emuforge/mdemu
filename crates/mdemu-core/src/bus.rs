@@ -1,0 +1,569 @@
+//! What the two processors are connected to, and what happens between their instructions.
+//!
+//! From jgenesis's `genesis-core`. What is in the cartridge slot, and later an add-on, is reached
+//! through [`Bus::read_slot`], [`Bus::write_slot`] and [`DmaView`] alone.
+
+use crate::Region;
+use crate::cartridge::Cartridge;
+use crate::input::Ports;
+use crate::memory::Memory;
+use crate::psg::{Sn76489, Sn76489TickEffect};
+use crate::sound::Mixer;
+use crate::timing::{self, CycleCounters};
+use crate::vdp::{self, Vdp, VdpBusView, VdpTickEffect};
+use crate::video::TimingMode;
+use crate::ym2612::Ym2612;
+use md_bits::{GetBit, U16Ext};
+use md_z80::InterruptLine;
+use std::{cmp, mem};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Z80BankRegister {
+    bank_number: u32,
+}
+
+forge_state::state_struct!(Z80BankRegister { bank_number });
+
+impl Z80BankRegister {
+    const BITS: u8 = 9;
+
+    pub fn map_to_68k_address(self, z80_address: u16) -> u32 {
+        (self.bank_number << 15) | u32::from(z80_address & 0x7FFF)
+    }
+
+    pub fn write_bit(&mut self, bit: bool) {
+        self.bank_number = (self.bank_number >> 1) | (u32::from(bit) << (Self::BITS - 1));
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Z80Signals {
+    busreq: bool,
+    reset: bool,
+}
+
+forge_state::state_struct!(Z80Signals { busreq, reset });
+
+impl Default for Z80Signals {
+    fn default() -> Self {
+        Self { busreq: false, reset: true }
+    }
+}
+
+impl Z80Signals {
+    fn busack(self) -> bool {
+        self.busreq && !self.reset
+    }
+}
+
+/// What an instruction of the 68000 writes, which happens after its time has passed.
+#[derive(Debug, Clone, Default)]
+pub struct PendingWrites {
+    byte: Vec<(u32, u8)>,
+    word: Vec<(u32, u16)>,
+}
+
+forge_state::state_struct!(PendingWrites { byte, word });
+
+/// What the VDP reads from when it copies memory.
+struct DmaView<'bus> {
+    cartridge: &'bus mut Cartridge,
+    memory: &'bus Memory,
+    open_bus: &'bus mut u16,
+}
+
+impl VdpBusView for DmaView<'_> {
+    fn read_word_for_dma(&mut self, address: u32) -> u16 {
+        match address {
+            0x000000..=0x3FFFFF => self.cartridge.read_word_for_dma(address, self.open_bus),
+            0xE00000..=0xFFFFFF => self.memory.read_main::<true>(address),
+            _ => *self.open_bus,
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Bus {
+    pub cartridge: Cartridge,
+    pub memory: Memory,
+    pub vdp: Vdp,
+    pub psg: Sn76489,
+    pub ym2612: Ym2612,
+    pub ports: Ports,
+    pub z80_bank: Z80BankRegister,
+    pub z80_signals: Z80Signals,
+    pub pending_writes: PendingWrites,
+    pub cycles: CycleCounters,
+    pub open_bus: u16,
+    pub m68k_opcode: u16,
+    pub m68k_reset: bool,
+    pub mixer: Mixer,
+    pub region: Region,
+}
+
+forge_state::state_struct!(Bus {
+    cartridge, memory, vdp, psg, ym2612, ports, z80_bank, z80_signals, pending_writes, cycles,
+    open_bus, m68k_opcode, m68k_reset, mixer,
+} skip { region });
+
+impl Bus {
+    pub fn new(cartridge: Cartridge, region: Region, ports: Ports, ram_fill: u8) -> Self {
+        let timing = region.timing();
+        Self {
+            cartridge,
+            memory: Memory::new(ram_fill),
+            vdp: Vdp::new(timing),
+            psg: Sn76489::new(),
+            ym2612: Ym2612::new(),
+            ports,
+            z80_bank: Z80BankRegister::default(),
+            z80_signals: Z80Signals::default(),
+            pending_writes: PendingWrites::default(),
+            cycles: CycleCounters::new(),
+            open_bus: 0,
+            m68k_opcode: 0,
+            m68k_reset: true,
+            mixer: Mixer::new(timing),
+            region,
+        }
+    }
+
+    /// Whether what was loaded can be what a machine that runs has. What is worked out from
+    /// other things is made again.
+    pub fn is_sane(&mut self) -> bool {
+        self.cycles.is_sane()
+            && self.mixer.is_sane()
+            && self.psg.is_sane()
+            && self.ym2612.is_sane()
+            && self.vdp.is_sane()
+            && self.pending_writes.byte.len() + self.pending_writes.word.len() < 1024
+            && self.z80_bank.bank_number < 1 << Z80BankRegister::BITS
+    }
+
+    /// The reset button.
+    pub fn reset(&mut self) {
+        self.z80_signals = Z80Signals::default();
+        self.sync_ym2612();
+        self.ym2612.reset();
+    }
+
+    /// Everything but the processors, for as long as the 68000 just took.
+    #[inline]
+    pub fn tick_components(
+        &mut self,
+        m68k_cycles: u32,
+        mclk_cycles: u64,
+        m68k_wait: bool,
+    ) -> VdpTickEffect {
+        self.cartridge.tick(m68k_cycles);
+        self.ports.tick(m68k_cycles);
+
+        while self.cycles.should_tick_psg() {
+            if self.psg.tick() == Sn76489TickEffect::Clocked {
+                self.mixer.push_psg(self.psg.sample());
+            }
+
+            self.cycles.psg_cycle();
+        }
+
+        let effect = self.vdp.tick(
+            mclk_cycles,
+            &mut DmaView {
+                cartridge: &mut self.cartridge,
+                memory: &self.memory,
+                open_bus: &mut self.open_bus,
+            },
+        );
+
+        if self.cycles.ym2612_sync_needed() || effect == VdpTickEffect::FrameComplete {
+            self.sync_ym2612();
+            self.cycles.ym2612_drained();
+
+            for sample in self.ym2612.drain_output_samples() {
+                self.mixer.push_ym2612(sample);
+            }
+            self.mixer.mix();
+        }
+
+        check_for_long_dma_skip(&self.vdp, &mut self.cycles);
+
+        if !m68k_wait {
+            self.vdp.update_interrupt_latches();
+        }
+
+        self.apply_pending_writes();
+
+        effect
+    }
+
+    fn apply_pending_writes(&mut self) {
+        let mut pending_writes = mem::take(&mut self.pending_writes);
+
+        for &(address, value) in &pending_writes.byte {
+            self.apply_write::<false>(address, value.into());
+        }
+
+        for &(address, value) in &pending_writes.word {
+            self.apply_write::<true>(address, value);
+        }
+
+        pending_writes.byte.clear();
+        pending_writes.word.clear();
+        self.pending_writes = pending_writes;
+    }
+
+    /// Reads what is in the cartridge slot: its memory, or the SVP's registers.
+    #[inline]
+    fn read_slot<const WORD: bool>(&mut self, address: u32) -> u16 {
+        self.cartridge.read::<WORD>(address, self.open_bus)
+    }
+
+    /// Writes to it: its memory, or registers at $A13000 or (the SVP's) at $A15000.
+    #[inline]
+    fn write_slot<const WORD: bool>(&mut self, address: u32, value: u16) {
+        self.cartridge.write::<WORD>(address, value);
+    }
+
+    fn m68k_read<const WORD: bool>(&mut self, address: u32) -> u16 {
+        let address = address & 0xFFFFFF;
+
+        let value = match address {
+            0x000000..=0x7FFFFF | 0xA15000..=0xA15FFF => self.read_slot::<WORD>(address),
+            0xA00000..=0xA0FFFF if self.z80_signals.busack() => {
+                // Z80 memory map; 68k can only access when the Z80 is running and removed from the bus
+                self.cycles.record_68k_z80_bus_access();
+
+                // For 68k access, $8000-$FFFF mirrors $0000-$7FFF
+                let byte =
+                    <Self as md_z80::BusInterface>::read_memory(self, (address & 0x7FFF) as u16);
+                // All Z80 access is byte-size; word reads mirror the byte in both MSB and LSB
+                if WORD { u16::from_ne_bytes([byte; 2]) } else { byte.into() }
+            }
+            0xA10000..=0xA1001F => {
+                // I/O ports, even addresses mirror odd addresses
+                let byte = match address | 1 {
+                    0xA10001 => self.version(),
+                    port => self.ports.read(port),
+                };
+                if WORD { u16::from_ne_bytes([byte; 2]) } else { byte.into() }
+            }
+            0xA11100 => {
+                // Bit 8 is Z80 BUSACK (active low), other bits are unused
+                let busack_bit = u16::from(!self.z80_signals.busack()) << 8;
+
+                // Unused bits should read open bus; Danny Sullivan's Indy Heat (Proto) and Time Killers
+                // depend on this or they will fail to boot
+                let busack_word = busack_bit | (self.open_bus & !(1 << 8));
+                if WORD { busack_word } else { busack_word.msb().into() }
+            }
+            0xC00000..=0xC0001F => self.read_vdp::<WORD>(address),
+            0xE00000..=0xFFFFFF => self.memory.read_main::<WORD>(address),
+            _ if WORD => self.open_bus,
+            _ => self.open_bus.be_byte(address & 1).into(),
+        };
+
+        if WORD {
+            self.open_bus = value;
+        } else {
+            // TODO this is probably not right, probably depends on memory region
+            self.open_bus.set_msb(value as u8);
+        }
+
+        value
+    }
+
+    /// $A10001: what kind of console it is. The last four bits are for a first model, and the
+    /// bit before them says that there is no Mega CD.
+    fn version(&self) -> u8 {
+        (u8::from(self.region != Region::Japan) << 7)
+            | (u8::from(self.region.timing() == TimingMode::Pal) << 6)
+            | (1 << 5)
+    }
+
+    fn apply_write<const WORD: bool>(&mut self, address: u32, value: u16) {
+        let address = address & 0xFFFFFF;
+
+        match address {
+            // $A13000 and $A15000 are registers of some cartridges
+            0x000000..=0x7FFFFF | 0xA13000..=0xA13FFF | 0xA15000..=0xA15FFF => {
+                self.write_slot::<WORD>(address, value);
+            }
+            0xA00000..=0xA0FFFF if self.z80_signals.busack() => {
+                // Z80 memory map; writable by the 68k only when the Z80 is removed from the bus
+                // and not reset
+                self.cycles.record_68k_z80_bus_access();
+
+                // Word-size writes write the MSB as a byte-size write
+                let byte = if WORD { value.msb() } else { value as u8 };
+
+                // For 68k access, $8000-$FFFF mirrors $0000-$7FFF
+                <Self as md_z80::BusInterface>::write_memory(self, (address & 0x7FFF) as u16, byte);
+            }
+            // I/O ports, even addresses mirror odd addresses
+            0xA10000..=0xA1001F => self.ports.write(address | 1, value as u8),
+            0xA11100 => self.z80_signals.busreq = value.bit(if WORD { 8 } else { 0 }),
+            0xA11200 => self.set_z80_reset(!value.bit(if WORD { 8 } else { 0 })),
+            0xC00000..=0xC0001F => self.write_vdp_psg::<WORD>(address, value),
+            0xE00000..=0xFFFFFF => self.memory.write_main::<WORD>(address, value),
+            _ => {}
+        }
+    }
+
+    fn read_vdp<const WORD: bool>(&mut self, address: u32) -> u16 {
+        let word = match address & 0x1F {
+            0x00..=0x03 => self.vdp.read_data(),
+            0x04..=0x07 => {
+                // Highest 6 bits of VDP status register are open bus; VDPFIFOTesting DMA busy flag tests
+                // depend on this
+                self.vdp.read_status(self.m68k_opcode, timing::M68K_DIVIDER)
+                    | (self.open_bus & 0xFC00)
+            }
+            0x08..=0x0B => self.vdp.hv_counter(self.m68k_opcode, timing::M68K_DIVIDER),
+            0x0C..=0x1F => {
+                // PSG / unused space; PSG is not readable
+                self.open_bus
+            }
+            _ => unreachable!("address & 0x1F is always <= 0x1F"),
+        };
+
+        if WORD { word } else { word.to_be_bytes()[(address & 1) as usize].into() }
+    }
+
+    fn write_vdp_psg<const WORD: bool>(&mut self, address: u32, value: u16) {
+        // Byte-size VDP writes duplicate the byte into a word
+        let vdp_word = if WORD { value } else { (value & 0xFF) | (value << 8) };
+
+        match address & 0x1F {
+            0x00..=0x03 => self.vdp.write_data(vdp_word),
+            0x04..=0x07 => self.vdp.write_control(vdp_word),
+            0x10..=0x17 if WORD || address.bit(0) => self.psg.write(value as u8),
+            0x1C..=0x1D => self.vdp.write_debug_register(vdp_word),
+            _ => {}
+        }
+    }
+
+    fn set_z80_reset(&mut self, z80_reset: bool) {
+        if !self.z80_signals.reset && z80_reset {
+            // Z80 RESET also resets the YM2612
+            // Fantastic Dizzy depends on this or music will not mute correctly when you pause the game
+            self.sync_ym2612();
+            self.ym2612.reset();
+        }
+
+        self.z80_signals.reset = z80_reset;
+    }
+
+    fn sync_ym2612(&mut self) {
+        if self.cycles.has_ym2612_ticks() {
+            let ticks = self.cycles.take_ym2612_ticks();
+            self.ym2612.tick(ticks);
+        }
+    }
+}
+
+// If a long DMA is in progress (i.e. the DMA will not finish on this line), preemptively skip the
+// 68000 forward by a large number of mclk cycles (up to 1250).
+#[inline]
+fn check_for_long_dma_skip(vdp: &Vdp, cycles: &mut CycleCounters) {
+    if !vdp.long_halting_dma_in_progress() {
+        return;
+    }
+
+    if !cycles.z80_halt {
+        // Don't advance for very long time slices if the Z80 is still active; doing so causes
+        // video/audio desync in Overdrive 2.
+        // 8 68K cycles is slightly less than 4 Z80 cycles
+        cycles.m68k_wait_cpu_cycles = 8;
+        return;
+    }
+
+    // Skip as close as possible to the end of the current scanline
+    let wait_cycles = cmp::max(
+        cycles.m68k_wait_cpu_cycles,
+        cmp::min(
+            timing::MAX_WAIT_CPU_CYCLES,
+            (vdp::MCLK_CYCLES_PER_SCANLINE - vdp.scanline_mclk()) as u32
+                / timing::M68K_DIVIDER as u32,
+        ),
+    );
+    cycles.m68k_wait_cpu_cycles = wait_cycles;
+}
+
+impl md_m68000::BusInterface for Bus {
+    #[inline]
+    fn read_byte(&mut self, address: u32) -> u8 {
+        self.m68k_read::<false>(address) as u8
+    }
+
+    #[inline]
+    fn read_word(&mut self, address: u32) -> u16 {
+        self.m68k_read::<true>(address)
+    }
+
+    #[inline]
+    fn write_byte(&mut self, address: u32, value: u8) {
+        self.pending_writes.byte.push((address, value));
+    }
+
+    #[inline]
+    fn write_word(&mut self, address: u32, value: u16) {
+        self.pending_writes.word.push((address, value));
+    }
+
+    #[inline]
+    fn interrupt_level(&self) -> u8 {
+        self.vdp.m68k_interrupt_level()
+    }
+
+    #[inline]
+    fn acknowledge_interrupt(&mut self, _interrupt_level: u8) {
+        // When the 68000 acknowledges a VDP interrupt, the VDP acknowledges whatever level it is
+        // currently raising rather than paying attention to the 68000's IACK lines. This is noted
+        // in official documentation which describes this hardware bug: If both HINT are VINT are
+        // enabled and the 68000 executes a long instruction right before HINT would trigger on line
+        // 224, it's possible for the following sequence of events to happen:
+        //   1. The VDP sets IPL2 to indicate a level 4 interrupt (HINT)
+        //   2. After the 68000 finishes its long instruction, it begins to handle the level 4 interrupt
+        //   3. Before the acknowledge, VBlank begins and the VDP sets IPL2+IPL1 for level 6 interrupt (VINT)
+        //   4. The 68000 sets its VPA signal to acknowledge the interrupt, and the VDP acknowledges VINT instead of HINT
+        //   5. After the 68000 returns from its HINT handler, it immediately handles the HINT a second time (having missed VINT)
+        self.vdp.acknowledge_m68k_interrupt();
+    }
+
+    #[inline]
+    fn halt(&self) -> bool {
+        self.vdp.should_halt_cpu()
+    }
+
+    #[inline]
+    fn reset(&self) -> bool {
+        self.m68k_reset
+    }
+}
+
+impl md_z80::BusInterface for Bus {
+    #[inline]
+    #[allow(clippy::match_same_arms)]
+    fn read_memory(&mut self, address: u16) -> u8 {
+        match address {
+            0x0000..=0x3FFF => {
+                // Z80 RAM (mirrored at $2000-$3FFF)
+                self.memory.read_sound(address)
+            }
+            0x4000..=0x5FFF => {
+                // YM2612 registers/ports (mirrored every 4 addresses)
+                self.sync_ym2612();
+                self.ym2612.read_register()
+            }
+            0x6000..=0x60FF => {
+                // Bank number register
+                // TODO what should this do on reads?
+                0xFF
+            }
+            0x6100..=0x7EFF => {
+                // Unused address space
+                0xFF
+            }
+            0x7F00..=0x7F1F => {
+                // VDP ports
+                self.cycles.record_z80_68k_bus_access();
+                self.read_vdp::<false>(address.into()) as u8
+            }
+            0x7F20..=0x7FFF => {
+                // Invalid addresses
+                0xFF
+            }
+            0x8000..=0xFFFF => {
+                self.cycles.record_z80_68k_bus_access();
+
+                let m68k_addr = self.z80_bank.map_to_68k_address(address);
+                match m68k_addr {
+                    0xA00000..=0xA0FFFF => {
+                        // TODO this should lock up the system
+                        0xFF
+                    }
+                    0xE00000..=0xFFFFFF => {
+                        // Z80 cannot read from 68000 working RAM
+                        // TODO should probably return Z80 open bus instead?
+                        0xFF
+                    }
+                    _ => <Self as md_m68000::BusInterface>::read_byte(self, m68k_addr),
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn write_memory(&mut self, address: u16, value: u8) {
+        match address {
+            0x0000..=0x3FFF => {
+                // Z80 RAM (mirrored at $2000-$3FFF)
+                self.memory.write_sound(address, value);
+            }
+            0x4000..=0x5FFF => {
+                // YM2612 registers/ports (mirrored every 4 addresses)
+                self.sync_ym2612();
+                match address & 0x03 {
+                    0x00 => self.ym2612.write_address_1(value),
+                    0x02 => self.ym2612.write_address_2(value),
+                    0x01 | 0x03 => self.ym2612.write_data(value),
+                    _ => unreachable!("value & 0x03 is always <= 0x03"),
+                }
+            }
+            0x6000..=0x60FF => {
+                self.z80_bank.write_bit(value.bit(0));
+            }
+            0x6100..=0x7EFF | 0x7F20..=0x7FFF => {
+                // Unused / invalid addresses
+                // TODO writes to $7F20-$7FFF should halt the system
+            }
+            0x7F00..=0x7F1F => {
+                // VDP addresses
+                self.cycles.record_z80_68k_bus_access();
+                self.write_vdp_psg::<false>(address.into(), value.into());
+            }
+            0x8000..=0xFFFF => {
+                self.cycles.record_z80_68k_bus_access();
+
+                let m68k_addr = self.z80_bank.map_to_68k_address(address);
+                if !(0xA00000..=0xA0FFFF).contains(&m68k_addr) {
+                    self.apply_write::<false>(m68k_addr, value.into());
+                } else {
+                    // TODO this should lock up the system
+                }
+            }
+        }
+    }
+
+    #[inline]
+    fn read_io(&mut self, _address: u16) -> u8 {
+        // I/O ports are not wired up to the Z80
+        0xFF
+    }
+
+    #[inline]
+    fn write_io(&mut self, _address: u16, _value: u8) {
+        // I/O ports are not wired up to the Z80
+    }
+
+    #[inline]
+    fn nmi(&self) -> InterruptLine {
+        // The NMI line is not connected to anything
+        InterruptLine::High
+    }
+
+    #[inline]
+    fn int(&self) -> InterruptLine {
+        self.vdp.z80_interrupt_line()
+    }
+
+    #[inline]
+    fn busreq(&self) -> bool {
+        self.z80_signals.busreq
+    }
+
+    #[inline]
+    fn reset(&self) -> bool {
+        self.z80_signals.reset
+    }
+}

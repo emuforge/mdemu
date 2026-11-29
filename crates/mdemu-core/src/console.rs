@@ -1,0 +1,250 @@
+//! The console: a game is loaded, and then it runs a frame at a time.
+
+use crate::bus::Bus;
+use crate::cartridge::Cartridge;
+use crate::input::{ControllerKind, Pad, Ports};
+use crate::sound;
+use crate::vdp::{self, VdpTickEffect};
+use crate::video::{Color, FrameSize, TimingMode};
+use forge_state::{StateIo, Stateful};
+use md_m68000::M68000;
+use md_z80::Z80;
+
+/// Where a console was sold. It is what games can ask for, and how fast the console is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Region {
+    /// NTSC, as in America.
+    Americas,
+    /// NTSC, as in Japan.
+    Japan,
+    /// PAL, as in Europe.
+    Europe,
+}
+
+forge_state::state_enum!(Region { Americas, Japan, Europe });
+
+impl Region {
+    /// How fast its consoles are.
+    #[must_use]
+    pub fn timing(self) -> TimingMode {
+        match self {
+            Self::Americas | Self::Japan => TimingMode::Ntsc,
+            Self::Europe => TimingMode::Pal,
+        }
+    }
+}
+
+/// What has to be the same for two runs to be the same.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Settings {
+    /// Which console it is. Without one, it is the one that the cartridge says it is for.
+    pub region: Option<Region>,
+    /// What is in the first two ports.
+    pub controllers: [ControllerKind; 2],
+    /// What every byte of the console's memory holds when it is turned on.
+    pub ram_fill: u8,
+}
+
+/// Why a file is not a game that can run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LoadError {
+    /// It is too short to have a cartridge's header.
+    TooShort,
+    /// It is larger than any cartridge.
+    TooLong,
+}
+
+impl std::fmt::Display for LoadError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::TooShort => "the file is too short to be a Mega Drive game",
+            Self::TooLong => "the file is too long to be a Mega Drive game",
+        })
+    }
+}
+
+impl std::error::Error for LoadError {}
+
+/// A console with a cartridge.
+#[derive(Debug)]
+pub struct MegaDrive {
+    m68k: M68000,
+    z80: Z80,
+    bus: Bus,
+    ram_fill: u8,
+}
+
+impl MegaDrive {
+    /// Turns the console on with a game. `save` is what its battery memory had the last time
+    /// ([`MegaDrive::save`]).
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be a cartridge.
+    pub fn load(file: &[u8], save: Option<&[u8]>, settings: &Settings) -> Result<Self, LoadError> {
+        let cartridge = Cartridge::new(file, save)?;
+        let region = settings.region.unwrap_or(cartridge.region());
+        let ports = Ports::new(settings.controllers);
+        let bus = Bus::new(cartridge, region, ports, settings.ram_fill);
+        // The console does not let TAS lock the bus, so it cannot write
+        let mut console =
+            Self { m68k: M68000::new(false), z80: Z80::new(), bus, ram_fill: settings.ram_fill };
+        console.reset_m68k();
+        Ok(console)
+    }
+
+    fn reset_m68k(&mut self) {
+        self.bus.m68k_reset = true;
+        self.m68k.execute_instruction(&mut self.bus);
+        self.bus.m68k_reset = false;
+    }
+
+    /// Presses the reset button. Memory stays as it is.
+    pub fn reset(&mut self) {
+        self.bus.reset();
+        self.reset_m68k();
+    }
+
+    /// Changes what is in the first two ports.
+    pub fn set_controllers(&mut self, kinds: [ControllerKind; 2]) {
+        self.bus.ports.set_kinds(kinds);
+    }
+
+    /// Runs until the next picture is complete.
+    pub fn run_frame(&mut self, pads: [Pad; 2]) {
+        self.bus.mixer.start_frame();
+        self.bus.ports.set_pads(pads);
+        while self.step() != VdpTickEffect::FrameComplete {}
+    }
+
+    /// Runs an instruction of the 68000, and everything else for as long.
+    #[inline]
+    fn step(&mut self) -> VdpTickEffect {
+        let bus = &mut self.bus;
+        bus.m68k_opcode = self.m68k.next_opcode();
+
+        let pc = self.m68k.pc();
+        let wait = bus.cycles.m68k_wait_cpu_cycles != 0;
+        let m68k_cycles = if wait {
+            bus.cycles.take_m68k_wait_cpu_cycles()
+        } else {
+            self.m68k.execute_instruction(bus)
+        };
+
+        let halted = bus.vdp.should_halt_cpu();
+        let mclk_cycles = bus.cycles.record_68k_instruction(pc, m68k_cycles, wait, halted);
+
+        while bus.cycles.should_tick_z80() {
+            if !bus.cycles.z80_halt {
+                self.z80.tick(bus);
+            }
+            bus.cycles.z80_cycle();
+        }
+
+        bus.tick_components(m68k_cycles, mclk_cycles, wait)
+    }
+
+    /// The last picture, a row after another, and its size. The size can change at any frame.
+    #[must_use]
+    pub fn picture(&self) -> (&[Color], FrameSize) {
+        let size = self.bus.vdp.frame_size();
+        (&self.bus.vdp.frame_buffer()[..(size.width * size.height) as usize], size)
+    }
+
+    /// The last frame's sound: 16 bits, left and right in turn.
+    #[must_use]
+    pub fn sound(&self) -> &[i16] {
+        self.bus.mixer.output()
+    }
+
+    /// How many samples a second has for each side, as a fraction. It stays the same.
+    #[must_use]
+    pub fn sound_rate(&self) -> (u64, u64) {
+        (self.master_clock(), sound::CYCLES)
+    }
+
+    /// How many frames a second has, as a fraction. It is different when a game draws two fields.
+    #[must_use]
+    pub fn frame_rate(&self) -> (u64, u64) {
+        // In halves of a line, as a field can have half of one
+        let half_lines = (self.bus.vdp.average_scanlines_per_frame() * 2.0) as u64;
+        (self.master_clock() * 2, vdp::MCLK_CYCLES_PER_SCANLINE * half_lines)
+    }
+
+    fn master_clock(&self) -> u64 {
+        match self.bus.region.timing() {
+            TimingMode::Ntsc => 53_693_175,
+            TimingMode::Pal => 53_203_424,
+        }
+    }
+
+    /// Which console it is.
+    #[must_use]
+    pub fn region(&self) -> Region {
+        self.bus.region
+    }
+
+    /// The 68000's memory, in words.
+    #[must_use]
+    pub fn ram(&self) -> &[u16] {
+        self.bus.memory.main()
+    }
+
+    /// What has to be kept for the game when the console is turned off. It is empty when the
+    /// cartridge keeps nothing.
+    #[must_use]
+    pub fn save(&self) -> &[u8] {
+        self.bus.cartridge.save()
+    }
+
+    /// Whether that was written since the last time this was asked.
+    pub fn take_save_written(&mut self) -> bool {
+        self.bus.cartridge.take_save_written()
+    }
+
+    fn state(&mut self, io: &mut StateIo) {
+        io.section(*b"CONS", 1, |io, _| {
+            let mut region = self.bus.region;
+            region.state(io);
+            if region != self.bus.region {
+                io.fail("the state is from a console of another region");
+            }
+            self.ram_fill.state(io);
+        });
+        self.m68k.state(io);
+        self.z80.state(io);
+        io.section(*b"BUS ", 1, |io, _| self.bus.state(io));
+        if io.loading() && !self.bus.is_sane() {
+            io.fail("the state has values that no console can have");
+        }
+    }
+
+    /// Everything that can change, and nothing of the game's file.
+    #[must_use]
+    pub fn save_state(&mut self) -> Vec<u8> {
+        let mut io = StateIo::save();
+        self.state(&mut io);
+        io.into_bytes()
+    }
+
+    /// Goes on from a state of the same game. One that cannot be used changes nothing.
+    ///
+    /// # Errors
+    ///
+    /// Why it cannot be used.
+    pub fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        let tags = forge_state::check(state)?;
+        if tags != [*b"CONS", *b"M68K", *b"Z80 ", *b"BUS "] {
+            return Err("it is not a Mega Drive's state".into());
+        }
+        let before = self.save_state();
+        let mut io = StateIo::load(state.to_vec());
+        self.state(&mut io);
+        let Some(error) = io.failed().map(str::to_owned) else { return Ok(()) };
+        self.state(&mut StateIo::load(before));
+        Err(error)
+    }
+}
+
+#[cfg(test)]
+mod tests;
