@@ -286,6 +286,13 @@ fn region(rom: &[u8]) -> Option<Region> {
         .find_map(|(bit, region)| bits.bit(bit).then_some(region))
 }
 
+/// A file's cartridge, without what copiers did to it: their header, and the order of bytes. It is
+/// what identifies a game, whichever kind of file it is in.
+#[must_use]
+pub fn cartridge_data(file: &[u8]) -> Vec<u8> {
+    if file.len() < 0x200 { file.to_vec() } else { plain_order(file.to_vec()) }
+}
+
 /// A cartridge in the console.
 #[derive(Debug)]
 pub struct Cartridge {
@@ -360,6 +367,11 @@ impl Cartridge {
     /// What a battery or an EEPROM keeps. It is empty when there is nothing to keep.
     pub fn save(&self) -> &[u8] {
         if self.external.is_persistent() { self.external.get_memory() } else { &[] }
+    }
+
+    /// Puts back what was kept, and says whether it fits.
+    pub fn load_save(&mut self, save: &[u8]) -> bool {
+        self.external.is_persistent() && self.external.load_memory(save)
     }
 
     /// Whether that was written since the last time this was asked.
@@ -444,8 +456,12 @@ impl Cartridge {
     }
 }
 
+fn plain_order(rom: Vec<u8>) -> Vec<u8> {
+    ensure_big_endian(deinterleave_rom(remove_copier_header(rom)))
+}
+
 fn ensure_rom_in_expected_format(rom: Vec<u8>) -> Vec<u8> {
-    let mut rom = ensure_big_endian(deinterleave_rom(remove_copier_header(rom)));
+    let mut rom = plain_order(rom);
     // A cartridge smaller than this repeats, as its upper address lines are not connected
     const MIN_ROM_LEN: usize = 1024;
     while rom.len() < MIN_ROM_LEN {

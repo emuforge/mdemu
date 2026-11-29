@@ -514,6 +514,10 @@ impl<State: EepromState + Debug, const N: usize> EepromChip<State, N> {
         dirty
     }
 
+    pub fn memory_mut(&mut self) -> &mut [u8] {
+        &mut self.memory
+    }
+
     pub fn get_memory(&self) -> &[u8] {
         &self.memory
     }

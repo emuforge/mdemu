@@ -1,0 +1,17 @@
+[package]
+name = "mdemu"
+description = "mdemu's standalone mode: what forge needs to know of the Mega Drive."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-app = { git = "https://github.com/emuforge/forge", rev = "ea5ed4f1585eaaed67fcfed6571d4205826d6af6" }
+mdemu-core = { path = "../../crates/mdemu-core" }

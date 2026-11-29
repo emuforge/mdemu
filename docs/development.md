@@ -15,6 +15,12 @@ cargo install --locked cargo-deny
 cargo install --locked --git https://github.com/emuforge/forge forge-docs
 ```
 
+On Linux, the app also needs `libasound2-dev` and `libudev-dev`. To play a game:
+
+```
+cargo run --release -p mdemu -- GAME
+```
+
 ## This documentation
 
 It is the Markdown in `docs/`, and emuforge.org makes the pages. The harness says

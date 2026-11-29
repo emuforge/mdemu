@@ -10,16 +10,16 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 | Feature | State |
 |---|---|
 | One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
-| A game from its file on the command line, and the base's options | planned |
-| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | planned |
-| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | planned |
-| Sound and volume | planned |
-| Gamepads on every port, plugged in at any time, and the keyboard | planned |
-| Standard button mapping, with every control able to be mapped again | planned |
-| The console's own saves | planned |
-| Ten savestate slots for each game, with pictures, and starting from a state | planned |
-| Settings kept between runs, and changed while a game runs | planned |
-| Rewind and fast forward, from forge (a stepped core; otherwise *not for this console*) | planned |
+| A game from its file on the command line, and the base's options | done |
+| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
+| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |
+| Sound and volume | done, and not listened to yet |
+| Gamepads on every port, plugged in at any time, and the keyboard | started: gamepads were not tested |
+| Standard button mapping, with every control able to be mapped again | started: every button in the menu, with one mapping for all |
+| The console's own saves | done |
+| Ten savestate slots for each game, with pictures, and starting from a state | done |
+| Settings kept between runs, and changed while a game runs | done. The region waits for a reset, as it is which console it is |
+| Rewind and fast forward, from forge | started: fast forward, in the app |
 | What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
 
 ## The console's hardware

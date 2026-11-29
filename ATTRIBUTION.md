@@ -42,8 +42,13 @@ and Tasco Deluxe's documentation of the SVP. The comments in the code say where.
 
 ## Others
 
-- **forge,** emuforge's shared parts, for savestates:
-  <https://github.com/emuforge/forge>, GPL-3.0-or-later.
+- **forge,** emuforge's shared parts, for the app, its menu and savestates:
+  <https://github.com/emuforge/forge>, GPL-3.0-or-later. The menu's font is from
+  `font8x8` by Daniel Hepper, in the public domain.
+- **The gamepad mappings** that `gilrs` has are from the SDL game controller
+  database.
+- This software is based in part on the work of the Independent JPEG Group
+  (through the `jpeg-encoder` crate, which writes screenshots).
 - **SingleStepTests' 68000 tests,** <https://github.com/SingleStepTests/m68000>, MIT, at
   `64b253116a3de04aaac4346c43680960dc9b67e5`, made with MAME's 68000. They are used
   to test the port, and are not in this repository.

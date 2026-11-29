@@ -9,6 +9,14 @@ targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]
 # Dev-dependencies build the tests only and ship in nothing.
 exclude-dev = true
 
+[advisories]
+ignore = [
+    # Unmaintained, not a vulnerability, and it has no maintained release.
+    # winit's Wayland title bars use it (sctk-adwaita, ab_glyph), which
+    # desktops that draw none themselves need. To go when winit moves on.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; only winit's Wayland window decorations use it" },
+]
+
 [licenses]
 allow = [
     "GPL-3.0-only",
@@ -20,6 +28,9 @@ allow = [
     "BSD-2-Clause",
     "BSD-3-Clause",
     "ISC",
+    # Parts of jpeg-encoder. It goes together with the GPL, and asks for the line in
+    # ATTRIBUTION.md.
+    "IJG",
     "Zlib",
     "Unlicense",
     "Unicode-3.0",

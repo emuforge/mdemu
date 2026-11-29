@@ -197,6 +197,11 @@ impl MegaDrive {
         self.bus.cartridge.save()
     }
 
+    /// Puts back what was kept, and says whether it fits the cartridge.
+    pub fn load_save(&mut self, save: &[u8]) -> bool {
+        self.bus.cartridge.load_save(save)
+    }
+
     /// Whether that was written since the last time this was asked.
     pub fn take_save_written(&mut self) -> bool {
         self.bus.cartridge.take_save_written()

@@ -50,6 +50,7 @@ fn the_formats_of_copiers_are_the_same_cartridge() {
     let header = |data: &[u8]| [&[0; 0x200][..], data].concat();
     for other in [header(&plain), swapped, header(&interleaved), interleaved] {
         assert_eq!(load(&other).rom.0, load(&plain).rom.0);
+        assert_eq!(cartridge_data(&other), plain);
     }
 }
 
@@ -84,6 +85,9 @@ fn battery_memory_is_where_the_header_says_and_is_kept() {
     let save = cartridge.save().to_vec();
     let mut again = Cartridge::new(&file, Some(&save)).unwrap();
     assert_eq!((again.read_byte(0x200003, 0), again.read_word(0x200002, 0)), (0x12, 0x1212));
+    let mut later = load(&file);
+    assert!(later.load_save(&save) && !later.load_save(&save[1..]));
+    assert_eq!(later.save(), save);
 }
 
 #[test]

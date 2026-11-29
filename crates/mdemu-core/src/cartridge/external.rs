@@ -264,6 +264,10 @@ impl Eeprom {
     fn get_memory(&self) -> &[u8] {
         match_each_eeprom!(self, chip => chip.get_memory())
     }
+
+    fn memory_mut(&mut self) -> &mut [u8] {
+        match_each_eeprom!(self, chip => chip.memory_mut())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -359,6 +363,20 @@ impl ExternalMemory {
             Self::Ram(ram) => &ram.ram,
             Self::Eeprom { chip, .. } => chip.get_memory(),
         }
+    }
+
+    /// Replaces all of its memory, if this is as long as that is.
+    pub fn load_memory(&mut self, from: &[u8]) -> bool {
+        let memory = match self {
+            Self::None => return false,
+            Self::Ram(ram) => &mut ram.ram[..],
+            Self::Eeprom { chip, .. } => chip.memory_mut(),
+        };
+        let fits = memory.len() == from.len();
+        if fits {
+            memory.copy_from_slice(from);
+        }
+        fits
     }
 
     pub fn is_persistent(&self) -> bool {
