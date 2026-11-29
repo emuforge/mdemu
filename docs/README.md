@@ -1,0 +1,8 @@
+# mdemu
+
+A Mega Drive / Genesis emulator core in Rust, part of [emuforge](https://emuforge.org). These pages
+are for people who build it and work on it.
+
+- [Status](status.md): what works today
+- [Features](features.md): the base and the console's hardware, and what is there
+- [Development](development.md): how to build, check and test it

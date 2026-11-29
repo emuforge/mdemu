@@ -1,0 +1,57 @@
+# Features
+
+mdemu has the
+[base](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-base)
+that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. **State** is
+*done*, *planned*, *to be surveyed*, or *not for this console* with the reason.
+
+## The base
+
+| Feature | State |
+|---|---|
+| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
+| A game from its file on the command line, and the base's options | planned |
+| The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | planned |
+| Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | planned |
+| Sound and volume | planned |
+| Gamepads on every port, plugged in at any time, and the keyboard | planned |
+| Standard button mapping, with every control able to be mapped again | planned |
+| The console's own saves | planned |
+| Ten savestate slots for each game, with pictures, and starting from a state | planned |
+| Settings kept between runs, and changed while a game runs | planned |
+| Rewind and fast forward, from forge (a stepped core; otherwise *not for this console*) | planned |
+| What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
+
+## The console's hardware
+
+| Mega Drive | State |
+|---|---|
+| ROM files as they are, and in the formats of old copiers | planned |
+| NTSC (Japan and America) and PAL | planned |
+| 68000, Z80, VDP, YM2612 and PSG | planned |
+| Battery memory and the kinds of EEPROM that games use | planned |
+| Bank switching for large cartridges, and lock-on cartridges | planned |
+| The SVP chip. What its own ROM does is surveyed first | to be surveyed |
+| Controllers with three and six buttons | planned |
+| Mouse, adapters for more players (with those in cartridges), light guns, XE-1AP and other devices | to be surveyed |
+
+| 32X | State |
+|---|---|
+| Two SH-2s, the VDP and PWM sound | planned |
+| Our own replacement for its boot ROMs | planned |
+
+| Mega CD | State |
+|---|---|
+| Its 68000, graphics, PCM sound, CD controller and drive, and CD audio | planned |
+| CUE/BIN and CHD images, with a part from forge, and games on several discs | planned |
+| Backup memory, and the cartridge with more of it | planned |
+| Our own replacement for its BIOS | planned |
+| A cartridge and a disc together, and the 32X with the Mega CD | planned |
+
+## Extras
+
+Everything else is an
+[extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
+an optional crate that plugs in. The plug points that mdemu has are named here.
+There are none yet. Playing back movies to test
+the core is the lab's work.
