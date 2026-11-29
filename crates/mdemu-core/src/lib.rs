@@ -15,6 +15,7 @@ mod console;
 mod input;
 mod memory;
 mod psg;
+mod s32x;
 mod sound;
 mod svp;
 mod timing;

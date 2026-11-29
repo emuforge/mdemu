@@ -28,7 +28,10 @@ its problems here, and not to them.
   - the PSG (`psg.rs`), from `backend/ti-sn76489`, as this console has it;
   - the bus, its timing, controllers and how the console runs (`bus.rs`, `timing.rs`,
     `input.rs` and `console.rs`), from `backend/genesis-core`;
-  - how loud the PSG is and the frequencies of the filters (`sound.rs`), from
+  - the 32X (`s32x.rs` and `s32x/`: its registers, VDP, PWM sound and memory), from
+    `backend/s32x-core`, and how it is joined to the console, from `backend/genesis-core`.
+    Its bus is mdemu's own, and its boot code (`s32x/boot.rs`) is not from there;
+  - how loud the PSG and the PWM are and the frequencies of the filters (`sound.rs`), from
     `backend/genesis-core`. The mixer itself is mdemu's own;
   - reading bits and bytes (`crates/md-bits`), from
     `common/jgenesis-common/src/num.rs`.
@@ -41,6 +44,22 @@ Its license is in `licenses/jgenesis-LICENSE`.
 Its sources name others' research that its code rests on: the gendev.spritesmind.net
 forum (with its list of EEPROM games), Kabuto's notes on plutiedev.com, and notaz's
 and Tasco Deluxe's documentation of the SVP. The comments in the code say where.
+
+## The 32X's boot code
+
+It is mdemu's own. It rests on public documentation, and on what games' own code after the
+first $800 bytes calls, and on what games read and write when they run:
+
+- [WLA-DX's documentation](https://wla-dx.readthedocs.io/en/latest/sega32x.html) of 32X
+  cartridges, and [32XDK's wiki](https://github.com/viciious/32XDK/wiki), read on 2026-11-29.
+  Search results of developers' posts on gendev.spritesmind.net also helped. The posts
+  themselves could not be read.
+- Comments in the base's code, which say that games rely on the cache, and that the maker's code
+  in cartridges is in the console's ROM too. So that code was not disassembled either. A
+  log of where the 68000 was did show six words of its instructions, at the end of it. They
+  were not decoded, and nothing here rests on them.
+
+The console's ROMs were not read, and nor was a disassembly of them.
 
 ## Others
 

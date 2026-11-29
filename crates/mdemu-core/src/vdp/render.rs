@@ -1,7 +1,7 @@
 //! Drawing a line: planes, the window and how they are put together.
 
 use crate::vdp;
-use crate::vdp::colors::ColorModifier;
+use crate::vdp::colors::{ColorModifier, ColorTables};
 use crate::vdp::registers::{
     DebugRegister, HorizontalDisplaySize, InterlacingMode, Plane, Registers, ScrollSize,
     VerticalDisplaySize, VerticalScrollMode,
@@ -213,6 +213,7 @@ impl Vdp {
                 color,
                 ColorModifier::None,
                 screen_width,
+                self.color_tables,
             );
         }
     }
@@ -467,6 +468,7 @@ impl Vdp {
                 pixel_color,
                 color_modifier,
                 screen_width,
+                self.color_tables,
             );
         }
     }
@@ -554,6 +556,7 @@ impl Vdp {
                         color,
                         ColorModifier::None,
                         screen_width,
+                        self.color_tables,
                     );
                 }
             }
@@ -576,12 +579,13 @@ pub(super) fn set_in_frame_buffer(
     color: u16,
     modifier: ColorModifier,
     screen_width: u32,
+    tables: &ColorTables,
 ) {
     let r = ((color >> 1) & 0x07) as u8;
     let g = ((color >> 5) & 0x07) as u8;
     let b = ((color >> 9) & 0x07) as u8;
     let a = (color >> 15) as u8;
-    let rgb_color = colors::gen_to_rgba(r, g, b, a, modifier);
+    let rgb_color = colors::gen_to_rgba(r, g, b, a, modifier, tables);
 
     frame_buffer[(row * screen_width + col) as usize] = rgb_color;
 }

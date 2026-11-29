@@ -9,6 +9,7 @@
 //! the bilinear transform and written here, as `tan` can differ between machines. Adding and
 //! multiplying cannot. A front end changes the rate to the host's.
 
+use crate::s32x::Sound;
 use crate::video::TimingMode;
 use std::collections::VecDeque;
 
@@ -17,6 +18,8 @@ pub const CYCLES: u64 = 1008;
 
 /// How loud the PSG is next to the YM2612: -7 dB.
 const PSG_VOLUME: f64 = 0.44668359215096315;
+/// How loud the 32X's PWM is: -2 dB.
+const PWM_VOLUME: f64 = 0.7943282347242815;
 /// The largest that the YM2612's six channels add up to.
 const YM2612_MAX: f64 = 49152.0;
 
@@ -127,19 +130,27 @@ impl Mixer {
             && self.filters.iter().flatten().all(|f| f.input.is_finite() && f.output.is_finite())
     }
 
-    /// Makes all the samples that both chips are far enough for.
-    pub fn mix(&mut self) {
+    /// Makes all the samples that the chips are far enough for. `pwm` is a 32X's, which has its
+    /// samples at this rate too.
+    pub fn mix(&mut self, mut pwm: Option<&mut Sound>) {
         while !self.ym2612.is_empty() {
             let ready = self.psg.len() * usize::from(PSG_PARTS)
                 - usize::from(if self.psg.is_empty() { 0 } else { PSG_PARTS - self.psg_parts });
             if ready < usize::from(YM2612_PARTS) {
                 return;
             }
+            let pwm = match &mut pwm {
+                Some(pwm) => match pwm.pop() {
+                    Some(sample) => sample,
+                    None => return,
+                },
+                None => [0.0; 2],
+            };
             let psg = self.psg_mean() * PSG_VOLUME;
             let Some((left, right)) = self.ym2612.pop_front() else { return };
             for (side, sample) in [left, right].into_iter().enumerate() {
                 let [high, low] = &mut self.filters[side];
-                let mixed = f64::from(sample) / YM2612_MAX + psg;
+                let mixed = f64::from(sample) / YM2612_MAX + psg + pwm[side] * PWM_VOLUME;
                 let filtered = low.next(&self.numbers[1], high.next(&self.numbers[0], mixed));
                 self.output.push((filtered.clamp(-1.0, 1.0) * 32767.0).round() as i16);
             }
@@ -176,7 +187,7 @@ mod tests {
         }
         for n in 0..21 {
             mixer.push_psg(f64::from(n));
-            mixer.mix();
+            mixer.mix(None);
             // The samples end after 4.2, 8.4, 12.6, 16.8 and 21 of the PSG's
             assert_eq!(mixer.output().len() / 2, (n as usize + 1) * 5 / 21, "after {}", n + 1);
         }
@@ -203,7 +214,7 @@ mod tests {
                     mixer.push_ym2612((wave * 16384, wave * 16384));
                     mixer.psg.extend([0.0; 5]);
                 }
-                mixer.mix();
+                mixer.mix(None);
                 mixer.psg.clear();
                 mixer.output()[100_000..].iter().map(|s| s.unsigned_abs()).max().unwrap()
             };

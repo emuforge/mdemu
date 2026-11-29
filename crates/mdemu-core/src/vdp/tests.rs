@@ -1,7 +1,7 @@
 use super::*;
 
 fn new_vdp() -> Vdp {
-    Vdp::new(TimingMode::Ntsc)
+    Vdp::new(TimingMode::Ntsc, false)
 }
 
 fn v_counter_test(expected: &[u8], vdp: &mut Vdp) {

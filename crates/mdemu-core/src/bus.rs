@@ -8,6 +8,7 @@ use crate::cartridge::Cartridge;
 use crate::input::Ports;
 use crate::memory::Memory;
 use crate::psg::{Sn76489, Sn76489TickEffect};
+use crate::s32x::Sega32X;
 use crate::sound::Mixer;
 use crate::timing::{self, CycleCounters};
 use crate::vdp::{self, Vdp, VdpBusView, VdpTickEffect};
@@ -16,6 +17,9 @@ use crate::ym2612::Ym2612;
 use md_bits::{GetBit, U16Ext};
 use md_z80::InterruptLine;
 use std::{cmp, mem};
+
+/// What a console with a 32X has at $A130EC.
+const MARS: [u8; 4] = *b"MARS";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Z80BankRegister {
@@ -67,6 +71,7 @@ forge_state::state_struct!(PendingWrites { byte, word });
 
 /// What the VDP reads from when it copies memory.
 struct DmaView<'bus> {
+    s32x: Option<&'bus Sega32X>,
     cartridge: &'bus mut Cartridge,
     memory: &'bus Memory,
     open_bus: &'bus mut u16,
@@ -75,7 +80,9 @@ struct DmaView<'bus> {
 impl VdpBusView for DmaView<'_> {
     fn read_word_for_dma(&mut self, address: u32) -> u16 {
         match address {
-            0x000000..=0x3FFFFF => self.cartridge.read_word_for_dma(address, self.open_bus),
+            0x000000..=0x3FFFFF if self.s32x.is_none_or(Sega32X::cartridge_in_place) => {
+                self.cartridge.read_word_for_dma(address, self.open_bus)
+            }
             0xE00000..=0xFFFFFF => self.memory.read_main::<true>(address),
             _ => *self.open_bus,
         }
@@ -85,6 +92,8 @@ impl VdpBusView for DmaView<'_> {
 #[derive(Debug)]
 pub struct Bus {
     pub cartridge: Cartridge,
+    /// It has a section of its own in a savestate, and only when it is there.
+    pub s32x: Option<Box<Sega32X>>,
     pub memory: Memory,
     pub vdp: Vdp,
     pub psg: Sn76489,
@@ -104,15 +113,17 @@ pub struct Bus {
 forge_state::state_struct!(Bus {
     cartridge, memory, vdp, psg, ym2612, ports, z80_bank, z80_signals, pending_writes, cycles,
     open_bus, m68k_opcode, m68k_reset, mixer,
-} skip { region });
+} skip { s32x, region });
 
 impl Bus {
     pub fn new(cartridge: Cartridge, region: Region, ports: Ports, ram_fill: u8) -> Self {
         let timing = region.timing();
+        let s32x = cartridge.needs_32x().then(|| Box::new(Sega32X::new(timing)));
         Self {
+            vdp: Vdp::new(timing, s32x.is_some()),
             cartridge,
+            s32x,
             memory: Memory::new(ram_fill),
-            vdp: Vdp::new(timing),
             psg: Sn76489::new(),
             ym2612: Ym2612::new(),
             ports,
@@ -138,10 +149,17 @@ impl Bus {
             && self.vdp.is_sane()
             && self.pending_writes.byte.len() + self.pending_writes.word.len() < 1024
             && self.z80_bank.bank_number < 1 << Z80BankRegister::BITS
+            && self
+                .s32x
+                .as_ref()
+                .is_none_or(|s32x| s32x.is_sane(self.vdp.scanline(), self.vdp.scanline_mclk()))
     }
 
     /// The reset button.
     pub fn reset(&mut self) {
+        if let Some(s32x) = &mut self.s32x {
+            s32x.reset();
+        }
         self.z80_signals = Z80Signals::default();
         self.sync_ym2612();
         self.ym2612.reset();
@@ -169,6 +187,7 @@ impl Bus {
         let effect = self.vdp.tick(
             mclk_cycles,
             &mut DmaView {
+                s32x: self.s32x.as_deref(),
                 cartridge: &mut self.cartridge,
                 memory: &self.memory,
                 open_bus: &mut self.open_bus,
@@ -182,7 +201,11 @@ impl Bus {
             for sample in self.ym2612.drain_output_samples() {
                 self.mixer.push_ym2612(sample);
             }
-            self.mixer.mix();
+            self.mixer.mix(self.s32x.as_mut().map(|s32x| s32x.sound()));
+        }
+
+        if let Some(s32x) = &mut self.s32x {
+            s32x.tick(mclk_cycles, self.vdp.scanlines_in_current_frame(), &mut self.cartridge);
         }
 
         check_for_long_dma_skip(&self.vdp, &mut self.cycles);
@@ -192,6 +215,12 @@ impl Bus {
         }
 
         self.apply_pending_writes();
+
+        if effect == VdpTickEffect::FrameComplete
+            && let Some(s32x) = &mut self.s32x
+        {
+            s32x.composite_frame(&mut self.vdp);
+        }
 
         effect
     }
@@ -212,15 +241,57 @@ impl Bus {
         self.pending_writes = pending_writes;
     }
 
-    /// Reads what is in the cartridge slot: its memory, or the SVP's registers.
+    /// Reads what is in the cartridge slot: the cartridge's memory, the SVP's registers, or a 32X
+    /// and the cartridge in it.
     #[inline]
     fn read_slot<const WORD: bool>(&mut self, address: u32) -> u16 {
-        self.cartridge.read::<WORD>(address, self.open_bus)
+        let (cartridge, open_bus) = (&mut self.cartridge, self.open_bus);
+        if let Some(s32x) = &mut self.s32x {
+            match address {
+                0x000000..=0x3FFFFF if s32x.adapter_enabled() => {
+                    return s32x.m68k_read_cartridge::<WORD>(address, open_bus, cartridge);
+                }
+                0x800000..=0x9FFFFF if s32x.adapter_enabled() => {
+                    return s32x.m68k_read_memory::<WORD>(address, open_bus, cartridge);
+                }
+                0xA130EC..=0xA130EF => {
+                    // Games look for this to know that there is a 32X
+                    let i = (address & 3) as usize;
+                    return if WORD {
+                        u16::from_be_bytes([MARS[i & 2], MARS[i | 1]])
+                    } else {
+                        MARS[i].into()
+                    };
+                }
+                0xA15000..=0xA15FFF => {
+                    return s32x.m68k_read_register::<WORD>(address, open_bus);
+                }
+                _ => {}
+            }
+        }
+        match address {
+            0x000000..=0x7FFFFF | 0xA15000..=0xA15FFF => cartridge.read::<WORD>(address, open_bus),
+            _ if WORD => open_bus,
+            _ => open_bus.be_byte(address & 1).into(),
+        }
     }
 
-    /// Writes to it: its memory, or registers at $A13000 or (the SVP's) at $A15000.
+    /// Writes to it: its memory, or registers at $A13000 or (the SVP's or the 32X's) at $A15000.
     #[inline]
     fn write_slot<const WORD: bool>(&mut self, address: u32, value: u16) {
+        if let Some(s32x) = &mut self.s32x {
+            let cartridge = &mut self.cartridge;
+            match address {
+                0x000000..=0x3FFFFF if s32x.adapter_enabled() => {
+                    return s32x.m68k_write_cartridge::<WORD>(address, value, cartridge);
+                }
+                0x800000..=0x9FFFFF if s32x.adapter_enabled() => {
+                    return s32x.m68k_write_memory::<WORD>(address, value, cartridge);
+                }
+                0xA15000..=0xA15FFF => return s32x.m68k_write_register::<WORD>(address, value),
+                _ => {}
+            }
+        }
         self.cartridge.write::<WORD>(address, value);
     }
 
@@ -228,7 +299,9 @@ impl Bus {
         let address = address & 0xFFFFFF;
 
         let value = match address {
-            0x000000..=0x7FFFFF | 0xA15000..=0xA15FFF => self.read_slot::<WORD>(address),
+            0x000000..=0x9FFFFF | 0xA130EC..=0xA130EF | 0xA15000..=0xA15FFF => {
+                self.read_slot::<WORD>(address)
+            }
             0xA00000..=0xA0FFFF if self.z80_signals.busack() => {
                 // Z80 memory map; 68k can only access when the Z80 is running and removed from the bus
                 self.cycles.record_68k_z80_bus_access();
@@ -285,7 +358,7 @@ impl Bus {
 
         match address {
             // $A13000 and $A15000 are registers of some cartridges
-            0x000000..=0x7FFFFF | 0xA13000..=0xA13FFF | 0xA15000..=0xA15FFF => {
+            0x000000..=0x9FFFFF | 0xA13000..=0xA13FFF | 0xA15000..=0xA15FFF => {
                 self.write_slot::<WORD>(address, value);
             }
             0xA00000..=0xA0FFFF if self.z80_signals.busack() => {

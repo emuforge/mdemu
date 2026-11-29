@@ -10,6 +10,7 @@ mod sprites;
 #[cfg(test)]
 mod tests;
 
+use crate::vdp::colors::ColorTables;
 use crate::vdp::cramdots::CramDotBuffer;
 use crate::vdp::fifo::{VdpFifo, VdpFifoEntry, VramWriteSize};
 use crate::vdp::registers::{
@@ -609,6 +610,7 @@ pub struct Vdp {
     // Used to store writes to data port while FIFO is full
     pending_fifo_writes: VecDeque<VdpFifoEntry>,
     timing_mode: TimingMode,
+    color_tables: &'static ColorTables,
     control_port: ControlPort,
     state: InternalState,
     sprite_state: SpriteState,
@@ -626,11 +628,17 @@ pub struct Vdp {
     vdp_event_idx: u8,
 }
 
-forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, vdp_event_times });
+forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times });
 
 impl Vdp {
-    pub fn new(timing_mode: TimingMode) -> Self {
+    /// `with_32x` makes its colours darker, as they are with a 32X.
+    pub fn new(timing_mode: TimingMode, with_32x: bool) -> Self {
         Self {
+            color_tables: if with_32x {
+                &ColorTables::NON_LINEAR_DARK
+            } else {
+                &ColorTables::NON_LINEAR
+            },
             frame_buffer: crate::boxed(),
             cram_dots: CramDotBuffer::new(),
             vram: crate::boxed(),
@@ -1861,6 +1869,23 @@ impl Vdp {
     #[inline]
     pub fn frame_buffer(&self) -> &[Color; FRAME_BUFFER_LEN] {
         &self.frame_buffer
+    }
+
+    #[inline]
+    pub fn frame_buffer_mut(&mut self) -> &mut [Color; FRAME_BUFFER_LEN] {
+        &mut self.frame_buffer
+    }
+
+    pub fn is_interlaced_frame(&self) -> bool {
+        self.state.interlaced_frame
+    }
+
+    pub fn is_interlaced_odd(&self) -> bool {
+        self.state.interlaced_odd()
+    }
+
+    pub fn scanline(&self) -> u16 {
+        self.state.scanline
     }
 
     #[inline]

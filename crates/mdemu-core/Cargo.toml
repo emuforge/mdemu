@@ -16,4 +16,5 @@ workspace = true
 forge-state = { git = "https://github.com/emuforge/forge", rev = "ea5ed4f1585eaaed67fcfed6571d4205826d6af6" }
 md-bits = { path = "../md-bits" }
 md-m68000 = { path = "../md-m68000" }
+md-sh2 = { path = "../md-sh2" }
 md-z80 = { path = "../md-z80" }

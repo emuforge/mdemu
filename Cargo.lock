@@ -1025,6 +1025,7 @@ dependencies = [
  "forge-state",
  "md-bits",
  "md-m68000",
+ "md-sh2",
  "md-z80",
 ]
 

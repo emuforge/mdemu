@@ -96,6 +96,12 @@ impl Sh2 {
             && self.serial.is_sane()
     }
 
+    /// Whether its cache is on.
+    #[must_use]
+    pub fn cache_enabled(&self) -> bool {
+        self.cache.read_control() & 1 != 0
+    }
+
     /// Execute up to `ticks` instructions.
     ///
     /// Will not execute any instructions if a reset is performed or an interrupt is handled.

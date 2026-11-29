@@ -293,6 +293,25 @@ pub fn cartridge_data(file: &[u8]) -> Vec<u8> {
     if file.len() < 0x200 { file.to_vec() } else { plain_order(file.to_vec()) }
 }
 
+/// Whether a cartridge says that it is for a 32X: in its console's name, or in the header that
+/// tells a 32X how to start it. Some have only one, and some only the header without its name, so
+/// it can also be one whose addresses are all in the SH-2s' memory.
+fn needs_32x(rom: &[u8]) -> bool {
+    let Some(header) = rom.get(0x3C0..0x3F0) else { return false };
+    let long =
+        |i: usize| u32::from_be_bytes([header[i], header[i + 1], header[i + 2], header[i + 3]]);
+    let in_memory = |address: u32| matches!(address >> 24, 0x02 | 0x06 | 0x22 | 0x26);
+    let [source, destination, size] = [0x14, 0x18, 0x1C].map(long);
+    let addresses = [0x20, 0x24, 0x28, 0x2C].map(long);
+
+    &rom[0x100..0x108] == b"SEGA 32X"
+        || header.starts_with(b"MARS CHECK MODE")
+        || (addresses.into_iter().all(|address| in_memory(address) && address % 2 == 0)
+            && (source as usize) < rom.len()
+            && size % 4 == 0
+            && u64::from(destination) + u64::from(size) <= 0x40000)
+}
+
 /// A cartridge in the console.
 #[derive(Debug)]
 pub struct Cartridge {
@@ -300,9 +319,10 @@ pub struct Cartridge {
     external: ExternalMemory,
     mapper: Mapper,
     region: Region,
+    needs_32x: bool,
 }
 
-forge_state::state_struct!(Cartridge { external, mapper } skip { rom, region });
+forge_state::state_struct!(Cartridge { external, mapper } skip { rom, region, needs_32x });
 
 const TRIPLE_PLAY_GOLD_SERIAL: &[u8] = b"T-172116";
 const TRIPLE_PLAY_96_SERIAL: &[u8] = b"T-172026";
@@ -322,6 +342,7 @@ impl Cartridge {
         let checksum = crc32(file);
         let mut rom_bytes = ensure_rom_in_expected_format(file.to_vec());
         let region = region(&rom_bytes).unwrap_or(Region::Americas);
+        let needs_32x = needs_32x(&rom_bytes);
         let external_memory = ExternalMemory::from_rom(&rom_bytes, checksum, save);
 
         let serial_number = &rom_bytes[0x183..0x18B];
@@ -356,7 +377,12 @@ impl Cartridge {
             rom_bytes = fix_quackshot_rev_a_rom(&rom_bytes);
         }
 
-        Ok(Self { rom: Rom::new(&rom_bytes), external: external_memory, mapper, region })
+        Ok(Self { rom: Rom::new(&rom_bytes), external: external_memory, mapper, region, needs_32x })
+    }
+
+    /// Whether it is for a 32X.
+    pub fn needs_32x(&self) -> bool {
+        self.needs_32x
     }
 
     /// The console that it says it is for.

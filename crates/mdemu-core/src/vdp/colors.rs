@@ -18,6 +18,13 @@ impl ColorTables {
         shadow: [0, 29, 52, 70, 87, 101, 116, 130],
         highlight: [130, 144, 158, 172, 187, 206, 228, 255],
     };
+
+    /// With a 32X, the console's colours are darker: all of these are 8 less.
+    pub const NON_LINEAR_DARK: Self = Self {
+        normal: [0, 44, 79, 108, 136, 164, 198, 247],
+        shadow: [0, 21, 44, 62, 79, 93, 108, 122],
+        highlight: [122, 136, 150, 164, 179, 198, 220, 247],
+    };
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -53,11 +60,18 @@ impl AddAssign for ColorModifier {
 }
 
 #[inline]
-pub fn gen_to_rgba(r: u8, g: u8, b: u8, a: u8, modifier: ColorModifier) -> Color {
+pub fn gen_to_rgba(
+    r: u8,
+    g: u8,
+    b: u8,
+    a: u8,
+    modifier: ColorModifier,
+    tables: &ColorTables,
+) -> Color {
     let colors = match modifier {
-        ColorModifier::None => ColorTables::NON_LINEAR.normal,
-        ColorModifier::Shadow => ColorTables::NON_LINEAR.shadow,
-        ColorModifier::Highlight => ColorTables::NON_LINEAR.highlight,
+        ColorModifier::None => tables.normal,
+        ColorModifier::Shadow => tables.shadow,
+        ColorModifier::Highlight => tables.highlight,
     };
     Color::rgba(colors[r as usize], colors[g as usize], colors[b as usize], a)
 }

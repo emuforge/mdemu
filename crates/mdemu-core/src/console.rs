@@ -148,6 +148,9 @@ impl MegaDrive {
     #[must_use]
     pub fn picture(&self) -> (&[Color], FrameSize) {
         let size = self.bus.vdp.frame_size();
+        if let Some(picture) = self.bus.s32x.as_ref().and_then(|s32x| s32x.picture(size)) {
+            return picture;
+        }
         (&self.bus.vdp.frame_buffer()[..(size.width * size.height) as usize], size)
     }
 
@@ -190,6 +193,12 @@ impl MegaDrive {
         self.bus.memory.main()
     }
 
+    /// The 32X's memory, in words, when there is one.
+    #[must_use]
+    pub fn sdram(&self) -> Option<&[u16]> {
+        self.bus.s32x.as_ref().map(|s32x| s32x.sdram())
+    }
+
     /// What has to be kept for the game when the console is turned off. It is empty when the
     /// cartridge keeps nothing.
     #[must_use]
@@ -219,6 +228,9 @@ impl MegaDrive {
         self.m68k.state(io);
         self.z80.state(io);
         io.section(*b"BUS ", 1, |io, _| self.bus.state(io));
+        if let Some(s32x) = &mut self.bus.s32x {
+            io.section(*b"32X ", 1, |io, _| s32x.state(io));
+        }
         if io.loading() && !self.bus.is_sane() {
             io.fail("the state has values that no console can have");
         }
@@ -239,8 +251,9 @@ impl MegaDrive {
     /// Why it cannot be used.
     pub fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
         let tags = forge_state::check(state)?;
-        if tags != [*b"CONS", *b"M68K", *b"Z80 ", *b"BUS "] {
-            return Err("it is not a Mega Drive's state".into());
+        let expected = [*b"CONS", *b"M68K", *b"Z80 ", *b"BUS ", *b"32X "];
+        if tags != expected[..4 + usize::from(self.bus.s32x.is_some())] {
+            return Err("it is not a state of this console".into());
         }
         let before = self.save_state();
         let mut io = StateIo::load(state.to_vec());

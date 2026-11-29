@@ -142,3 +142,31 @@ fn a_cartridge_with_the_svp_can_be_short() {
 fn the_checksum_is_the_usual_one() {
     assert_eq!(crc32(b"123456789"), 0xCBF4_3926);
 }
+
+#[test]
+fn a_cartridge_for_a_32x_is_known_by_its_name_or_either_part_of_its_header() {
+    let mut plain = vec![0; 0x1000];
+    plain[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    assert!(!needs_32x(&plain));
+
+    let mut named = plain.clone();
+    named[0x100..0x108].copy_from_slice(b"SEGA 32X");
+    assert!(needs_32x(&named));
+
+    let mut marked = plain.clone();
+    marked[0x3C0..0x3D0].copy_from_slice(b"MARS CHECK MODE ");
+    assert!(needs_32x(&marked));
+
+    // As in Star Wars Arcade, whose header has the game's name in the place of those words
+    let mut addresses = plain;
+    for (i, value) in [0x854, 0, 0x548C, 0x0600_0402, 0x0600_0400, 0x0600_0200, 0x0600_0000_u32]
+        .iter()
+        .enumerate()
+    {
+        addresses[0x3D4 + 4 * i..][..4].copy_from_slice(&value.to_be_bytes());
+    }
+    assert!(needs_32x(&addresses));
+    // One of them is not in the SH-2s' memory
+    addresses[0x3E4] = 0xFF;
+    assert!(!needs_32x(&addresses));
+}

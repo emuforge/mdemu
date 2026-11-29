@@ -2,9 +2,9 @@
 
 What works today, and what does not. `ROADMAP.md` says what comes next.
 
-Mega Drive games run, and can be played in the app. No 32X or
-Mega CD game can run until our own replacement for that console's boot ROMs or
-BIOS is there.
+Mega Drive games run, and can be played in the app. 32X games run too, with our own
+replacement for its boot ROMs, and nobody has played one yet. No Mega CD game can run
+until our own replacement for its BIOS is there.
 
 ## What is ported
 
@@ -15,8 +15,9 @@ BIOS is there.
 | Mega Drive | Done, apart from what is below. Compared with the base in 84 files for 3,000 frames each, with one script of buttons: the 68000's memory is the same after each of the 252,000 frames, and so is each of 50 pictures of every file, but for one in three of them (below). The files have the SVP, EEPROMs, battery memory, banks, two games in one file, and PAL. Two of them may not have run, as their memory hardly changed. What the Z80's and the video memory hold was not compared |
 | The app | Started, on forge's `standalone`. On a hidden screen, with Sonic 3, real keys were pressed and the pictures looked at: the menu, which stops the game, settings (also kept), regions (after a reset), reset and quit, a new key, full screen (with a double click too), and states, which were loaded after the app was closed. Damaged and empty slots, and a save that does not fit, say so. A person played Sonic 3 and Comix Zone in it, and said that they run well. Not tested: that the press that closes the menu is hidden, that the game follows a new key, a save made in a game, gamepads, how it sounds, speed and Wayland |
 | Savestates | Done. 8,000 damaged ones were tried: 305 were refused, and 7,695 ran without stopping the core. The tests try 600 |
-| SH-2 | Done, apart from what is below, and not used yet. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
-| The rest of the 32X | Not started |
+| SH-2 | Done, apart from what is below. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
+| 32X | Done, apart from what is below. Compared with the base in 25 games (24 of them as they are, and Stellar Assault as an American console) for 3,000 frames each, with one script of buttons, and the same boot code in both: the 68000's memory and all of the 32X's SDRAM are the same after each of the 75,000 frames, and so is each of 50 pictures of every game. A changed bit in SDRAM was found. All 25 show pictures of the game, and 84 Mega Drive files have the same results as before. The PWM sound was not compared |
+| The 32X's boot code | Our own, and done as far as these games need it (`crates/mdemu-core/src/s32x/boot.rs` says what it rests on). As the base has it too in the comparison, that cannot find what is wrong with it: the pictures were looked at for that |
 | Mega CD | Not started |
 
 Open in the 68000, which is the same as the base in these:
@@ -49,6 +50,32 @@ Open in the SH-2:
 - **Not emulated, as in the base:** the free-running timer (its registers can be written), the
   watchdog as more than a timer, SLEEP's low power, interrupts of the division unit, and
   address errors.
+
+Where the 32X is not as in the base, or not done:
+
+- **Its boot code is ours,** and how long it takes is not what a console's takes. It copies
+  the checksum from the cartridge's header, and does not add the cartridge up, so one with a wrong
+  checksum can start. 14 files of a set have one, with BC Racers (USA) and FIFA Soccer
+  96 (Europe) among them. The code that real consoles look for in a cartridge is not
+  looked for.
+- **Reset:** in 25 games, it was pressed after 5, 40, 400 and 900 frames. In 99 of
+  those 100, the game came back. Knuckles' Chaotix did not after 40, and why is not known.
+- **Games are not recognised.** The base has Stellar Assault on a list, as an American
+  game. Its cartridge says Europe, which is what mdemu does without a setting.
+- **Which cartridges are for a 32X** is read from the cartridge. In a set of 365
+  files, 4 are not found. They are prototypes and betas: two of ClayFighter 2, and two of Star
+  Wars Arcade whose bytes are in another order. None of 4,199 Mega Drive files is taken for one.
+- **PWM sound** is the mean of what the chip puts out over the time of each of the mixer's samples.
+  The base filters and resamples it. Its volume is the base's number, and how loud it is was
+  not measured. Nobody has listened to it.
+- **A picture with the console in H32** is 1,293 dots wide, as in the base, so that no dot
+  is blended. The app gives it its own shape. It was not looked at there.
+- **States** of 25 games went on the same for 200 frames: the pictures, the sound and
+  both memories. 10,000 damaged ones were tried, and none stopped the core. A state has
+  1.6 MB in Chaotix.
+- **Not there:** the base's setting for the SH-2s' clock. As in the base, an SH-2 does not
+  wait while something else uses the bus, and what it reads where nothing is, is
+  an estimate.
 
 Where the Mega Drive is not as in the base, or not done:
 

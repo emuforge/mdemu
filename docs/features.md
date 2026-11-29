@@ -38,8 +38,8 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 
 | 32X | State |
 |---|---|
-| Two SH-2s, the VDP and PWM sound | planned |
-| Our own replacement for its boot ROMs | planned |
+| Two SH-2s, the VDP and PWM sound | done, apart from what `status.md` says. The sound was not listened to |
+| Our own replacement for its boot ROMs | done, as far as the games that were run need it |
 
 | Mega CD | State |
 |---|---|

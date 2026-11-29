@@ -5,7 +5,7 @@
 use std::process::ExitCode;
 
 use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Setting, Values};
-use mdemu_core::{ControllerKind, MegaDrive, Pad, Region, Settings};
+use mdemu_core::{ControllerKind, FrameSize, MegaDrive, Pad, Region, Settings};
 
 const fn button(name: &'static str, pad: &'static str) -> Button {
     Button { name, pad }
@@ -55,7 +55,7 @@ static MDEMU: Emulator = Emulator {
     name: "mdemu",
     version: env!("CARGO_PKG_VERSION"),
     commit: option_env!("EMUFORGE_BUILD_COMMIT"),
-    files: &["md", "gen", "smd", "bin"],
+    files: &["md", "gen", "smd", "bin", "32x"],
     buttons: &BUTTONS,
     settings: &SETTINGS,
     help: "\
@@ -65,6 +65,15 @@ Gamepad: D-pad or left stick, left button (A), bottom (B), right (C), top (Y),
       shoulders (X and Z), start, select (mode)",
     load: |game, settings| Ok(Box::new(Game::load(game, settings)?)),
 };
+
+/// A picture's shape with square dots.
+fn square(size: FrameSize) -> f64 {
+    // A picture of two fields has twice the lines in the same height.
+    let height = if size.height > 240 { size.height / 2 } else { size.height };
+    // With a 32X and narrow dots from the console, each of the 32X's dots is four wide.
+    let width = f64::from(size.width) / if size.width > 320 { 4.0 } else { 1.0 };
+    width / f64::from(height)
+}
 
 fn controllers(value: i32) -> [ControllerKind; 2] {
     [if value == 1 { ControllerKind::ThreeButtons } else { ControllerKind::SixButtons }; 2]
@@ -125,10 +134,7 @@ impl Console for Game {
     }
 
     fn square(&self) -> f64 {
-        let (_, size) = self.console.picture();
-        // A picture of two fields has twice the lines in the same height.
-        let height = if size.height > 240 { size.height / 2 } else { size.height };
-        f64::from(size.width) / f64::from(height)
+        square(self.console.picture().1)
     }
 
     fn sound(&self) -> &[i16] {
@@ -175,6 +181,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_wide_picture_of_a_32x_has_nearly_the_shape_of_its_own() {
+        let shape = |width, height| square(FrameSize { width, height });
+        assert_eq!(shape(320, 224), 320.0 / 224.0);
+        assert_eq!(shape(320, 448), 320.0 / 224.0);
+        assert!((shape(1293, 224) / shape(320, 224) - 1.0).abs() < 0.02);
+    }
 
     #[test]
     fn each_button_is_its_own_on_the_controller() {
