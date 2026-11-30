@@ -354,7 +354,8 @@ fn blocks_were_right(console: &MegaDrive) {
     };
     for n in 0..4 {
         let block = block(n);
-        assert_eq!(block[0] >> 8, 1);
+        // It plays, and the second byte is only 1 for data
+        assert_eq!(block[0], 0x0100);
         // Where it is on the disc, and in the track, which the drive says one after the other
         let [disc, track] = [4, 6].map(|at| sectors(block, at));
         let start = 3150 + LEAD_IN;
@@ -388,14 +389,27 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     // Two rows of three tiles, with 64 tiles from one to the next
     assert_eq!(part(console, 4)[..4], [0x1001, 0x1002, 0x1003, 0]);
     assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
-    // $344: 8 words each way, and the sub CPU's flag. The console's own flag is not changed
+    // $344 does not exchange anything while the sub CPU is not ready, or is stopped. It sets bit 1
+    // of the console's flag, and not that of its copy
+    let none = [0xFF8690, 0xFF8692, 0xFF8694, 0xFF8696].map(|at| ram(console, at));
+    assert_eq!(none, [0xBEEF, 0x2001, 0x8210, 0xBEEF]);
+    // Then it does: 8 words each way, and the sub CPU's flag. Bit 1 of both of the console's is
+    // set, and bit 0 of the copy is the other one
     let words =
         |at: usize, first: u16| (0..8).all(|n| ram(console, at + 2 * n) == first + n as u16);
     assert!(words(0xFF8600, 0x2001) && words(0xFF8610, 0x3001) && words(0xFF8620, 0x3001));
-    assert_eq!([ram(console, 0xFF8680), ram(console, 0xFF8682) >> 8], [0x115A, 0x77]);
-    // A command and its word from $35C, which are 0 after $344. The rest stays
+    assert!([0x125D, 0x135F].contains(&ram(console, 0xFF8680)));
+    assert_eq!(ram(console, 0xFF8682) >> 8, 0x17);
+    // A command and its word from $35C. All 8 words are 0 after $344
     let after = [0xFF8684, 0xFF8686, 0xFF8688, 0xFF868A, 0xFF868C].map(|at| ram(console, at));
-    assert_eq!(after, [0x33, 0x44, 0, 0, 0x2003]);
+    assert_eq!(after, [0x33, 0x44, 0, 0, 0]);
+    // It waits for the sub CPU's answer to the one before, whichever that is
+    let late = [0xFF869C, 0xFF869E].map(|at| ram(console, at).to_be_bytes());
+    assert!(late.iter().all(|[before, came]| before ^ came == 2), "{late:X?}");
+    assert_eq!(late[0][0] ^ late[1][0], 2);
+    // What $308 sets while it waits. The sub CPU had $344's level 2 without an exchange
+    let [waits, flag] = ram(console, 0xFF869A).to_be_bytes();
+    assert_eq!([waits, flag & 5], [2, 4]);
     // Two rows of three tiles of one kind
     for row in [0xFF8700, 0xFF8700 + 36] {
         let tiles = [0, 2, 4, 6].map(|n| ram(console, row + n));
@@ -594,6 +608,11 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert_eq!([prg[0x7000 + 0x3000], prg[0x7000 + 0x3001]], [0x0044, 0x0002]);
     // It looked for a place at once each time. It was paused at 0:44:00 and at sector 20 (0:02:20)
     assert_eq!([prg[0x1401A / 2], prg[0x1401C / 2]], [0x0808, 0x0808]);
+    // The second byte of the state: data plays, is paused and is looked for, and music is looked for
+    let second = [0x1F000, 0x1F002, 0x1F004].map(|at| prg[at / 2]);
+    assert_eq!([second[0], second[1], second[2] >> 8], [0x0100, 0x0100, 1]);
+    // Bit 1 of the console's flag is 0 while $344 waits
+    assert_eq!(prg[0x1F006 / 2], 0x40FF);
     assert_eq!(prg[0x1401E / 2] >> 8, 0);
     let places = [0x140C0, 0x140C4].map(|at| [prg[at / 2], prg[at / 2 + 1] >> 8]);
     assert_eq!(places, [[0x0044, 0x00], [0x0002, 0x20]]);
@@ -612,10 +631,10 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     blocks_were_right(&console);
     console_calls_were_right(&mut console);
     assert_eq!(console.stopped(), None);
-    // The sub CPU had level 2 at each picture, also from the two calls
+    // The sub CPU had level 2 at each picture, also from the two calls. The tests of $344 send 11 more
     let pictures = console.ram()[0x4002];
     let came = console.prg_ram().unwrap()[0x14010 / 2];
-    assert!(pictures > 1000 && pictures.abs_diff(came) < 10, "{pictures} {came}");
+    assert!(pictures > 1000 && pictures.abs_diff(came) < 20, "{pictures} {came}");
     // All but the first 100 went to the handler that it gave to $368
     assert!(pictures - console.ram()[0x4005] < 110);
 }

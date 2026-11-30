@@ -207,6 +207,13 @@ drive:
         subq.w  #1, seeking
         moveq   #8, %d0
 5:      move.b  %d0, status_block
+        move.b  plays_data + 1, status_block + 1
+        cmp.b   #1, %d0
+        beq     6f
+        cmp.b   #8, %d0
+        beq     6f
+        clr.b   status_block + 1
+6:
         bsr     keep_time
         bsr     fade
         bsr     watch_track
@@ -249,10 +256,12 @@ questions:
 no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
 
-| Games get that the drive looks for a place, until it has its command and then says it itself
+| Games get that the drive looks for a place, until it has its command and then says it itself.
+| The second byte is 1 when that is for data
 says_seeking:
         move.w  #3, seeking
         move.b  #8, status_block
+        move.b  plays_data + 1, status_block + 1
         rts
 
 | What games get of where the drive is: on the disc from 8 on, and in the track from 12 on. Which
@@ -400,6 +409,7 @@ read_from:
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
         clr.w   track_mode
+        move.w  #1, plays_data
         add.l   #150, %d1
         move.l  %d1, wanted
         move.l  %d2, left
@@ -819,8 +829,6 @@ call:
         beq     transfer
         cmp.w   #0x8D, %d0
         beq     transfer_done
-        cmp.w   #0x96, %d0
-        beq     call_stop
 nothing:
         bra     clear_carry
 
@@ -852,6 +860,7 @@ play:
         beq     8f
         cmp.w   last_track, %d0
         bhi     8f
+        clr.w   plays_data
         bsr     stop_reading
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
@@ -1438,6 +1447,7 @@ track:          .space  2               | The one that plays
 track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
 track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
+plays_data:     .space  2               | Whether what was last asked for is data, and not music
 seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last
 master:         .space  2

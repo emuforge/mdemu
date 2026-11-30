@@ -128,12 +128,36 @@ console:
 1:      move.w  %d0, (%a0)+
         addq.w  #1, %d0
         dbra    %d1, 1b
-        move.b  #0x77, 0xA1200E
-        move.b  #0x11, 0xFFFDDE
+        move.w  %sr, -(%sp)             | Only this uses the flags now
+        move.w  #0x2700, %sr
+        move.w  #0xBEEF, 0xA12010
+        move.b  #0x80, 0xA1200E         | The sub CPU says that it is not ready
+        jsr     0x360
+        bsr     settle
+        move.b  #0x12, 0xFFFDDE
+        jsr     0x344
+        move.w  0xA12010, 0xFF8690
+        move.w  0xFFFDE0, 0xFF8692
+        move.b  0xA1200E, 0xFF8694
+        move.b  0xFFFDDE, 0xFF8695
+        bsr     settle
+        move.b  0xA1200F, 0xFF869B      | Whether the sub CPU had level 2
+        move.b  #0, 0xA1200E            | It is ready again, and stopped
+        jsr     0x360
+        bsr     settle
+        move.b  #3, 0xA12001
+1:      btst    #1, 0xA12001
+        beq     1b
+        jsr     0x344
+        move.w  0xA12010, 0xFF8696
+        move.b  #1, 0xA12001
+        bsr     settle
+        move.b  #0x15, 0xA1200E         | The exchange
+        bsr     in_turn
         jsr     0x344
         move.w  0xFFFDDE, 0xFF8680
-        move.l  0xFFFDE0, 0xFF8688      | It is sent once. What comes after it stays
-        move.w  0xFFFDE4, 0xFF868C
+        move.l  0xFFFDE0, 0xFF8688      | All of it is sent once
+        move.w  0xFFFDEE, 0xFF868C
         move.b  0xA1200E, 0xFF8682
         lea     0xA12010, %a0
         lea     0xFF8600, %a1
@@ -144,6 +168,26 @@ console:
         moveq   #4 - 1, %d0
 1:      move.l  (%a0)+, (%a1)+
         dbra    %d0, 1b
+        lea     0xFF869C, %a3
+        moveq   #2 - 1, %d5
+2:      bsr     settle
+        move.b  #0x42, 0xA1200E         | Its answer is late, and is waited for
+        jsr     0x360
+        moveq   #60, %d0
+1:      dbra    %d0, 1b
+        move.b  0xA1200F, (%a3)+
+        bsr     in_turn
+        bchg    #0, 0xFFFDDE
+        jsr     0x344
+        move.b  0xFFFDDF, (%a3)+
+        bsr     settle
+        move.b  #2, 0xA1200E            | And the same for its other answer
+        jsr     0x360
+        dbra    %d5, 2b
+        bsr     settle
+        move.b  #0, 0xA1200E
+        bsr     in_turn
+        move.w  (%sp)+, %sr
         move.w  0xFFFDB6, 0xFF8010 + 8
         jsr     0x2D8
         move.w  0xFFFDB6, 0xFF8010 + 10
@@ -183,6 +227,19 @@ console:
         move.b  %d7, 0xFF8799
         bra     1b
 
+| Long enough for the sub CPU's level 2
+settle: move.w  #5000, %d0
+1:      dbra    %d0, 1b
+        rts
+
+| $FFFDDE is as after the sub CPU's last answer
+in_turn:
+        move.b  #0x10, 0xFFFDDE
+        btst    #1, 0xA1200F
+        bne     1f
+        move.b  #0x11, 0xFFFDDE
+1:      rts
+
 | 18 words of the VDP's memory, from the place that D3 says, go on at A2
 read_back:
         move.l  %d3, 0xC00004
@@ -212,7 +269,11 @@ registers:
         .word   0x8A5A, 0x8D3E, 0
 
 own_picture:
-        clr.b   0xFFFE26                | $308 waits for this
+        bclr    #1, 0xA1200E            | The sub CPU answers $344, and not $360
+        tst.b   0xFFFE26
+        beq     2f
+        move.b  0xFFFE26, 0xFF869A
+2:      clr.b   0xFFFE26                | $308 waits for this
         addq.w  #1, 0xFF800A
         addq.w  #1, 0xFF8004
         btst    #7, 0xFF8005            | Each of these sends level 2, for 128 pictures in turn
@@ -246,7 +307,27 @@ init:
 level2:
         addq.w  #1, count - sub + 0x6000
         addq.w  #1, 0x14010
+        move.b  0xFF800E, %d0
+        btst    #7, %d0                 | Tests of $344: it is not ready, or late
+        beq     1f
+        bclr    #0, 0xFF800F
+        btst    #1, %d0
+        beq     4f
+        bset    #2, 0xFF800F            | This was $344's, and not $360's
         rts
+1:      bset    #0, 0xFF800F
+        btst    #1, %d0
+        beq     4f
+        btst    #6, %d0
+        beq     3f
+        move.w  #1500, %d1
+2:      dbra    %d1, 2b
+        tst.b   0x1F007                 | The console's flag while it waits for the first one
+        bne     3f
+        st      0x1F007
+        move.b  0xFF800E, 0x1F006
+3:      bchg    #1, 0xFF800F            | Its answer
+4:      rts
 
 user:
         move.w  #0x4444, 0x13006
@@ -260,7 +341,7 @@ main:
         addq.w  #1, %d0
         cmp.w   #0x3009, %d0
         bne     1b
-        move.b  #0x5A, 0xFF800F
+        move.b  #0x59, 0xFF800F
         jsr     0x5F3A
 1:      tst.w   count - sub + 0x6000
         beq     1b
@@ -279,6 +360,8 @@ main:
         move.w  #0x20, %d0
         jsr     0x5F22
         bsr     wait
+        move.w  #0x96, %d0              | The sector still waits after this, and the next one comes
+        jsr     0x5F22
         move.b  #3, 0xFF8004
         move.w  #0x8B, %d0
         jsr     0x5F22
@@ -314,6 +397,7 @@ main:
         move.w  #0x04, %d0
         moveq   #1, %d1
         bsr     drive
+        move.b  1(%a0), 0x1F000         | Data plays
         move.w  #0x03, %d0
         jsr     0x5F22
         move.w  #0x80, %d0              | It does not have the command yet
@@ -322,6 +406,7 @@ main:
         move.w  #0x03, %d0
         moveq   #5, %d1
         bsr     drive
+        move.b  1(%a0), 0x1F001         | And it is paused
 
         | Reading on from sector 30, more slowly than the disc plays
         lea     first(%pc), %a0
@@ -663,8 +748,16 @@ near:   lea     first(%pc), %a0
         jsr     0x5F22
         bsr     state
         move.b  %d2, 0x1401C
-        bsr     wait
-        move.w  #0x96, %d0
+        move.b  1(%a0), 0x1F002         | It is looked for, and for as long as that takes
+        st      0x1F004
+1:      bsr     state
+        cmp.b   #8, %d2
+        bne     2f
+        move.b  1(%a0), %d0
+        and.b   %d0, 0x1F004
+        bra     1b
+2:      bsr     wait
+        move.w  #0x89, %d0
         jsr     0x5F22
 
         | Where track 2 is, and that there is no track 4
@@ -691,6 +784,7 @@ near:   lea     first(%pc), %a0
         jsr     0x5F22
         bsr     state
         move.b  %d2, 0x1401D
+        move.b  1(%a0), 0x1F003         | Music is looked for
         moveq   #1, %d1
         bsr     until
         moveq   #5, %d1

@@ -275,7 +275,7 @@ return_from_exception:
 
 | Waits until a handler of the picture interrupt clears WAITS. Games' own ones do
 wait_picture:
-        move.b  #1, WAITS
+        move.b  #2, WAITS
 1:      tst.b   WAITS
         bne     1b
         rts
@@ -344,22 +344,43 @@ set_registers:
 2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
         rts
 
-| The game's 16 bytes go to the sub CPU. Its 16 bytes and its flag come back, and then it gets level
-| 2. Which of these is first is a guess. Games set their own flag themselves
+| The game's 16 bytes go to the sub CPU and are cleared here, and its 16 bytes and its flag come
+| back. The two take turns: bit 0 of the copy of the game's flag changes each time, and bit 1 of the
+| sub CPU's when it has seen that. Without its answer to the last one, this waits for it. Then the
+| sub CPU gets level 2, also when there was no exchange. How long this waits at most is our own
 exchange:
         movem.l %d0/%a0-%a1, -(%sp)
+        bclr    #1, MAIN_FLAG
+        bclr    #1, TALK - 2
+        move.b  CONTROL_SUB, %d0        | The sub CPU has to run, and to have its program
+        and.b   #3, %d0
+        subq.b  #1, %d0
+        bne     5f
+        btst    #0, SUB_FLAG
+        beq     5f
+        bset    #1, TALK - 2
+        move.w  #0x7FFF, %d0            | How often to look for its answer to the last one
+        bchg    #0, TALK - 2
+        beq     2f
+1:      btst    #1, SUB_FLAG
+        dbeq    %d0, 1b
+        bra     3f
+2:      btst    #1, SUB_FLAG
+        dbne    %d0, 2b
+3:      move.b  SUB_FLAG, TALK - 1
         lea     TALK, %a0
         lea     0xA12010, %a1
-        moveq   #8 - 1, %d0
-1:      move.w  (%a0)+, (%a1)+
-        dbra    %d0, 1b
-        moveq   #8 - 1, %d0             | Both go on: to $FFFDF0, from $A12020
-1:      move.w  (%a1)+, (%a0)+
-        dbra    %d0, 1b
-        move.b  0xA1200F, TALK - 1
-        clr.l   TALK
+        moveq   #4 - 1, %d0
+4:      move.l  (%a0), (%a1)+
+        clr.l   (%a0)+
+        dbra    %d0, 4b
+        moveq   #4 - 1, %d0             | Both go on: to $FFFDF0, from $A12020
+4:      move.l  (%a1)+, (%a0)+
+        dbra    %d0, 4b
+5:      bsr     tell_sub
+        bset    #1, MAIN_FLAG           | The game clears this at the end of its handler
         movem.l (%sp)+, %d0/%a0-%a1
-        bra.w   tell_sub
+        rts
 
 | A command for the sub CPU: D0, with D1
 command:

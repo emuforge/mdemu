@@ -126,7 +126,7 @@ how:
   Silver Star shows its opening. **It has no sound there,** and why is not known.
 - **The Mega CD with the 32X:** a disc whose header says that it is for a 32X has one. Seven of the nine such
   releases do, and all seven show their films or other pictures, with sound, in 1,500 frames.
-  Night Trap then stops after its first pictures, and why is not known. Slam City (USA) and Surgical Strike (Brazil)
+  Night Trap then stopped after its first pictures, and goes on now (below). Slam City (USA) and Surgical Strike (Brazil)
   do not say it, so they have no 32X and do not run. It was not compared with the base, and how
   the SH-2s start the game is in part a guess (`s32x/boot.rs`).
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
@@ -135,8 +135,24 @@ how:
 - **The console's side** has the start, its interrupts, and more of its calls: the pads, waiting for a picture, drawing, colours, and what the two CPUs send each other. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 120 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 140 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
   code is.
+
+- **89 releases that showed at most three scenes in the first published results, or stopped,** were
+  looked into (each result is of mdemu `deacbad304df`). Four things in our BIOS held games back, and
+  `boot.rs` says how each was found: `$96` ended reads, the second byte of `$81`'s state was always 0, `$308`
+  did not set the bit that games look at, and `$344` did not take turns with the sub CPU. In runs
+  of 2,500 frames with one script of buttons, pictures were looked at. These got into the game: Cadillacs
+  and Dinosaurs (which the script paused), Ground Zero Texas (USA), Night Trap's American CD 32X disc, and Sing!!. Championship
+  Soccer '94 and Dungeon Master II show a menu or a title. Loadstar shows its menu and film, and Black Hole
+  Assault and Fresh Cleaner more of their openings. Sensible Soccer, Ground Zero Texas (Europe) and
+  the other Night Trap discs show many more pictures than before, and those were not looked at. Quiz Scramble Special
+  shows its first logo and then scrambled graphics, which is wrong. Formula One and Alshark
+  wait at their titles for a button, as they should. In an earlier run, Dungeon Master II said that it could not write
+  to the memory for saves, and why is not known: it does not use our calls for that. The change
+  to `$344` by itself changed no game. Of 207 discs (a random sample, and the games that the
+  changes affect), none became black. The Terminator now stops with an exception, where it was black
+  before. **Nobody has played any of these.** What stops the others that show nothing is open.
 
 Where the Mega CD's hardware is not as in the base, or not done:
 
