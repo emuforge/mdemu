@@ -37,8 +37,9 @@
 //!
 //!   | D0 | What it does |
 //!   |---|---|
-//!   | $02, $08 | What plays or is read ends, and the drive pauses. Lunar: Eternal Blue waits for that after $08, and $02 is a guess |
+//!   | $02 | What plays or is read ends, and the drive pauses, which is a guess |
 //!   | $03, $04 | The drive pauses, and goes on. Music still ends as it would |
+//!   | $08, $09 | The same here. Dragon's Lair calls them when a player pauses it and goes on, and waits for the drive to play. Lunar: Eternal Blue waits for a pause after $08 |
 //!   | $10 | Reads the table of contents. Ours is read before the game starts, and this says for 12 of the drive's clocks that it is being read |
 //!   | $11, $12, $13 | Plays the track that A0 points to. That $12 stops at its end, $13 plays it again, and $11 plays on is a guess, from which tracks games choose and how often |
 //!   | $15 | Goes to that track, and pauses. Heart of the Alien waits for that and then plays it with $11 |
@@ -46,7 +47,7 @@
 //!   | $20 | The same, for as many sectors as the next long says |
 //!   | $80 | Sets carry while the drive does not have the last command |
 //!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. What comes after that byte is not known |
-//!   | $83 | Where the track in D1 starts, and whether it has data. Carry is set when there is none: Ecco asks for one after another until it finds no more. **How the rest comes back, in D0 and D1, is a guess** |
+//!   | $83 | Where the track in D1 starts, and whether it has data. When there is none, D0 is 0: Ecco and Mickey Mania ask for one after another until then, and stop one after their last. Carry is set too, which is a guess. **How the rest comes back, in D0 and D1, is a guess** |
 //!   | $85 | D1 is the music's volume, up to $400. Its highest bit is not known |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
 //!   | $89, $96 | Stops the decoder, and forgets its sectors. How the two differ is not known |
@@ -55,6 +56,21 @@
 //!   | $8C | Reads it: those four bytes to A1, and 2,048 to A0, and both go on |
 //!   | $8D | The game is done with that sector |
 //!
+//! - Games call $5F16 for saves, with a number in D0. Names have 11 characters. Others do nothing:
+//!
+//!   | D0 | What it does |
+//!   |---|---|
+//!   | 1 | D0 is how many blocks are free: with 99, Shining Force CD asks for 100, and with 100 it starts. That D1 is how many files there are is a guess |
+//!   | 2 | Looks for the name at A0. Carry is set when there is none, and Shining Force then looks for the next one. That D0 is its blocks is a guess |
+//!   | 3 | Loads the file with the name at A0 to A1 |
+//!   | 4 | Saves from A1. At A0 are a name, a flag and a word with the blocks. Nothing changes when there is no room |
+//!   | 5 | Deletes the file with the name at A0, which is a guess: no game was seen to do it |
+//!   | 8 | Sets carry when the file is not the same as at A1. Shining Force does this after each save |
+//!
+//!   A block of a file with a flag has 32 bytes: Shining Force saves 99 from $D858, and its next data is
+//!   at $E4B8, which is 99 times 32 after that. That it has 64 without a flag is a guess. How files are
+//!   kept is our own (`sub.s`), so **saves from other emulators and consoles cannot be used**. Only
+//!   the console's own memory is, and not the cartridge.
 //! - A call of $5F10 waits for the next level 2. **That is a guess** from where 44 discs call it, and
 //!   so is what waits for a sector that there is no room for: the drive goes back to it.
 //! - **Not known:** what the other places from $280 on are for. All of them come back at once. The

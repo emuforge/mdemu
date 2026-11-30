@@ -61,7 +61,7 @@ start:
         dbra    %d0, 1b
         move.l  #nothing, 0x5F0C
         move.l  #wait_for_picture, 0x5F12
-        move.l  #nothing, 0x5F18
+        move.l  #saves, 0x5F18
         move.l  #nothing, 0x5F1E
         move.l  #call, 0x5F24
         move.l  #nothing, 0x5F2A        | The game's four entries
@@ -671,7 +671,9 @@ status_time:
 | ---- $5F22: what games call, with a number in D0 ----
 call:
         cmp.w   #0x08, %d0
-        beq     call_end
+        beq     call_pause
+        cmp.w   #0x09, %d0
+        beq     call_go_on
         cmp.w   #0x02, %d0
         beq     call_end
         cmp.w   #0x10, %d0
@@ -773,7 +775,7 @@ play:
 | so is a guess
 call_track:
         tst.b   %d1
-        beq     set_carry
+        beq     9f
         movem.l %d2-%d4/%a0, -(%sp)
         moveq   #0, %d2
         move.b  %d1, %d2
@@ -813,6 +815,7 @@ call_track:
         movem.l (%sp)+, %d2-%d4/%a0
         bra     clear_carry
 8:      movem.l (%sp)+, %d2-%d4/%a0
+9:      moveq   #0, %d0
         bra     set_carry
 
 | A number below 100 in D0, as two digits
@@ -865,7 +868,7 @@ volume_in_d1:
 1:      swap    %d1
         rts
 
-| What plays or is read ends, and the drive pauses. That $02 is the same as $08 is a guess
+| What plays or is read ends, and the drive pauses. That $02 does this is a guess
 call_end:
         clr.w   track_mode
         bsr     stop_reading
@@ -918,6 +921,336 @@ call_read:
         bsr     read_from
 1:      movem.l (%sp)+, %d1-%d2
         bra     clear_carry
+
+| ---- $5F16: saves, with a number in D0 ----
+|
+| How files are kept is our own. The memory has 128 blocks of 64 bytes. The last one is its footer: how
+| many blocks are free, four times at 16, and how many files there are, at 24. Before it, going
+| down, is an entry of 16 bytes for each file: 11 for its name, a flag, its first block and how many it
+| has. Files are in the same order from block 1 on, with nothing between them.
+        .equ    SAVES, 0xFE0001         | Each of its bytes is at an odd address
+        .equ    FOOTER, 127 * 64
+        .equ    MOST_FILES, 124
+
+| The address of the byte at this place
+        .macro  place at, register
+        move.w  \at, \register
+        adda.l  \register, \register
+        adda.l  #SAVES, \register
+        .endm
+
+saves:
+        movem.l %d2-%d7/%a0-%a6, -(%sp)
+        moveq   #0, %d7                 | 1 when it fails
+        cmp.w   #1, %d0
+        beq     saves_free
+        cmp.w   #2, %d0
+        beq     saves_find
+        cmp.w   #3, %d0
+        beq     saves_load
+        cmp.w   #4, %d0
+        beq     saves_save
+        cmp.w   #5, %d0
+        beq     saves_delete
+        cmp.w   #8, %d0
+        beq     saves_check
+saves_end:
+        lsr.w   #1, %d7                 | To carry, which MOVEM leaves
+        movem.l (%sp)+, %d2-%d7/%a0-%a6
+        rts
+
+| D0 is how many blocks are free, and D1 how many files there are, which is a guess
+saves_free:
+        bsr     free_blocks
+        move.w  %d2, %d1
+        bra     saves_end
+
+| A0 has a name. D0 is how many blocks it has, which is a guess. Carry is set when there is none
+saves_find:
+        bsr     find_file
+        tst.w   %d7
+        bne     saves_end
+        move.w  %d4, %d0
+        bra     saves_end
+
+| The file with the name at A0 goes to A1
+saves_load:
+        bsr     find_file
+        tst.w   %d7
+        bne     saves_end
+        bsr     file_bytes
+1:      move.b  (%a3), (%a1)+
+        addq.l  #2, %a3
+        subq.w  #1, %d1
+        bne     1b
+        move.w  %d4, %d0
+        bra     saves_end
+
+| The same as at A1? Carry is set when it is not
+saves_check:
+        bsr     find_file
+        tst.w   %d7
+        bne     saves_end
+        bsr     file_bytes
+1:      move.b  (%a3), %d0
+        addq.l  #2, %a3
+        cmp.b   (%a1)+, %d0
+        bne     2f
+        subq.w  #1, %d1
+        bne     1b
+        bra     saves_end
+2:      moveq   #1, %d7
+        bra     saves_end
+
+saves_delete:
+        bsr     find_file
+        tst.w   %d7
+        bne     saves_end
+        bsr     delete_file
+        bra     saves_end
+
+| A0 has a name, a flag and how many blocks, and A1 has the data. Nothing changes when there is no
+| room for it
+saves_save:
+        moveq   #0, %d3
+        move.b  12(%a0), %d3
+        lsl.w   #8, %d3
+        move.b  13(%a0), %d3
+        tst.w   %d3
+        beq     saves_fail
+        bsr     find_file
+        tst.w   %d7
+        bne     1f
+        cmp.w   %d4, %d3                | It is there with this size: only its data changes
+        beq     4f
+        move.w  %d4, -(%sp)             | Or its blocks are free for the new one
+        bsr     free_blocks
+        add.w   (%sp)+, %d0
+        cmp.w   %d3, %d0
+        bcs     saves_fail
+        bsr     find_file
+        bsr     delete_file
+        bra     2f
+1:      bsr     free_blocks
+        cmp.w   %d3, %d0
+        bcs     saves_fail
+2:      bsr     free_blocks             | Now D2 is how many files there are, and D6 their blocks
+        cmp.w   #MOST_FILES, %d2
+        bcc     saves_fail
+        move.w  %d2, %d0
+        bsr     file_entry
+        place   %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d0
+3:      move.b  (%a4)+, (%a3)
+        addq.l  #2, %a3
+        dbra    %d0, 3b
+        move.w  %d6, %d0
+        addq.w  #1, %d0
+        move.w  %d5, %d1
+        add.w   #12, %d1
+        bsr     write_word
+        move.w  %d3, %d0
+        addq.w  #2, %d1
+        bsr     write_word
+        addq.w  #1, %d2
+        move.w  %d2, %d0
+        move.w  #FOOTER + 24, %d1
+        bsr     write_word
+        bsr     write_free
+4:      bsr     find_file
+        tst.w   %d7
+        bne     saves_end
+        move.w  %d5, %d0                | Its flag
+        add.w   #11, %d0
+        place   %d0, %a3
+        move.b  11(%a0), (%a3)
+        bsr     find_file
+        bsr     file_bytes
+5:      move.b  (%a1)+, (%a3)
+        addq.l  #2, %a3
+        subq.w  #1, %d1
+        bne     5b
+        moveq   #0, %d7
+        move.w  %d4, %d0
+        bra     saves_end
+saves_fail:
+        moveq   #1, %d7
+        bra     saves_end
+
+| The word at the place in D0
+read_word:
+        place   %d0, %a3
+        moveq   #0, %d0
+        move.b  (%a3), %d0
+        lsl.w   #8, %d0
+        move.b  2(%a3), %d0
+        rts
+
+| Writes the word in D0 to the place in D1. It changes A3
+write_word:
+        place   %d1, %a3
+        move.b  %d0, 2(%a3)
+        ror.w   #8, %d0
+        move.b  %d0, (%a3)
+        ror.w   #8, %d0
+        rts
+
+| D2 is how many files there are
+count_files:
+        move.w  #FOOTER + 24, %d0
+        bsr     read_word
+        cmp.w   #MOST_FILES, %d0
+        bls     1f
+        moveq   #MOST_FILES, %d0
+1:      move.w  %d0, %d2
+        rts
+
+| D5 is the place of entry D0
+file_entry:
+        move.w  #FOOTER - 16, %d5
+        lsl.w   #4, %d0
+        sub.w   %d0, %d5
+        rts
+
+| D0 is how many blocks are free, D2 how many files there are, and D6 how many blocks they have. It
+| changes D1, D5 and A3
+free_blocks:
+        bsr     count_files
+        moveq   #0, %d6
+        moveq   #0, %d1
+1:      cmp.w   %d2, %d1
+        bcc     2f
+        move.w  %d1, %d0
+        bsr     file_entry
+        move.w  %d5, %d0
+        add.w   #14, %d0
+        bsr     read_word
+        add.w   %d0, %d6
+        addq.w  #1, %d1
+        bra     1b
+2:      move.w  %d2, %d1                | All entries with one more, four in each block
+        addq.w  #4, %d1
+        lsr.w   #2, %d1
+        moveq   #126, %d0               | Not block 0 and the footer
+        sub.w   %d1, %d0
+        sub.w   %d6, %d0
+        bpl     3f
+        moveq   #0, %d0
+3:      rts
+
+| Writes how many blocks are free to the footer. It changes D0 to D2, D5, D6 and A3
+write_free:
+        bsr     free_blocks
+        move.w  #FOOTER + 16, %d1
+1:      bsr     write_word
+        addq.w  #2, %d1
+        cmp.w   #FOOTER + 24, %d1
+        bne     1b
+        rts
+
+| Looks for the name at A0. D4 is how many blocks it has, D5 the place of its entry, and D6 which one
+| it is. D7 is 1 when there is none. It changes D0 to D2 and A3 to A4
+find_file:
+        moveq   #0, %d7
+        bsr     count_files
+        moveq   #0, %d6
+1:      cmp.w   %d2, %d6
+        bcc     4f
+        move.w  %d6, %d0
+        bsr     file_entry
+        place   %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d1
+2:      move.b  (%a4)+, %d0
+        cmp.b   (%a3), %d0
+        bne     3f
+        addq.l  #2, %a3
+        dbra    %d1, 2b
+        move.w  %d5, %d0
+        add.w   #14, %d0
+        bsr     read_word
+        move.w  %d0, %d4
+        rts
+3:      addq.w  #1, %d6
+        bra     1b
+4:      moveq   #1, %d7
+        rts
+
+| For the file at entry D5 with D4 blocks, A3 is its first byte, and D1 how many it has: 64 for each
+| block, which is a guess, or 32 when it has a flag. It changes D0
+file_bytes:
+        move.w  %d5, %d0
+        add.w   #12, %d0
+        bsr     read_word
+        lsl.w   #6, %d0
+        move.w  %d0, -(%sp)
+        move.w  %d5, %d0
+        add.w   #11, %d0
+        place   %d0, %a3
+        move.w  %d4, %d1
+        lsl.w   #5, %d1
+        tst.b   (%a3)
+        bne     1f
+        add.w   %d1, %d1
+1:      move.w  (%sp)+, %d0
+        place   %d0, %a3
+        rts
+
+| Deletes the file that find_file found. The files after it move down, and so do their entries,
+| and nothing else does. It changes D0 to D2, D4 to D6 and A3 to A5
+delete_file:
+        move.w  %d5, %d0
+        add.w   #12, %d0
+        bsr     read_word
+        move.w  %d0, -(%sp)             | 4(SP): its first block
+        move.w  %d6, -(%sp)             | 2(SP): which one it is
+        move.w  %d4, -(%sp)             | (SP): how many blocks it has
+        bsr     free_blocks
+        move.w  %d6, %d1                | Where the last file ends
+        addq.w  #1, %d1
+        lsl.w   #6, %d1
+        move.w  4(%sp), %d0             | Where this one was, and where the next one starts
+        lsl.w   #6, %d0
+        move.w  (%sp), %d4
+        lsl.w   #6, %d4
+        add.w   %d0, %d4
+        place   %d0, %a4
+        place   %d4, %a5
+        sub.w   %d4, %d1
+        bls     2f
+1:      move.b  (%a5), (%a4)
+        addq.l  #2, %a5
+        addq.l  #2, %a4
+        subq.w  #1, %d1
+        bne     1b
+2:      move.w  2(%sp), %d6
+3:      addq.w  #1, %d6
+        cmp.w   %d2, %d6
+        bcc     5f
+        move.w  %d6, %d0
+        bsr     file_entry
+        place   %d5, %a5
+        add.w   #16, %d5                | The entry before it is above it
+        place   %d5, %a4
+        moveq   #16 - 1, %d1
+4:      move.b  (%a5), (%a4)
+        addq.l  #2, %a5
+        addq.l  #2, %a4
+        dbra    %d1, 4b
+        move.w  %d5, %d1
+        add.w   #12, %d1
+        move.w  %d1, %d0
+        bsr     read_word
+        sub.w   (%sp), %d0
+        bsr     write_word
+        bra     3b
+5:      move.w  %d2, %d0
+        subq.w  #1, %d0
+        move.w  #FOOTER + 24, %d1
+        bsr     write_word
+        addq.l  #6, %sp
+        bra     write_free
 
         .balign 4
 variables:

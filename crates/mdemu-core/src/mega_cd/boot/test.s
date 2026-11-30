@@ -163,6 +163,143 @@ next:   bsr     wait
         jsr     0x5F22
         move.w  #0x5555, 0x13008
 
+        | Saves. What each call said goes to $16000, and what was loaded after it. The data is
+        | a different byte at each place
+        lea     0x15000, %a0
+        move.w  #0x800 - 1, %d0
+1:      move.w  %d0, %d1
+        lsr.w   #3, %d1
+        eor.b   %d0, %d1
+        move.b  %d1, (%a0)+
+        dbra    %d0, 1b
+        lea     0x16000, %a2
+        bsr     free                    | 0
+        lea     file_a(%pc), %a0
+        moveq   #2, %d0                 | 1: there is none
+        bsr     saves
+        lea     0x15000, %a1
+        moveq   #4, %d0                 | 2 to 4: three files
+        bsr     saves
+        lea     file_b(%pc), %a0
+        lea     0x15100, %a1
+        moveq   #4, %d0
+        bsr     saves
+        lea     file_c(%pc), %a0
+        lea     0x15300, %a1
+        moveq   #4, %d0
+        bsr     saves
+        bsr     free                    | 5
+        lea     file_b(%pc), %a0
+        lea     0x15100, %a1
+        moveq   #8, %d0                 | 6: it has this data
+        bsr     saves
+        lea     0x15101, %a1
+        moveq   #8, %d0                 | 7: and not this
+        bsr     saves
+        lea     file_a(%pc), %a0
+        lea     0x17000, %a1
+        moveq   #3, %d0                 | 8: three blocks of 32 bytes
+        bsr     saves
+        moveq   #5, %d0                 | 9: the first one is deleted
+        bsr     saves
+        moveq   #2, %d0                 | 10: and is not there
+        bsr     saves
+        bsr     free                    | 11
+        lea     file_b(%pc), %a0
+        lea     0x17100, %a1
+        moveq   #3, %d0                 | 12: two blocks of 64 bytes
+        bsr     saves
+        lea     file_c(%pc), %a0
+        lea     0x17300, %a1
+        moveq   #3, %d0                 | 13: one of 32
+        bsr     saves
+        lea     file_b_huge(%pc), %a0
+        lea     0x15000, %a1
+        moveq   #4, %d0                 | 14: there is no room for this one
+        bsr     saves
+        lea     0x17400, %a1
+        moveq   #3, %d0                 | 15: and the one before is as it was
+        bsr     saves
+        lea     file_b_more(%pc), %a0
+        lea     0x15200, %a1
+        moveq   #4, %d0                 | 16: a larger one takes its place
+        bsr     saves
+        lea     0x17500, %a1
+        moveq   #3, %d0                 | 17
+        bsr     saves
+        lea     file_c(%pc), %a0
+        lea     0x17700, %a1
+        moveq   #3, %d0                 | 18: and the other is as it was
+        bsr     saves
+        lea     0x15400, %a1
+        moveq   #4, %d0                 | 19: new data in the same size
+        bsr     saves
+        lea     0x17800, %a1
+        moveq   #3, %d0                 | 20
+        bsr     saves
+        bsr     free                    | 21
+
+        | Then ten files of a block, whose names end with 0 to 9, so that their entries are in
+        | more than one block. Each call says the same again
+        lea     file_b(%pc), %a0
+        moveq   #5, %d0                 | 22 and 23
+        bsr     saves
+        lea     file_c(%pc), %a0
+        moveq   #5, %d0
+        bsr     saves
+        lea     0x16200, %a0
+        lea     file_c(%pc), %a1
+        moveq   #14 - 1, %d0
+1:      move.b  (%a1)+, (%a0)+
+        dbra    %d0, 1b
+        lea     0x16200, %a0
+        lea     0x15000, %a1
+        moveq   #0, %d6
+1:      bsr     name
+        moveq   #4, %d0                 | 24 to 33
+        bsr     saves
+        add.w   #32, %a1
+        addq.w  #1, %d6
+        cmp.w   #10, %d6
+        bne     1b
+        bsr     free                    | 34
+        moveq   #3, %d6                 | One in the middle goes
+        bsr     name
+        moveq   #5, %d0                 | 35
+        bsr     saves
+        bsr     free                    | 36
+        lea     file_b_more(%pc), %a0   | And a larger one comes, over where the last ones were
+        lea     0x15600, %a1
+        moveq   #4, %d0                 | 37
+        bsr     saves
+        lea     0x16200, %a0
+        lea     0x18000, %a1
+        moveq   #0, %d6
+1:      bsr     name
+        moveq   #3, %d0                 | 38 to 47: all but 3 are there
+        bsr     saves
+        add.w   #32, %a1
+        addq.w  #1, %d6
+        cmp.w   #10, %d6
+        bne     1b
+
+        | It can have nearly all of the memory, with the blocks that it has already
+        lea     file_b_large(%pc), %a0
+        lea     0x15000, %a1
+        moveq   #4, %d0                 | 48
+        bsr     saves
+        bsr     free                    | 49
+        lea     file_b_larger(%pc), %a0
+        moveq   #4, %d0                 | 50
+        bsr     saves
+        lea     0x50000, %a1
+        moveq   #3, %d0                 | 51
+        bsr     saves
+        lea     file_b(%pc), %a0
+        moveq   #5, %d0                 | 52: the last thing is to delete it
+        bsr     saves
+        move.w  #0xAAAA, 0x16100
+
         | The contents are read for a while, and then they are not
         lea     all(%pc), %a0
         move.w  #0x10, %d0
@@ -196,6 +333,8 @@ next:   bsr     wait
         move.w  #0x83, %d0
         jsr     0x5F22
         scs     0x14006
+        tst.l   %d0
+        seq     0x14016
 
         | Track 2 once: it plays, and then it is paused
         lea     second(%pc), %a0
@@ -249,6 +388,46 @@ next:   bsr     wait
         dbra    %d6, 2b
         move.w  #0x9999, 0x1400E
 stop:   bra     stop
+
+| The name at $16200 ends with the digit in D6
+name:   move.b  %d6, %d0
+        add.b   #0x30, %d0
+        move.b  %d0, 0x1620A
+        rts
+
+| How many blocks are free, as a word
+free:
+        moveq   #1, %d0
+        jsr     0x5F16
+        move.w  %d0, (%a2)+
+        rts
+
+| A call for saves, and whether carry was set, as a word
+saves:
+        jsr     0x5F16
+        scs     %d0
+        ext.w   %d0
+        move.w  %d0, (%a2)+
+        rts
+
+file_a: .ascii  "TEST_FILE_A"
+        .byte   0xFF, 0, 3
+file_b: .ascii  "TEST_FILE_B"
+        .byte   0, 0, 2
+file_b_huge:
+        .ascii  "TEST_FILE_B"
+        .byte   0, 0, 125
+file_b_more:
+        .ascii  "TEST_FILE_B"
+        .byte   0, 0, 4
+file_b_large:
+        .ascii  "TEST_FILE_B"
+        .byte   0, 0, 100
+file_b_larger:
+        .ascii  "TEST_FILE_B"
+        .byte   0, 0, 110
+file_c: .ascii  "TEST_FILE_C"
+        .byte   0xFF, 0, 1
 
 | The drive's state, in D2
 state:

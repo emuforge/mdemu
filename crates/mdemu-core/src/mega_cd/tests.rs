@@ -276,6 +276,56 @@ impl Disc for Programs {
     }
 }
 
+/// What `boot/test.s` did with saves. It says what each of these is.
+fn saves_were_right(console: &mut MegaDrive) {
+    for _ in 0..300 {
+        if console.prg_ram().unwrap()[0x16100 / 2] == 0xAAAA {
+            break;
+        }
+        console.run_frame([Pad::default(); 2]);
+    }
+    let prg = console.prg_ram().unwrap();
+    assert_eq!(prg[0x16100 / 2], 0xAAAA);
+    let (yes, no) = (0, 0xFFFF);
+    let said = [
+        125, no, yes, yes, yes, 119, yes, no, yes, yes, no, 122, yes, yes, no, yes, yes, yes, yes,
+        yes, yes, 120,
+    ];
+    let mut said = said.to_vec();
+    said.extend([yes; 2 + 10]);
+    said.extend([113, yes, 114, yes]);
+    said.extend((0..10).map(|n| if n == 3 { no } else { yes }));
+    said.extend([yes, 14, yes, yes, yes]);
+    assert_eq!(prg[0x16000 / 2..][..said.len()], said);
+    // What was loaded, from where in the data, and how much of it. Nothing is written after that
+    let byte = |at: usize| prg[at / 2].to_be_bytes()[at % 2];
+    let loads = [
+        (0x17000, 0x15000, 96),
+        (0x17100, 0x15100, 128),
+        (0x17300, 0x15300, 32),
+        (0x17400, 0x15100, 128),
+        (0x17500, 0x15200, 256),
+        (0x17700, 0x15300, 32),
+        (0x17800, 0x15400, 32),
+    ];
+    for (to, from, length) in loads {
+        assert!((0..length).all(|n| byte(to + n) == byte(from + n)), "{to:X}");
+        assert!((length..length + 64).all(|n| byte(to + n) == 0), "{to:X}");
+    }
+    // Ten files, one after the other, without the one that was deleted
+    for n in 0..320 {
+        let expected = if n / 32 == 3 { 0 } else { byte(0x15000 + n) };
+        assert_eq!(byte(0x18000 + n), expected, "{n}");
+    }
+    assert!((0..0x800).all(|n| byte(0x50000 + n) == byte(0x15000 + n)));
+    assert!((110 * 64..110 * 64 + 64).all(|n| byte(0x50000 + n) == 0));
+    // The memory says it too, and the app keeps it
+    let footer = &console.save()[0x1FC0..0x2000];
+    assert_eq!(footer[16..26], [0, 114, 0, 114, 0, 114, 0, 114, 0, 9]);
+    assert_eq!(&footer[48..], b"RAM_CARTRIDGE___");
+    assert!(console.take_save_written());
+}
+
 #[test]
 fn our_code_starts_a_disc_and_does_what_games_call() {
     let mut console = MegaDrive::load_disc(Box::new(Programs), None, &Settings::default()).unwrap();
@@ -317,6 +367,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
         assert_eq!([long(at), long(at + 4)], [expected, (30 + i) * 0x0101_0101], "{i}");
     }
 
+    saves_were_right(&mut console);
+
     // Track 2 starts at 0:44:00, with sound. Track 1 has data, and there is no track 4
     let mut loudest = 0;
     let mut until = |console: &mut MegaDrive, place: usize, mark: u16| {
@@ -334,6 +386,7 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let prg = console.prg_ram().unwrap();
     assert_eq!([prg[0x7000 + 0x3000], prg[0x7000 + 0x3001]], [0x0044, 0x0002]);
     assert_eq!([prg[0x14004 / 2], prg[0x14006 / 2] >> 8], [0x00FF, 0xFF]);
+    assert_eq!(prg[0x14016 / 2] >> 8, 0xFF);
     assert_eq!(prg[0x14006 / 2] & 0xFF, 0x20);
     // It is played again and again, at full volume, and then more quietly
     let full = until(&mut console, 0x1400A, 0x7777);
