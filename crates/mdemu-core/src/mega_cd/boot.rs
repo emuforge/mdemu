@@ -21,7 +21,13 @@
 //!   does not send it at first, and waits for it while it loads. The three ports' TH pins are outputs,
 //!   as it reads the pad and does not set them up. SR lets interrupts in (Sonic CD waits for them), the
 //!   Z80 runs (six of the games wait for its bus, and do not end its reset), and the sub CPU has
-//!   word RAM (Lunar: The Silver Star and Silpheed wait until it gives it to the console).
+//!   word RAM (Lunar: The Silver Star and Silpheed wait until it gives it to the console). It is in
+//!   1M mode: six games, such as Road Avenger, load to $C0000 and do not set that mode, and most
+//!   of the others clear it first.
+//! - Games call these places of the console's, and the others from $280 on do nothing. $368 makes A1
+//!   the handler of its level 6: with it as a subroutine of ours, 14 of 15 games stop, and with it as
+//!   the handler, none does. $360 (Vay) and $344 (Final Fight) send level 2 to the sub CPU, as their
+//!   own handlers call one of them at each picture. What else $344 does is not known.
 //! - Games also call $FFFDA8 (Android Assault) and $FFFDAE (Popful Mail, Shining Force CD) as
 //!   subroutines, so both end with RTS.
 //! - The security code of Japanese discs writes to the sub CPU's memory at $528. Nothing of ours is
@@ -51,8 +57,8 @@
 //!
 //! - A call of $5F10 waits for the next level 2. **That is a guess** from where 44 discs call it, and
 //!   so is what waits for a sector that there is no room for: the drive goes back to it.
-//! - **Not known:** what the console's programs call from $280 on. All of that comes back at once. The
-//!   Japanese security code calls $364, and Space Ace's was seen there too.
+//! - **Not known:** what the other places from $280 on are for. All of them come back at once. The
+//!   security code of all 36 games calls $364.
 //!
 //! Nothing here is from a BIOS, a disassembly of one, or its maker's manual, and nothing is from the
 //! discs' security code: only its length, its calls, and where the processor is were seen. A
@@ -65,4 +71,18 @@ static CODE: &[u8] = include_bytes!("boot/boot.bin");
 pub fn read(address: u32) -> u16 {
     let byte = |at: usize| CODE.get(at).copied().unwrap_or(0);
     u16::from_be_bytes([byte(address as usize), byte(address as usize + 1)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_of_ours_is_where_discs_write_in_the_sub_cpus_memory() {
+        // Its code is at $1000 here. After its vectors, it has nothing up to $1000 of its memory
+        let sub = &CODE[0x1000..];
+        assert_eq!(sub[..8], [0, 0, 0x5E, 0x80, 0, 0, 0x10, 0]);
+        assert!(sub[0x100..0x1000].iter().all(|&byte| byte == 0));
+        assert!(sub[0x1000..][..16].iter().any(|&byte| byte != 0));
+    }
 }

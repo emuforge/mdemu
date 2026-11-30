@@ -89,19 +89,21 @@ how:
   one goes on. No move was pressed in that run. A person then played it in the app, and said that controls,
   savestates and everything else work. It was not compared with the base. The app ran its first 1,000 frames on a hidden screen, from a `.cue` and from a
   `.chd`: it has the same id from both, and the one picture that was taken from each is the same.
-- **36 games** were run for 3,000 frames each, with one script of buttons. These showed more than 100 different
-  pictures: Space Ace, Sonic CD (USA and Japan), Silpheed, Popful Mail, Sewer Shark, Batman Returns,
-  SoulStar, Robo Aleste, Android Assault, Wonder Dog, Eternal Champions and Yumimi Mix. Nobody has played any
-  but Space Ace. Most of these pictures were not looked at, and music was not listened to. The other 23 showed
-  fewer, and most showed nothing. Road Avenger, Time Gal, Cobra Command, Sol-Feace, Aisle Lord and
-  Devastator all stop in the same way, and why is not known.
+- **36 games** were run for 3,000 frames each, with one script of buttons. 23 showed more than 100 different
+  pictures, which says little by itself. Of the 12 that were looked at, Sonic CD (USA), Batman Returns,
+  Eternal Champions and Robo Aleste got into the game, and Sonic CD (Japan) to its first level, where it may
+  have been paused. Sewer Shark, Android Assault, Wonder Dog and Yumimi Mix showed intros, titles or menus.
+  **Silpheed says "READ ERROR" in its first stage, SoulStar is black after its logo, and Popful Mail is nearly all
+  black.** Pictures of Road Avenger, Time Gal, Cobra Command, Sol-Feace, Aisle Lord, Devastator, Snatcher, Keio
+  Flying Squadron, Heart of the Alien and Vay were not looked at. 13 games showed fewer, and most of those
+  nothing. Nobody has played any but Space Ace, and nobody has listened to the music.
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves through the BIOS are not,
   and only the first byte of the drive's state is.
-- **The console's side** has only the start and its interrupts. 278 of the 566 discs stop in or call the BIOS's
-  place in those 300 frames, 144 of them in the security code. All of its calls come back at once.
+- **The console's side** has the start, its interrupts, and three of its calls. 278 of the 566 discs stop in or call the
+  BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 24 planted faults were found by it.
+  some of the guesses. 28 planted faults were found by it and one more, which looks at where our code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:
 

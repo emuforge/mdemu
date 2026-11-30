@@ -287,12 +287,13 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let ram = console.ram();
     assert_eq!([ram[0x4000], ram[0x4001]], [0x40, 0x1234]);
     assert_eq!(ram[0x4003] & 0x700, 0);
-    assert_eq!(ram[0x4004] & 0x03FF, 0x02FF);
+    assert_eq!(ram[0x4004] & 0x05FF, 0x04FF);
     // Its picture interrupt went on to ours, which told the sub CPU
     assert!((300..700).contains(&ram[0x4002]));
 
     let prg = console.prg_ram().unwrap();
     let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
+    assert_eq!(prg[0x14012 / 2] >> 8 & 7, 2);
     // Each of its entries ran, and the main one got to its end
     assert_eq!(prg[0x13000 / 2..][..5], [0x1111, 0x2222, 0x3333, 0x4444, 0x5555]);
     // Sector 20 is at 0:02:20. This CPU reads its time and mode, and then its data
@@ -341,6 +342,12 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let near = |value: u16, expected: u16| value.abs_diff(expected) < 40;
     assert!(full > 3000, "{full}");
     assert!(near(half, full / 2) && near(eighth, full / 8), "{full} {half} {eighth}");
+    // The sub CPU had level 2 at each picture, also from the two calls
+    let pictures = console.ram()[0x4002];
+    let came = console.prg_ram().unwrap()[0x14010 / 2];
+    assert!(pictures > 1000 && pictures.abs_diff(came) < 10, "{pictures} {came}");
+    // All but the first 100 went to the handler that it gave to $368
+    assert!(pictures - console.ram()[0x4005] < 110);
 }
 
 #[test]

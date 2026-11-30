@@ -36,10 +36,20 @@
         .set    n, n + 1
         .endr
 
-        | What games call, from $280 on. None of them does anything yet
+        | What games call, from $280 on. boot.rs says which are known, and the others do nothing
         .org    0x280
+        .set    n, 0x280
         .rept   (0x400 - 0x280) / 4
+        .if     n == 0x344
+        bra.w   tell_sub
+        .elseif n == 0x360              | Not with "or" above, as that is where a comment starts
+        bra.w   tell_sub
+        .elseif n == 0x368
+        bra.w   set_picture
+        .else
         bra.w   nothing
+        .endif
+        .set    n, n + 4
         .endr
 
         .org    0x400
@@ -207,6 +217,16 @@ nothing:
 
 return_from_exception:
         rte
+
+| The sub CPU gets level 2
+tell_sub:
+        move.b  #1, INTERRUPT_SUB
+        rts
+
+| A1 is where the picture interrupt goes
+set_picture:
+        move.l  %a1, JUMPS + 0x06 + 2
+        rts
 
 | The picture interrupt, which the sub CPU gets too
 picture:

@@ -6,7 +6,7 @@
 | ---- The console's, at $FF0000 ----
 console:
         move.w  %sr, 0xFF8006           | Interrupts are on
-        move.b  0xA12003, 0xFF8008      | The sub CPU has word RAM
+        move.b  0xA12003, 0xFF8008      | Word RAM is in two banks, and was not given back
         move.w  #0x100, 0xA11100        | The Z80 gives its bus
         move.w  #1000, %d0
 1:      btst    #0, 0xA11100
@@ -27,7 +27,21 @@ console:
         move.l  %d1, 0xFF8010
         move.l  %d0, 0xFFFD08
         move.w  #0x2000, %sr
+1:      cmp.w   #100, 0xFF8004
+        bcs     1b
+        lea     own_picture(%pc), %a1   | Then one that does not go on to ours
+        jsr     0x368
 1:      bra     1b
+
+own_picture:
+        addq.w  #1, 0xFF800A
+        addq.w  #1, 0xFF8004
+        btst    #7, 0xFF8005            | Each of these sends level 2, for 128 pictures in turn
+        beq     1f
+        jsr     0x360
+        rte
+1:      jsr     0x344
+        rte
 
 picture:
         addq.w  #1, 0xFF8004
@@ -52,6 +66,7 @@ init:
 
 level2:
         addq.w  #1, count - sub + 0x6000
+        addq.w  #1, 0x14010
         rts
 
 user:
@@ -65,6 +80,9 @@ main:
         beq     1b
         jsr     0x5F10                  | Until the next picture
         move.w  #0x3333, 0x13004
+        move.b  #0, 0xFF8003            | As one piece, word RAM is this CPU's
+        move.b  0xFF8003, 0x14012
+        move.b  #4, 0xFF8003
 
         | Sector 20, read by this CPU, which turned level 5 off
         move.w  #0xFFFF, 0x528          | As discs do

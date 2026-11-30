@@ -134,6 +134,7 @@ entry:  moveq   #0, %d0
         addq.l  #6, %a1
         dbra    %d2, entry
 entries_end:
+        move.b  #4, MEMORY_MODE + 1     | Word RAM is in two banks: some games load into this CPU's, and do not say so
         move.b  #0, SUB_FLAG
 1:      tst.b   MAIN_FLAG
         bne     1b
