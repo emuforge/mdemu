@@ -171,12 +171,16 @@ how:
   Lethal Enforcers, Arslan Senki, and Streets of Rage and what looks like Golden Axe on the Sega Classics discs. Final Fight shows fights, which can be
   its demo. Formula One, Heavenly Symphony, Novastorm, Psychic Detective, Ranma 1/2, Alshark, Tenkafubu, Death
   Bringer and F1 Circus show titles, menus, films or stories. **Still wrong:** the menu of the Sega Classics discs and Ishii Hisaichi no
-  Daiseikai are scrambled, Dark Wizard (USA)'s title is only partly drawn, Panic! and Switch go black after a logo, and The Terminator
+  Daiseikai are scrambled, Dark Wizard (USA)'s title is only partly drawn, Switch shows only a logo in the lab, and The Terminator
   stops after its menu. Dungeon Master II shows the same screens about five seconds later than before. **A player found that Lunar: The Silver Star had no sound and stopped at
   its first scene.** In runs of 12,000 frames with a script, the USA and Japanese releases now have music, get past it, and a scripted walk starts the next scene. Wing Commander has music too.
   Both releases of Pitfall show pictures, and Radical Rex and Burai do not stop in these runs. Games are told that there is no cartridge for saves. Microcosm, Links, Dark Wizard (Japan), Dragon's Lair (Japan), Flashback and WonderMega
   show nothing or almost nothing. An interrupt for the sub CPU is dropped while that CPU has it off,
-  and this rests on one game (Arslan Senki) and ares, not on a test of the hardware. 212 planted faults are found. **Nobody has played any of these.**
+  and this rests on one game (Arslan Senki) and ares, not on a test of the hardware. 212 planted faults are found. **A person played Lunar: The Silver Star with this BIOS, and said that it plays and that the audio is solid.**
+  Which release, how far, and whether saves work were not said. **Nobody has said that they played the others with it.** In the lab (389 releases, 60 seconds each),
+  380 show a picture and 336 did before. None lost its picture. Panic! and Flashback get into the game there, and Dragon's Lair (Japan) does in 120 seconds.
+  Quiz Scramble, Egawa Suguru, Pro Yakyuu Super League, Dune (2) and Dynamic Country Club are scrambled too. The [results](https://emuforge.org/emulators/mdemu/compatibility/)
+  list what is known to be wrong with each game.
 
 Where the Mega CD's hardware is not as in the base, or not done:
 

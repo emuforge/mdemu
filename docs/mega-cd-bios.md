@@ -18,7 +18,7 @@ the way. It is for people who want to check it, go on with it or use the same wa
 > 51 are better, and 6 were flagged as worse. Both releases of The Terminator now get to their menu and then
 > stop, where they were black. The pictures of the other four were looked at, and nothing that worked is broken in them. Dungeon Master II
 > shows the same screens about five seconds later. A picture does not
-> say that a game works, and **nobody has played these games with it**. The [public results](https://emuforge.org/emulators/mdemu/compatibility/) are from a separate
+> say that a game works, and **only Lunar: The Silver Star is known to have been played with it**: the person who played it said that it plays, and that the audio is solid. The [public results](https://emuforge.org/emulators/mdemu/compatibility/) are from a separate
 > run of the lab.
 
 ## What it rests on, and what it does not
@@ -252,7 +252,7 @@ games.**
 | Bytes 28 to 31 of the drive's state are the time and mode of the last sector that a game took, from `$8D` on | **Tested**. From `$8B` on, Midnight Raiders (USA) is black | Pitfall (2): 2 pictures to 523 and 775 |
 | A sector that just came can only be taken after the next level 4 | That a game's own level 5 cannot have it at once was **tested**. Level 4 is **our own** | Radical Rex: its handler calls ours first, and then took a sector that its main program waited for. With level 5 off it ran too, but Tomcat Alley, Fahrenheit and others need it on |
 | `$1F0` has the letter of the region | `J` was **tested**. `U` and `E` as the others' letters are a **guess** | Ishii: 2 pictures to 114, but scrambled |
-| `$634` goes to the handler of the decoder's interrupt | **Seen**: the game always uses it, also after ours had moved | Flashback gets further, but is still black |
+| `$634` goes to the handler of the decoder's interrupt | **Seen**: the game always uses it, also after ours had moved | Flashback gets further. It is black in 2,500 pictures, and gets into the game in the lab's 60 seconds |
 | That interrupt goes on after a read, and the decoder stops writing | **Tested** in one game. How it is done is **our own** | Flashback waits for it |
 | The sub CPU cannot write below `$5400` | That it needs protection was **seen**. How much is **our own** | Pitfall reads a sector to address 0, over our BIOS. It no longer crashes there. What made it show pictures is bytes 28 to 31 of the drive's state, above |
 
@@ -306,7 +306,8 @@ page in the [public results](https://emuforge.org/emulators/mdemu/compatibility/
 
 Still open:
 
-- **Games:** Microcosm (3), Links (2), Dark Wizard (Japan), Dragon's Lair (Japan), Flashback and WonderMega.
+- **Games:** Microcosm (3), Links (2), Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
+  almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
 - **Calls of the console that do nothing yet:** `$2A0` to `$2AC`, `$2F4`, `$30C`, `$340`, `$378` and `$394` are called by games
