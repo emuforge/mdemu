@@ -8,6 +8,8 @@ player needs.**
 This page says how that was done, what was found, what each part rests on, and what went wrong on
 the way. It is for people who want to check it, go on with it or use the same way for another console.
 
+- [How the Mega CD BIOS works](mega-cd-bios-internals.md) is the technical breakdown: what runs when, memory, interrupts,
+  the drive, music and saves.
 - The code is in `crates/mdemu-core/src/mega_cd/boot/` (`main.s` for the console and `sub.s` for
   the second processor, the sub CPU).
 - The notes at the top of `boot.rs`, one folder up, have every call that mdemu has.
@@ -28,6 +30,8 @@ the way. It is for people who want to check it, go on with it or use the same wa
 - **Games, from outside:** which BIOS calls they make, what they pass, which registers and
   variables they read and write, and where they wait.
 - **What discs have outside their security code,** such as their headers.
+- **The form of formatted save memory:** its last 64 bytes, with their texts, come from jgenesis. They were not worked out
+  from games ([more](mega-cd-bios-internals.md#saves)).
 - **How the hardware works:** mdemu is a port of jgenesis, which has the Mega CD's hardware, and
   ares was read to see how it handles word RAM and interrupts. Both are free software. Neither one's BIOS files were
   used, and no BIOS code came from them.
@@ -93,6 +97,48 @@ games show that regions differ.
 | **Our own** | Games need something here. How we do it, or how long it takes, is our own choice |
 
 These words are about what was seen. They do not say that the real BIOS does the same inside.
+
+## Trying values in games
+
+Some of this was brute force: **when a game waits for an answer, give it all the possible answers, and see which one
+lets it go on.** This works on a game's own checks, while it runs in mdemu. It does not guess a key, or
+get around a disc's protection, and nothing is read from a BIOS.
+
+A game that waits does the same thing again and again, such as calling `$81` and looking at a byte. Each time it
+asks, it can be given another answer, so one run can try hundreds of them. The private copy of mdemu
+can do this:
+
+| What is tried | How | What it found |
+|---|---|---|
+| **All 256 values of a byte** | When the game has asked the same question some thousand times, each next question gets the next value. The log has the last one before it went on | `$81`'s byte 0: 1 plays, 5 is paused, 8 looks for a place and `$20` reads the contents. Byte 1: 1 for Ground Zero Texas, and 5 for Third World War |
+| **Random values in many bytes** | Bytes 1 to 31 of the state get other random values at each question, and the log has those that let the game go on. This is done with many starting numbers, and then what they share is looked for | Lunar: The Silver Star went on with byte 7 at 0 and byte 15 below `$80`, 36 of 36 times, and with any value in byte 14. Fixed values did not let it go on: it waits for a change |
+| **What a call gives back** | D0, D1 or carry gets another value when one call comes back, and nothing else changes | `$5F16` with 0: with carry set, 13 of 91 games called 6, and five of them 0 again. So 6 formats the memory. Popful Mail needs D0 not to be 0. Dark Wizard looks at two bits of what `$8A` gives |
+| **Each bit by itself** | One version of the BIOS for each bit | `$308`: bit 1, in eight games |
+| **Each place** | One version for each slot, address or register | `$35C` is slot 1, and `$310` goes on at A2 |
+| **A value in memory** | One byte of the sub CPU's memory is set while a game runs, without a new version | `$5E91`: 14, 15 and 52 (below) |
+| **How long something takes** | One version for each time | The Japanese `$364`: 181 pictures and more are enough, and 2, 30 and 120 are not |
+| **Marks in registers** | A call comes back with marks in D0 to D7, to see which a game keeps | Two games keep the low byte of D7 after `$29C` |
+| **Whole rules** | One version for each idea, on the same games | When a new sector can be taken: five ideas for Radical Rex (below) |
+
+Nearly 200 private versions of the BIOS were kept. Many are small steps of the same idea.
+
+**What makes an answer count:**
+
+1. **Start from more than one value.** A game can see a value one question late, so the last value in the log can be one
+   too many. Lunar went on after 0 and then 1. Starting with 1, it went on at once. Starting with 2, 4 and 8,
+   it waited through all the others, 0 too, until 1 came again. So it was 1.
+2. **Give the game the value at the right time too.** A byte can be right while the drive looks for a place, and wrong when it is
+   paused. "1 at all times" started Ground Zero Texas, and stopped Snatcher.
+3. **Find out why.** A value that lets a game go on can also skip a wait that it needs. Giving Lunar 1
+   started its next scene, **still without music.** The value showed what it waited for, and not the fault.
+4. **Do it in the BIOS, for all games.** A value that is put in from outside is only a test. The fix has to come from what
+   the BIOS knows, such as the disc's real last track, and then all discs are run again.
+5. **Say how much it shows.** "Only 1 of 256 values works" is strong for that game, and for that check. Other values can be right in
+   other games.
+
+**What it cannot find:** a question that a game never asks, what a value means when several work, and how long something takes on a real
+console. It also does not find a fault where the game does not wait. Radical Rex does not wait for an answer: its data was wrong,
+and the crash came later.
 
 ## Examples
 
@@ -203,6 +249,64 @@ that had gone wrong. But it had read `$1A4`, where a cartridge's header says whe
 word up to there. Ours had 0 there, so the sum went on for nearly all addresses. With a real end, the game
 starts. What it does with the sum is not known.
 
+### Music that never started: Lunar: The Silver Star
+
+A player said that it had no sound, and stopped at its first scene, though it seemed to go on. Runs of 2,500 frames (about 40
+seconds) had ended before that. Scripts that press buttons for longer brought it back in two releases:
+
+1. **A wrong lead that was a real fault:** Lunar listed three saves in a cartridge, with scrambled names. Our `$FFFDAE` only came back, with
+   carry clear, so games believed that there was a cartridge. **Carry alone was not enough.** Urusei Yatsura then said that the
+   cartridge was not formatted, as D1 still had an old value. With 1 or 2 in D1, Wing Commander and Shining Force CD nearly stopped.
+   With 0, games say that there is none. **Lunar still stopped.**
+2. **Where it waits:** its sub CPU copies all 32 bytes of the drive's state to word RAM for each picture. Its console
+   reads the first word and goes on looking. That was `$0500`: paused.
+3. **What it waits for:** all values of byte 0, from more than one start, gave 1. So it waits for music to play.
+   But it **never asked the BIOS for music.**
+4. **Where the music went:** just before, the console sent its sub CPU the command `$0B` with `$0F`. The
+   sub CPU's code took 15, **read `$5E91`,** and came back without a call. The flags after that read fit a
+   comparison with a lower number. Our BIOS never wrote there, so it was 0.
+5. **The idea:** `$5E91` is the disc's last track, and 15 was after 0. **What was tried:** with 0, the game never called for music. With 14,
+   it did once, with 15 twice, and with both it still stopped at about the same place. Why 15 was not enough was not looked into. With 52,
+   the disc's last track, the USA release called for music four times and went on. Sound was in 9,968 of 12,000 frames, and before in 2.
+6. **The Japanese release then stopped at its welcome screen.** It sent the drive to track 51 (`$33`), and waited until byte 7 was `$33`. Ours
+   had two digits, `$51`. **That had been marked as a guess.** Up to track 9, both are the same. As a plain number, it
+   went on too, with 10,242 frames with sound.
+
+Nothing was put in from outside in the last runs. **Wing Commander** has music with the same fix: 192 frames with sound became 2,562 (Japan),
+and 161 became 2,731 (USA), of 3,500 without buttons. A player then said that Lunar plays and that its audio is solid.
+
+### Who takes the sector: Radical Rex
+
+It stopped with the sub CPU's exception 3. With the buttons of the lab, the old BIOS ran on. With no buttons, **the old one stopped at the same
+place,** so the fault was not new.
+
+1. **Wrong data:** its memory had sectors 63 to 118 twice, and nearly none from 119 on.
+2. **Why:** it loads `$B8` sectors to `$24000`. On the way, they go over a flag at `$3FFFC`, which it had cleared. Its own
+   level 5 code calls ours, and looks at that flag. When it is negative, it calls `$8A`, and takes sector 119 with `$8B`. Its main
+   program waits for that sector, gives up after a while, and reads all of them again, to the wrong place.
+3. **The first idea,** the time and mode in bytes 28 to 31, did not fix it. It fixed Pitfall (below).
+4. **The second idea:** games that turn level 5 off want it off. Radical Rex then runs, but Tomcat Alley, Fahrenheit, Midnight
+   Raiders and The Lawnmower Man are black. They turn it off in the same way (`$14` to `$FF8033`), and need it.
+5. **The third idea:** a game that turned level 5 off gets it back only for reads that go on until they are stopped. The Lawnmower Man and some
+   releases of Tomcat Alley run then, but Fahrenheit, Midnight Raiders and the other releases of Tomcat Alley are still black.
+6. **The fourth idea:** level 5 stays on, but its own code cannot have **the sector that just came.** Two rules were tried. One
+   went by the interrupt level when the game asks, and stopped Earthworm Jim. The other was a count that another interrupt clears, and nothing in the
+   64 discs of that test was broken. It is the one that mdemu has.
+
+**It was first written down wrongly,** as if level 2 cleared that count. It is level 4. Two planted faults that
+the tests did not find led to that. The count was already 0 when the test looked at it. The test now stops and
+starts reads inside a level 5, where it is not.
+
+### The same value, but later: Pitfall
+
+47 releases read bytes 28 to 31 of the drive's state, which were always 0. Radical Rex puts them together and decodes
+them as digits. They were filled with the time and mode of the sector from `$8B`. **Both releases of Pitfall, which had been black,
+went on.**
+
+But then **Midnight Raiders (USA) was black.** It never reads those bytes itself. With the same value from **`$8D`** on, when the
+game is done with the sector, it runs, and so does Pitfall. The value was right, and its time was not. Why Midnight
+Raiders needs that is not known.
+
 ## What there was first
 
 `boot.rs` has every call, with the games that show it. In short:
@@ -224,8 +328,8 @@ starts. What it does with the sum is not known.
 ## What was found on 2026-11-30
 
 **These are newer, and all of them are in mdemu.** Pictures are how many different ones a game showed in a short test run (mostly 2,500
-frames, about 40 seconds). Button presses were the same simple ones for most games. **Nobody has played these
-games.**
+frames, about 40 seconds). Button presses were the same simple ones for most games. **Of these, only Lunar: The Silver Star is known to have
+been played with it.**
 
 ### What the console has
 
@@ -271,6 +375,35 @@ forever, and with this it gets to the first turn of a battle (9 pictures to 181)
 emulator are good evidence, and **not proof**. The code says that this is what it rests on. It still needs a
 test on a console, or documentation.
 
+## From an idea to a published result
+
+| Step | What is done | Why |
+|---|---|---|
+| 1. **A narrow loop** | One idea, on the games that show nothing and those that use the same thing | It takes minutes. **It also hides what breaks elsewhere** |
+| 2. **All 419 discs** | 2,500 frames each, and everything that got worse is listed. It is compared with the BIOS on GitHub **and** with the published one | It takes about 8 minutes on 28 threads. Radical Rex had been missed, as it also stopped in the other comparison |
+| 3. **Looking** | The pictures of everything that is listed, also without buttons, and for longer | Of the six on the last list, four were only other buttons, a menu, or a pause. The other two are The Terminator's |
+| 4. **Tests and faults** | Our own programs, and a planted fault for each new rule | 212 of 212 are found. The last ones showed the mistake with level 2 and 4 |
+| 5. **The same bytes** | `boot.bin` in mdemu is compared with the version that was tested | What was tested is what is sent |
+| 6. **The lab** | The exact commit, with the public lab: 389 releases, 60 seconds each. It is compared with the published results | Fewer scenes are looked at too: SimEarth now asks whether to play without a cartridge, and the lab leaves it at "No". With "Yes", it gets into the game |
+| 7. **All pictures** | Each of the pack's pictures is looked at before it is public. The first pack had 766 | Nothing private or unsuitable may be in it |
+| 8. **Known problems** | Only what was seen in this build. Games that may have a problem are run for 120 seconds, and all their pictures are looked at | An older list was wrong. Panic! and Flashback get into the game now, and Dune's blocky graphics had been missed |
+| 9. **The live site** | The pages themselves are read | See below |
+
+**The result of the lab** for `57290d0`: 380 of 389 releases show a picture, and 336 did before. None lost its picture. Seven crash, and eight did before. Only
+The Terminator (2) is newly among them. It was black before.
+
+**The site first showed these results as the older ones.** Results of one day were in the order of their names, so of
+their commits' digits, and `57290d0` comes before `deacbad`. So the site said of 33 games that they may have broken, such as Pitfall, which had
+got better. Every check had passed. It was found by reading Pitfall's page.
+
+**The first two ideas were workarounds:** the time in the names of new results, and a new sweep only to get such a
+name. The sweep was stopped, as neither changed what was wrong. Now each set of results says when it
+was made, and only that puts them in order. When two of one day cannot be put in order, they are refused. The seven sets that were
+already published have the time when their GitHub release was published, and nothing that they found was changed. In a trial
+before anything was sent, the same results then gave **1 game that may have broken, and not 33:** The Terminator. This is in forge and the rules of emuforge, so it is
+for all emulators. nesemu had two sets in the wrong order as well. **A run that ends well does not show that the page
+is right.**
+
 ## Mistakes that are worth knowing
 
 - **A fix can work and show no new picture,** because the next problem comes right after it. Look at where both processors wait, before and after.
@@ -313,7 +446,7 @@ Still open:
 - **Calls of the console that do nothing yet:** `$2A0` to `$2AC`, `$2F4`, `$30C`, `$340`, `$378` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
-- **Saves in a cartridge:** there is none yet. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
+- **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
 - **Times:** how long real calls take. Ours are choices that let games work.
 - **The real BIOS:** nothing here was compared with one. A game that works shows that our answer was good enough for what it
   did, and not that the real one is the same.
@@ -326,7 +459,7 @@ Still open:
 - **Never publish a game's code, or a trace with its instructions.** Places, registers, calls and counts are enough.
 - **Never make an answer depend on which game it is.** It can depend on the region when games show that.
 - **Write down guesses as guesses.** Add a test to `mega_cd/tests.rs`, and plant a fault to see that the test finds it.
-- **Update `boot.rs` and this page together.** A changed finding has to say what it was before and why it changed.
+- **Update `boot.rs`, this page and [how it works](mega-cd-bios-internals.md) together.** A changed finding has to say what it was before and why it changed.
 - After a change to the boot code, run `tools/boot.sh` and then `tools/check.sh`.
 
 The tools that recorded the games, and the pictures, are not published: they were made for one person's games and
