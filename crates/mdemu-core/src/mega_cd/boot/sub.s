@@ -85,9 +85,10 @@ start:
 1:      clr.w   (%a0)+
         dbra    %d0, 1b
 
-        move.w  #0x400, FADER           | Full volume, as the hardware's port takes it
+        move.w  #0x400, master          | Full volume, as the hardware's port takes it
         move.l  #0x4000000, volume
         move.l  #0x4000000, volume_to
+        bsr     set_fader
         move.b  #4, DRIVE_CONTROL       | The drive's clock
         move.b  #0x34, INTERRUPTS       | Levels 2, 4 and 5
         move.w  #0x2000, %sr
@@ -195,12 +196,14 @@ drive:
         move.w  (%a0)+, (%a1)+
         moveq   #0, %d0                 | What games get: 0 is stopped, 1 plays, 5 is paused
         move.b  status, %d0
-        move.b  games_status(%pc, %d0.w), %d0
+        lea     games_status(%pc), %a0
+        move.b  (%a0, %d0.w), %d0
         tst.w   contents_wait
         beq     1f
         subq.w  #1, contents_wait
         moveq   #0x20, %d0              | It reads the table of contents
 1:      move.b  %d0, status_block
+        bsr     keep_time
         bsr     fade
         bsr     watch_track
         lea     DRIVE_COMMAND, %a0
@@ -210,9 +213,17 @@ drive:
 3:      lea     no_command(%pc), %a1
         tst.w   command_waits
         bne     2f
-        tst.w   track_mode
+        tst.w   running
         beq     1f
-        lea     ask_track(%pc), %a1     | Which track it is on, while that says when to stop
+        move.w  asks, %d0               | Where it is on the disc, where in the track, and which one
+        addq.w  #1, %d0
+        cmp.w   #3, %d0
+        bne     4f
+        moveq   #0, %d0
+4:      move.w  %d0, asks
+        mulu    #10, %d0
+        lea     questions(%pc), %a1
+        add.w   %d0, %a1
         bra     1f
 2:      clr.w   command_waits
         lea     command, %a1
@@ -227,10 +238,47 @@ drive:
 | 8 is seeking. What the others are is not known
 games_status:
         .byte   0, 1, 8, 3, 5, 2, 2, 2, 2, 2, 8, 2, 2, 2, 2, 2
-ask_track:
+questions:
+        .byte   2, 0, 0, 0, 0, 0, 0, 0, 0, 0xD
+        .byte   2, 0, 0, 1, 0, 0, 0, 0, 0, 0xC
         .byte   2, 0, 0, 2, 0, 0, 0, 0, 0, 0xB
 no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
+
+| What games get of where the drive is: on the disc from 8 on, and in the track from 12 on. Which
+| is where is a guess. It changes D0, D1 and A0 to A1
+keep_time:
+        lea     status_block + 8, %a0
+        move.b  status + 1, %d0
+        beq     pack_time
+        lea     status_block + 12, %a0
+        cmp.b   #1, %d0
+        beq     pack_time
+        rts
+
+| The six digits of the time in the drive's status go to A0, two in each byte
+pack_time:
+        lea     status + 2, %a1
+        moveq   #3 - 1, %d0
+1:      move.b  (%a1)+, %d1
+        lsl.b   #4, %d1
+        or.b    (%a1)+, %d1
+        move.b  %d1, (%a0)+
+        dbra    %d0, 1b
+        rts
+
+| The volume is the lower one of what the game set and its highest bit's, which is a guess. Both go
+| to what games get. It changes D0 to D1
+set_fader:
+        move.w  volume, %d0
+        move.w  master, %d1
+        move.w  %d1, status_block + 24
+        move.w  %d0, status_block + 26
+        cmp.w   %d1, %d0
+        bls     1f
+        move.w  %d1, %d0
+1:      move.w  %d0, FADER
+        rts
 
 | The volume goes to where the game wants it, by as much as it wants each time. It changes D0
 | to D2
@@ -252,8 +300,7 @@ fade:
         bcc     3f
 4:      move.l  %d1, %d0
 3:      move.l  %d0, volume
-        swap    %d0
-        move.w  %d0, FADER
+        bra     set_fader
 2:      rts
 
 | Looks for the end of the track that plays. The drive is asked for its track while there is one to
@@ -622,6 +669,12 @@ read_contents:
         moveq   #3, %d0                 | The end
         moveq   #0, %d1
         bsr     ask
+        lea     status_block + 20, %a0  | What games get: the end, and the first and last tracks
+        bsr     pack_time
+        move.w  %d6, %d0
+        bsr     to_bcd
+        or.w    #0x100, %d0
+        move.w  %d0, status_block + 16
         bsr     status_time
         lea     contents, %a1
         move.w  %d6, %d1
@@ -865,16 +918,22 @@ to_bcd:
         and.l   #0xFF, %d0
         rts
 
-| D1 is the volume, up to $400, at once. What its highest bit is for is not known
+| D1 is the volume, up to $400, at once. With its highest bit, it is the most that there can be,
+| which is a guess
 call_volume:
         movem.l %d0-%d1, -(%sp)
+        move.w  %d1, %d0
         bsr     volume_in_d1
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
+        tst.w   %d0
+        bmi     1f
         move.l  %d1, volume
         move.l  %d1, volume_to
-        swap    %d1
-        move.w  %d1, FADER
+        bra     2f
+1:      swap    %d1
+        move.w  %d1, master
+2:      bsr     set_fader
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d1
         bra     clear_carry
@@ -1303,6 +1362,8 @@ track:          .space  2               | The one that plays
 track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
 track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
+asks:           .space  2               | Which question was asked last
+master:         .space  2
 volume:         .space  4               | Each of these is a word, and a part of one below it
 volume_to:      .space  4
 volume_step:    .space  4

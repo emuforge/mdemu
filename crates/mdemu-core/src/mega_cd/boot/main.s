@@ -184,7 +184,13 @@ start:
         lea     LOADED, %a0
         move.l  0x30(%a0), %d1
         add.l   0x34(%a0), %d1
-        sub.l   #0x200, %d1
+        move.l  0x40(%a0), %d0          | And what is between it and the sub CPU's: four of 250 discs
+        cmp.l   #0x8000, %d0            | have something there, and need it
+        bhi     1f
+        cmp.l   %d1, %d0
+        bls     1f
+        move.l  %d0, %d1
+1:      sub.l   #0x200, %d1
         bls     stop
         cmp.l   #0x7E00, %d1            | No more than there is
         bls     1f

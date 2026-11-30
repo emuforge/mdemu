@@ -548,6 +548,8 @@ near:   lea     first(%pc), %a0
         moveq   #30 - 1, %d6            | It says so a little before there is sound
 2:      jsr     0x5F10
         dbra    %d6, 2b
+        lea     0x14020, %a1
+        bsr     keep_block
         move.w  #0x7777, 0x1400A
 
         | Half of the volume, at once, and then slowly to an eighth
@@ -557,6 +559,7 @@ near:   lea     first(%pc), %a0
         moveq   #40 - 1, %d6
 2:      jsr     0x5F10
         dbra    %d6, 2b
+        bsr     keep_block
         move.w  #0x8888, 0x1400C
         move.l  #0x00800010, %d1
         move.w  #0x86, %d0
@@ -565,7 +568,30 @@ near:   lea     first(%pc), %a0
 2:      jsr     0x5F10
         dbra    %d6, 2b
         move.w  #0x9999, 0x1400E
+
+        | The most that there can be is a quarter, which a full volume does not change
+        move.l  #0x8100, %d1
+        move.w  #0x85, %d0
+        jsr     0x5F22
+        bsr     keep_block
+        move.l  #0x400, %d1
+        move.w  #0x85, %d0
+        jsr     0x5F22
+        moveq   #20 - 1, %d6
+2:      jsr     0x5F10
+        dbra    %d6, 2b
+        bsr     keep_block
+        move.w  #0xBBBB, 0x14018
 stop:   bra     stop
+
+| All that $81 gives goes on at A1
+keep_block:
+        move.w  #0x81, %d0
+        jsr     0x5F22
+        moveq   #8 - 1, %d0
+1:      move.l  (%a0)+, (%a1)+
+        dbra    %d0, 1b
+        rts
 
 | The name at $16200 ends with the digit in D6
 name:   move.b  %d6, %d0

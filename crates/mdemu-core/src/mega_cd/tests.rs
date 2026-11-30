@@ -266,7 +266,8 @@ impl Disc for Programs {
         if sector < 16 {
             let mut first = vec![0; 16 * 2048];
             first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
-            for (at, long) in [(0x30, 0x200_u32), (0x34, 0x600), (0x40, 0x800), (0x44, 0x7800)] {
+            // The console's program goes on after its size here, up to the sub CPU's, as on four discs
+            for (at, long) in [(0x30, 0x200_u32), (0x34, 0x40), (0x40, 0x800), (0x44, 0x7800)] {
                 first[at..at + 4].copy_from_slice(&long.to_be_bytes());
             }
             first[0x200..][..PROGRAMS.len()].copy_from_slice(PROGRAMS);
@@ -274,6 +275,34 @@ impl Disc for Programs {
         }
         true
     }
+}
+
+/// What $81 gave while track 2 was played, at four times.
+fn blocks_were_right(console: &MegaDrive) {
+    let prg = console.prg_ram().unwrap();
+    let block = |n: usize| &prg[(0x14020 + 32 * n) / 2..][..16];
+    let sectors = |block: &[u16], at: usize| {
+        let digits = |byte: u16| u32::from(byte >> 4) * 10 + u32::from(byte & 15);
+        let [minutes, seconds, parts] = [block[at] >> 8, block[at] & 0xFF, block[at + 1] >> 8];
+        (digits(minutes) * 60 + digits(seconds)) * 75 + digits(parts)
+    };
+    for n in 0..4 {
+        let block = block(n);
+        assert_eq!(block[0] >> 8, 1);
+        // Where it is on the disc, and in the track, which the drive says one after the other
+        let [disc, track] = [4, 6].map(|at| sectors(block, at));
+        let start = 3150 + LEAD_IN;
+        assert!((start..start + 300).contains(&disc), "{n}: {block:X?}");
+        assert!((disc - start).abs_diff(track) < 4, "{n}: {block:X?}");
+        // The first and last tracks, and where the disc ends, with the drive's pause of two seconds
+        assert_eq!(block[8], 0x0103);
+        assert_eq!(sectors(block, 10), 4000 + LEAD_IN + 150);
+    }
+    let times = [0, 1, 2, 3].map(|n| sectors(block(n), 4));
+    assert!(times.windows(2).all(|two| two[0] < two[1]), "{times:?}");
+    // The most that the volume can be, and what it is
+    let volumes = [0, 1, 2, 3].map(|n| [block(n)[12], block(n)[13]]);
+    assert_eq!(volumes, [[0x400, 0x400], [0x400, 0x200], [0x100, 0x80], [0x100, 0x400]]);
 }
 
 /// What `boot/test.s` did with the VDP and the pads.
@@ -460,6 +489,9 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let near = |value: u16, expected: u16| value.abs_diff(expected) < 40;
     assert!(full > 3000, "{full}");
     assert!(near(half, full / 2) && near(eighth, full / 8), "{full} {half} {eighth}");
+    let quarter = until(&mut console, 0x14018, 0xBBBB);
+    assert!(near(quarter, full / 4), "{full} {quarter}");
+    blocks_were_right(&console);
     console_calls_were_right(&mut console);
     // The sub CPU had level 2 at each picture, also from the two calls
     let pictures = console.ram()[0x4002];

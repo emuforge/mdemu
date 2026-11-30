@@ -8,7 +8,9 @@
 //! - A disc's header says at $30 where the console's program is and how long, and at $40 the same
 //!   for the sub CPU's. What is from $200 of the disc to the end of the first goes to $FF0000, and
 //!   the second to $6000. A README of another project (bgyss/snatcher-port) names both
-//!   addresses, and Space Ace runs from them. Nothing else is from there.
+//!   addresses, and Space Ace runs from them. Nothing else is from there. When there is something
+//!   between the two programs, it goes to $FF0000's too: of 250 discs, four have that, and all four
+//!   ran into empty memory without it.
 //! - The sub CPU's program has a table of its entries, and $18 of the program says where it is. Each
 //!   word counts from the table's start, and 0 ends it. The first entry comes back, and the second is
 //!   the game. The third is called for level 2. What the fourth is for is not known.
@@ -62,9 +64,9 @@
 //!   | $17 | Reads on from the sector that A0 points to |
 //!   | $20 | The same, for as many sectors as the next long says |
 //!   | $80 | Sets carry while the drive does not have the last command |
-//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. What comes after that byte is not known |
+//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. From 8 on is the time on the disc, and from 12 on the one in the track: minutes, seconds and sectors, with two digits in each byte. Willy Beamish reads the second again and again, and went on when it was there. Lunar: The Silver Star reads bytes 7 and 14 so, and went on too. Byte 7 stays 0. Which of the two times comes first is a guess. So are the first and last track at 16 and 17, the disc's end from 20 on, and the most that the volume can be at 24. The volume is at 26: Wild Woody fades to $200 again and again while that is not there. The rest is not known |
 //!   | $83 | Where the track in D1 starts, and whether it has data. When there is none, D0 is 0: Ecco and Mickey Mania ask for one after another until then, and stop one after their last. Carry is set too, which is a guess. **How the rest comes back, in D0 and D1, is a guess** |
-//!   | $85 | D1 is the music's volume, up to $400. Its highest bit is not known |
+//!   | $85 | D1 is the music's volume, up to $400. With its highest bit, it is the most that the volume can be, which is a guess: Batman Returns has only that one |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
 //!   | $89, $96 | Stops the decoder, and forgets its sectors. How the two differ is not known |
 //!   | $8A | Sets carry when no sector waits. Or D0 is 0: Dark Wizard goes on with any value without bits 3 and 7 that was tried, and not with two that have them |
