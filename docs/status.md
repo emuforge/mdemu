@@ -4,9 +4,9 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
 
 Mega Drive games run, and can be played in the app. 32X games run too, with our own
 replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that it works.
-The Mega CD's hardware is there, and our own replacement for its BIOS is started. With it,
-all of 36 games that were run start, some get into their intros or the game, and others stop
-before they show anything. The app opens discs
+The Mega CD's hardware is there, and our own replacement for its BIOS is being made. Many games get into
+their intros, menus or the game with it, and others stop before they show anything (below). The lab runs games
+unattended, and its results are public. They say how far games get, and not that they can be played. The app opens discs
 (a `.cue` with its files, a `.chd`, or a `.zip` with one of them). A person played Space Ace, and said that controls, savestates and everything else work.
 
 ## What is ported
