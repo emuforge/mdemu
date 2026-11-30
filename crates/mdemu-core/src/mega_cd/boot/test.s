@@ -31,9 +31,85 @@ console:
         bcs     1b
         lea     own_picture(%pc), %a1   | Then one that does not go on to ours
         jsr     0x368
-1:      bra     1b
+
+        | What it can do with the VDP. What is in its memory after that goes to $FF8300
+        lea     0xFF8200, %a0
+        move.w  #0x1001, %d0
+1:      move.w  %d0, (%a0)+
+        addq.w  #1, %d0
+        cmp.w   #0x1011, %d0
+        bne     1b
+        lea     0xFF8300, %a1
+        lea     0xFF8300, %a2
+        move.l  #0x40000001, %d0        | 16 words at $4000, and then none in two of them
+        moveq   #16 - 1, %d1
+        move.w  #0x1234, %d2
+        jsr     0x2B4
+        move.l  #0x40040001, %d0
+        moveq   #2 - 1, %d1
+        jsr     0x2B8
+        moveq   #1, %d3
+        bsr     read_back
+        move.l  #0x50000001, %d0        | 32 bytes at $5000, and then none in eight of them
+        moveq   #32 - 1, %d1
+        move.w  #0xAB, %d2
+        jsr     0x2C0
+        move.l  #0x50080001, %d0
+        moveq   #8 - 1, %d1
+        jsr     0x2BC
+        move.l  #0x10000001, %d3
+        bsr     read_back
+        move.l  #0x60000001, %d0        | 16 words from RAM to $6000
+        move.l  #0xFF8200, %d1
+        moveq   #16, %d2
+        jsr     0x2D0
+        move.l  #0x20000001, %d3
+        bsr     read_back
+        lea     0x200100, %a0           | And from word RAM to $7000
+        lea     0xFF8200, %a3
+        moveq   #16 - 1, %d0
+1:      move.w  (%a3)+, (%a0)+
+        dbra    %d0, 1b
+        move.l  #0x70000001, %d0
+        move.l  #0x200100, %d1
+        moveq   #16, %d2
+        jsr     0x2D4
+        move.l  #0x30000001, %d3
+        bsr     read_back
+        move.l  #0x40000003, %d0        | Two rows of three tiles at $C000
+        moveq   #3 - 1, %d1
+        moveq   #2 - 1, %d2
+        lea     0xFF8200, %a1
+        jsr     0x2C4
+        moveq   #3, %d3
+        bsr     read_back
+        move.l  #0x00800003, %d3
+        bsr     read_back
+        lea     registers(%pc), %a1
+        jsr     0x2B0
+        jsr     0x2DC
+        move.w  0xFFFDB6, 0xFF8010 + 8
+        jsr     0x2D8
+        move.w  0xFFFDB6, 0xFF8010 + 10
+        | It waits for each picture, and reads the pads
+1:      jsr     0x308
+        addq.w  #1, 0xFF8010 + 12
+        jsr     0x298
+        bra     1b
+
+| 18 words of the VDP's memory, from the place that D3 says, go on at A2
+read_back:
+        move.l  %d3, 0xC00004
+        moveq   #18 - 1, %d3
+1:      move.w  0xC00000, (%a2)+
+        dbra    %d3, 1b
+        rts
+
+registers:
+        .word   0x8A5A, 0x8D3E, 0
 
 own_picture:
+        clr.b   0xFFFE26                | $308 waits for this
         addq.w  #1, 0xFF800A
         addq.w  #1, 0xFF8004
         btst    #7, 0xFF8005            | Each of these sends level 2, for 128 pictures in turn

@@ -24,7 +24,23 @@
 //!   word RAM (Lunar: The Silver Star and Silpheed wait until it gives it to the console). It is in
 //!   1M mode: six games, such as Road Avenger, load to $C0000 and do not set that mode, and most
 //!   of the others clear it first.
-//! - Games call these places of the console's, and the others from $280 on do nothing. $368 makes A1
+//! - The console's memory has variables that games use. From $FFFDB4 on is a copy of the VDP's 19
+//!   registers, as the words that set them: 8 to 15 games write $80xx to $92xx at just those places.
+//!   What $298 and $308 use is below.
+//! - Games call these places of the console's. They are from what 250 games pass, read and wait for:
+//!
+//!   | Place | What it does |
+//!   |---|---|
+//!   | $298 | Reads the pads to $FFFE20: for each, what is held, and what was just pressed, which is a guess. In nine games, what reads $FFFE20 is just after this call. Start is bit 7, which six games write, and the order of the others is a guess |
+//!   | $2B0 | Sets the VDP's registers from the words at A1, up to a 0. All 34 lists of 20 games are like this |
+//!   | $2B4, $2B8 | Writes D2, or 0, to D1 + 1 words of the VDP's memory. D0 is the command for where. Games have the sizes of planes and all of VSRAM |
+//!   | $2BC, $2C0 | Writes 0, or D2, to D1 + 1 bytes with the VDP's fill. Nostalgia 1907 has the size of one tile |
+//!   | $2C4 | Draws D1 + 1 by D2 + 1 tiles from A1. That rows are as far from each other as the planes are wide is a guess |
+//!   | $2D0, $2D4 | Sends D2 words from D1 to D0's place with DMA, and the second one from word RAM. Games have the sizes of all of CRAM and VSRAM |
+//!   | $2D8, $2DC | The picture is shown, or not. Keio Flying Squadron sends data between them |
+//!   | $308 | Waits until $FFFE26 is 0, and sets it before. 26 games call it up to 2,125 times a picture when it does nothing, and all 28 that call it read $FFFE26, mostly to clear it. That it sets it to 1 is a guess |
+//!
+//!   The others from $280 on do nothing, but for these three. $368 makes A1
 //!   the handler of its level 6: with it as a subroutine of ours, 14 of 15 games stop, and with it as
 //!   the handler, none does. $360 (Vay) and $344 (Final Fight) send level 2 to the sub CPU, as their
 //!   own handlers call one of them at each picture. What else $344 does is not known.

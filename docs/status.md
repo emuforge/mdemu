@@ -97,7 +97,7 @@ how:
   Android Assault, Wonder Dog, Yumimi Mix, Road Avenger, Heart of the Alien, Vay and Lunar: Eternal Blue
   showed intros, titles or menus. In a longer run, Keio
   Flying Squadron got into the game and Aisle Lord showed a long intro. Aisle Lord ends with a black screen,
-  and why is not known. **Keio's opening video has sound and no picture.**
+  and why is not known. Keio showed its menu, a scene and the game in a later run. Its opening video was not looked at again.
   Silpheed said "READ ERROR" in its first stage, and does not in 9,000 frames now, up to
   that stage's results. **SoulStar is black after a view from its cockpit, and Popful Mail is nearly all
   black.**
@@ -107,17 +107,17 @@ how:
   scripts, a new game was saved, and it went on from that save after the console was off. It says that books
   are missing before its menu, and why is not known. Saves from other emulators and consoles cannot be used.
 - **250 games,** one version of each title in a set, without demos, prototypes and unlicensed discs, were run
-  for 2,000 frames each with the same buttons. All of them start. 137 show more than 100 different
-  pictures, 37 show 11 to 100, 67 show 10 or fewer, and 9 stop with an exception. Except for those that are
+  for 2,000 frames each with the same buttons. All of them start. 142 show more than 100 different
+  pictures, 40 show 11 to 100, 58 show 10 or fewer, and 10 stop with an exception. Except for those that are
   named above, their pictures were not looked at. Games that stop early often ask for more of the
   drive's state than its first byte, or use calls of the console's that do nothing yet.
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
   console's own memory and not in the cartridge, and only the first byte of the drive's state is.
-- **The console's side** has the start, its interrupts, and three of its calls. 278 of the 566 discs stop in or call the
+- **The console's side** has the start, its interrupts, and 14 of its calls: the pads, waiting for a picture, and drawing. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 49 planted faults were found, 15 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 67 planted faults were found, 15 of them in saves, and one by another test, which looks at where our
   code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:

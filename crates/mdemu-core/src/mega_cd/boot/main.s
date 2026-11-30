@@ -4,6 +4,9 @@
         .equ    STACK, 0xFFFD00
         .equ    PROGRAM, 0xFF0000       | Where the game's program for the console goes
         .equ    JUMPS, 0xFFFD00         | The table of jumps that games change
+        .equ    VDP_COPY, 0xFFFDB4      | The VDP's 19 registers, as words that set them
+        .equ    PADS, 0xFFFE20          | For each of two, what is held and what was just pressed
+        .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
         .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
         .equ    LOADED, SUB_MEMORY + 0x10000
         .equ    SUB_PROGRAM, SUB_MEMORY + 0x6000
@@ -46,6 +49,30 @@
         bra.w   tell_sub
         .elseif n == 0x368
         bra.w   set_picture
+        .elseif n == 0x298
+        bra.w   read_pads
+        .elseif n == 0x308
+        bra.w   wait_picture
+        .elseif n == 0x2B0
+        bra.w   set_registers
+        .elseif n == 0x2B4
+        bra.w   fill_words
+        .elseif n == 0x2B8
+        bra.w   clear_words
+        .elseif n == 0x2BC
+        bra.w   clear_bytes
+        .elseif n == 0x2C0
+        bra.w   fill_bytes
+        .elseif n == 0x2C4
+        bra.w   draw_tiles
+        .elseif n == 0x2D8
+        bra.w   display_on
+        .elseif n == 0x2DC
+        bra.w   display_off
+        .elseif n == 0x2D0
+        bra.w   dma
+        .elseif n == 0x2D4
+        bra.w   dma_word_ram
         .else
         bra.w   nothing
         .endif
@@ -111,9 +138,18 @@ start:
         move.b  #0xDF, 0xC00011
         move.b  #0xFF, 0xC00011
 
+        lea     VDP_COPY, %a0
+        lea     vdp_registers(%pc), %a1
+        move.w  #0x8000, %d0
+        moveq   #19 - 1, %d1
+1:      move.b  (%a1)+, %d0
+        move.w  %d0, (%a0)+
+        add.w   #0x100, %d0
+        dbra    %d1, 1b
+
         | The jumps: errors stop, and interrupts do what they do here
         lea     JUMPS, %a0
-        moveq   #32 - 1, %d1
+        moveq   #30 - 1, %d1            | The copy of the VDP's registers is after them
 1:      move.w  #0x4EF9, (%a0)+
         move.l  #return_from_exception, (%a0)+
         dbra    %d1, 1b
@@ -218,6 +254,206 @@ nothing:
 return_from_exception:
         rte
 
+| Waits until a handler of the picture interrupt clears WAITS. Games' own ones do
+wait_picture:
+        move.b  #1, WAITS
+1:      tst.b   WAITS
+        bne     1b
+        rts
+
+| Reads both pads: Start, A, C, B, right, left, down and up, from bit 7 to 0
+read_pads:
+        movem.l %d0-%d1/%a0-%a1, -(%sp)
+        lea     PADS, %a0
+        lea     0xA10003, %a1
+        bsr     read_pad
+        addq.l  #2, %a1
+        bsr     read_pad
+        movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rts
+
+read_pad:
+        move.b  #0, (%a1)               | Start and A
+        nop
+        nop
+        move.b  (%a1), %d0
+        lsl.b   #2, %d0
+        and.b   #0xC0, %d0
+        move.b  #0x40, (%a1)            | The others
+        nop
+        nop
+        move.b  (%a1), %d1
+        and.b   #0x3F, %d1
+        or.b    %d1, %d0
+        not.b   %d0
+        move.b  (%a0), %d1              | What was held before
+        eor.b   %d0, %d1
+        and.b   %d0, %d1
+        move.b  %d0, (%a0)+
+        move.b  %d1, (%a0)+
+        rts
+
+| A1 has words that set the VDP's registers, up to a 0. The copy gets them too
+set_registers:
+        movem.l %d0-%d1/%a0-%a1, -(%sp)
+        lea     VDP_COPY, %a0
+1:      move.w  (%a1)+, %d0
+        bpl     2f                      | 0, or what does not set one
+        move.w  %d0, VDP_CONTROL
+        move.w  %d0, %d1
+        lsr.w   #8, %d1
+        and.w   #0x1F, %d1
+        cmp.w   #19, %d1
+        bcc     1b
+        add.w   %d1, %d1
+        move.w  %d0, (%a0, %d1.w)
+        bra     1b
+2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rts
+
+| The picture is shown, or not
+display_on:
+        bset    #6, VDP_COPY + 3
+        bra     1f
+display_off:
+        bclr    #6, VDP_COPY + 3
+1:      move.w  VDP_COPY + 2, VDP_CONTROL
+        rts
+
+| D0 is the command for where to, and D1 how many words less one. Each gets D2, or 0
+clear_words:
+        move.l  %d2, -(%sp)
+        moveq   #0, %d2
+        bsr     fill_words
+        move.l  (%sp)+, %d2
+        rts
+
+fill_words:
+        move.l  %d1, -(%sp)
+        move.l  %d0, VDP_CONTROL
+1:      move.w  %d2, VDP_DATA
+        dbra    %d1, 1b
+        move.l  (%sp)+, %d1
+        rts
+
+| The same with the VDP's fill: D1 is how many bytes less one, and each gets D2's byte, or 0
+clear_bytes:
+        move.l  %d2, -(%sp)
+        moveq   #0, %d2
+        bsr     fill_bytes
+        move.l  (%sp)+, %d2
+        rts
+
+fill_bytes:
+        movem.l %d0-%d3/%a0, -(%sp)
+        lea     VDP_CONTROL, %a0
+        move.w  VDP_COPY + 2, %d3       | With DMA on
+        bset    #4, %d3
+        move.w  %d3, (%a0)
+        move.w  #0x8F01, (%a0)          | One byte after another
+        move.w  #0x9300, %d3            | How many
+        move.b  %d1, %d3
+        move.w  %d3, (%a0)
+        lsr.w   #8, %d1
+        move.w  #0x9400, %d3
+        move.b  %d1, %d3
+        move.w  %d3, (%a0)
+        move.w  #0x9780, (%a0)
+        or.w    #0x80, %d0
+        move.l  %d0, (%a0)
+        move.b  %d2, %d3                | The byte twice: it starts with this
+        lsl.w   #8, %d3
+        move.b  %d2, %d3
+        move.w  %d3, VDP_DATA
+1:      move.w  (%a0), %d3              | Until it is done
+        btst    #1, %d3
+        bne     1b
+        move.w  VDP_COPY + 2, (%a0)
+        move.w  VDP_COPY + 2 * 15, (%a0)
+        movem.l (%sp)+, %d0-%d3/%a0
+        rts
+
+| Draws tiles from A1. D0 is the command for where the first one is, and D1 and D2 are how many
+| there are in a row and how many rows, each less one. That rows are as far from each other as the
+| VDP's register for the planes' size says is a guess
+draw_tiles:
+        movem.l %d0-%d4/%a0-%a1, -(%sp)
+        move.w  VDP_COPY + 2 * 16, %d4
+        and.w   #3, %d4
+        addq.w  #1, %d4                 | 1, 2 or 4 times 32 tiles of two bytes
+        lsl.w   #6, %d4
+        swap    %d4
+        clr.w   %d4
+        lea     VDP_DATA, %a0
+1:      move.l  %d0, VDP_CONTROL
+        move.w  %d1, %d3
+2:      move.w  (%a1)+, (%a0)
+        dbra    %d3, 2b
+        add.l   %d4, %d0
+        dbra    %d2, 1b
+        movem.l (%sp)+, %d0-%d4/%a0-%a1
+        rts
+
+| DMA to the VDP: D0 is the command for where to, D1 the source, and D2 how many words
+dma:
+        movem.l %d0-%d3/%a0, -(%sp)
+        bsr     send_dma
+        movem.l (%sp)+, %d0-%d3/%a0
+        rts
+
+| The same from word RAM, whose words come one late: so from the next one, and then the first one
+| by itself
+dma_word_ram:
+        movem.l %d0-%d3/%a0, -(%sp)
+        addq.l  #2, %d1
+        bsr     send_dma
+        movem.l (%sp), %d0-%d3/%a0
+        move.l  %d0, VDP_CONTROL
+        move.l  %d1, %a0
+        move.w  (%a0), VDP_DATA
+        movem.l (%sp)+, %d0-%d3/%a0
+        rts
+
+send_dma:
+        lea     VDP_CONTROL, %a0
+        move.w  0xA11100, -(%sp)        | The Z80 must not use the bus then
+        move.w  #0x100, 0xA11100
+        move.w  #1000, %d3              | When it is held in reset, it never answers
+1:      btst    #0, 0xA11100
+        dbeq    %d3, 1b
+        move.w  VDP_COPY + 2, %d3       | With DMA on
+        bset    #4, %d3
+        move.w  %d3, (%a0)
+        move.w  #0x9300, %d3            | How many words
+        move.b  %d2, %d3
+        move.w  %d3, (%a0)
+        lsr.w   #8, %d2
+        move.w  #0x9400, %d3
+        move.b  %d2, %d3
+        move.w  %d3, (%a0)
+        lsr.l   #1, %d1                 | From where
+        move.w  #0x9500, %d3
+        move.b  %d1, %d3
+        move.w  %d3, (%a0)
+        lsr.l   #8, %d1
+        move.w  #0x9600, %d3
+        move.b  %d1, %d3
+        move.w  %d3, (%a0)
+        lsr.l   #8, %d1
+        and.w   #0x7F, %d1
+        or.w    #0x9700, %d1
+        move.w  %d1, (%a0)
+        or.w    #0x80, %d0              | It starts with the last word, which has to come from RAM
+        move.l  %d0, -(%sp)
+        move.w  (%sp)+, (%a0)
+        move.w  (%sp)+, (%a0)
+        move.w  VDP_COPY + 2, (%a0)
+        btst    #0, (%sp)               | Its bus is as it was before
+        beq     2f
+        move.w  #0, 0xA11100
+2:      addq.l  #2, %sp
+        rts
+
 | The sub CPU gets level 2
 tell_sub:
         move.b  #1, INTERRUPT_SUB
@@ -232,6 +468,7 @@ set_picture:
 picture:
         movem.l %d0-%d7/%a0-%a6, -(%sp)
         move.b  #1, INTERRUPT_SUB
+        clr.b   WAITS
         jsr     JUMPS + 0xA8
         movem.l (%sp)+, %d0-%d7/%a0-%a6
         rte

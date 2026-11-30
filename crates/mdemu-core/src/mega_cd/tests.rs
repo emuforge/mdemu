@@ -276,6 +276,53 @@ impl Disc for Programs {
     }
 }
 
+/// What `boot/test.s` did with the VDP and the pads.
+fn console_calls_were_right(console: &mut MegaDrive) {
+    let ram = |console: &MegaDrive, at: usize| console.ram()[(at & 0xFFFF) / 2];
+    // Each part has 18 words
+    let part = |console: &MegaDrive, n: usize| -> Vec<u16> {
+        (0..18).map(|i| ram(console, 0xFF8300 + 36 * n + 2 * i)).collect()
+    };
+    let words = [&[0x1234; 2][..], &[0; 2], &[0x1234; 12], &[0; 2]].concat();
+    assert_eq!(part(console, 0), words);
+    let bytes = [&[0xABAB; 4][..], &[0; 4], &[0xABAB; 8], &[0; 2]].concat();
+    assert_eq!(part(console, 1), bytes);
+    let mut sent: Vec<u16> = (0x1001..0x1011).collect();
+    sent.extend([0; 2]);
+    assert_eq!([part(console, 2), part(console, 3)], [sent.clone(), sent]);
+    // Two rows of three tiles, with 64 tiles from one to the next
+    assert_eq!(part(console, 4)[..4], [0x1001, 0x1002, 0x1003, 0]);
+    assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
+    // The copy of the registers: two that were set, and the picture off and on
+    let copy = [0xFFFDB4 + 2 * 10, 0xFFFDB4 + 2 * 13, 0xFF8018, 0xFF801A];
+    assert_eq!(copy.map(|at| ram(console, at)), [0x8A5A, 0x8D3E, 0x8124, 0x8164]);
+
+    // It waits once for each picture
+    let before = [0xFF8004, 0xFF801C].map(|at| ram(console, at));
+    for _ in 0..50 {
+        console.run_frame([Pad::default(); 2]);
+    }
+    let after = [0xFF8004, 0xFF801C].map(|at| ram(console, at));
+    assert!((49..=51).contains(&(after[0] - before[0])));
+    assert!((49..=51).contains(&(after[1] - before[1])), "{before:?} {after:?}");
+
+    // The pads: what is held, and what was not held in the picture before
+    let first = Pad { start: true, a: true, up: true, ..Pad::default() };
+    let second = Pad { b: true, c: true, right: true, left: true, down: true, ..Pad::default() };
+    let pads = |console: &MegaDrive| [0xFFFE20, 0xFFFE22].map(|at| ram(console, at));
+    let mut pressed = [0; 2];
+    for n in 0..4 {
+        console.run_frame([first, second]);
+        assert!(n == 0 || pads(console).map(|pad| pad >> 8) == [0xC1, 0x3E]);
+        pressed = std::array::from_fn(|i| pressed[i] | pads(console)[i] & 0xFF);
+    }
+    assert_eq!(pressed, [0xC1, 0x3E]);
+    assert_eq!(pads(console), [0xC100, 0x3E00]);
+    console.run_frame([Pad::default(); 2]);
+    console.run_frame([Pad::default(); 2]);
+    assert_eq!(pads(console), [0; 2]);
+}
+
 /// What `boot/test.s` did with saves. It says what each of these is.
 fn saves_were_right(console: &mut MegaDrive) {
     for _ in 0..300 {
@@ -413,6 +460,7 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let near = |value: u16, expected: u16| value.abs_diff(expected) < 40;
     assert!(full > 3000, "{full}");
     assert!(near(half, full / 2) && near(eighth, full / 8), "{full} {half} {eighth}");
+    console_calls_were_right(&mut console);
     // The sub CPU had level 2 at each picture, also from the two calls
     let pictures = console.ram()[0x4002];
     let came = console.prg_ram().unwrap()[0x14010 / 2];
