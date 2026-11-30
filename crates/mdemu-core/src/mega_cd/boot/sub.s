@@ -311,7 +311,7 @@ says_seeking:
 1:      rts
 
 | What games get of where the drive is: on the disc from 8 on, in the track from 12 on, and the
-| track at 7. Which time is where is a guess, and so is that the track has two digits. It changes D0, D1 and A0 to A1
+| track at 7, as a plain number. Which time is where is a guess. It changes D0, D1 and A0 to A1
 keep_time:
         lea     status_block + 8, %a0
         move.b  status + 1, %d0
