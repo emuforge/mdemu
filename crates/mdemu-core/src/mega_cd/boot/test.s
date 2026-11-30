@@ -350,6 +350,32 @@ near:   lea     first(%pc), %a0
         eor.b   %d0, %d1
         move.b  %d1, (%a0)+
         dbra    %d0, 1b
+        | The memory has nothing that is known: 0 says so, 6 formats it, and then 0 is content
+        lea     0x16640, %a2
+        moveq   #0, %d0
+        bsr     saves
+        moveq   #6, %d0
+        bsr     saves
+        moveq   #0, %d0
+        jsr     0x5F16
+        scs     %d1
+        move.w  %d0, (%a2)+
+        ext.w   %d1
+        move.w  %d1, (%a2)+
+        lea     0xFE0001, %a0           | Nothing is in it but its last 64 bytes
+        moveq   #0, %d1
+        move.w  #127 * 64 - 1, %d0
+1:      tst.b   (%a0)
+        beq     2f
+        addq.w  #1, %d1
+2:      addq.l  #2, %a0
+        dbra    %d0, 1b
+        move.w  %d1, (%a2)+
+        lea     0x16600, %a1
+        moveq   #64 - 1, %d0
+1:      move.b  (%a0), (%a1)+
+        addq.l  #2, %a0
+        dbra    %d0, 1b
         lea     0x16000, %a2
         bsr     free                    | 0
         lea     file_a(%pc), %a0

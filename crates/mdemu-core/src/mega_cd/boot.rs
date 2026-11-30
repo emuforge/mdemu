@@ -78,11 +78,13 @@
 //!
 //!   | D0 | What it does |
 //!   |---|---|
+//!   | 0 | Carry is set when the memory is not formatted. When it was set in an experiment, 13 of 91 games called 6, and many others did not go on with their saves. Popful Mail also wants more than 0 in D0, and goes wrong without that: 1, $7D and $2000 were all right. That it is how many KB there are is a guess, and so is what 12 bytes at A1 are for, which are left as they are |
 //!   | 1 | D0 is how many blocks are free: with 99, Shining Force CD asks for 100, and with 100 it starts. That D1 is how many files there are is a guess |
 //!   | 2 | Looks for the name at A0. Carry is set when there is none, and Shining Force then looks for the next one. That D0 is its blocks is a guess |
 //!   | 3 | Loads the file with the name at A0 to A1 |
 //!   | 4 | Saves from A1. At A0 are a name, a flag and a word with the blocks. Nothing changes when there is no room |
 //!   | 5 | Deletes the file with the name at A0, which is a guess: no game was seen to do it |
+//!   | 6 | Formats the memory. Five of those 13 games called 0 again right after it |
 //!   | 8 | Sets carry when the file is not the same as at A1. Shining Force does this after each save |
 //!
 //!   A block of a file with a flag has 32 bytes: Shining Force saves 99 from $D858, and its next data is

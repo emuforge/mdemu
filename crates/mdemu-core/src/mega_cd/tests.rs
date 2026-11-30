@@ -2,6 +2,7 @@
 
 use crate::mega_cd::cdd::CdDrive;
 use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, LEAD_IN, SECTOR};
+use crate::mega_cd::memory::BACKUP_RAM_LEN;
 use crate::mega_cd::{MegaCd, backup};
 use crate::video::TimingMode;
 use crate::{LoadError, MegaDrive, Pad, Region, Settings};
@@ -375,6 +376,11 @@ fn saves_were_right(console: &mut MegaDrive) {
     assert_eq!(prg[0x16000 / 2..][..said.len()], said);
     // What was loaded, from where in the data, and how much of it. Nothing is written after that
     let byte = |at: usize| prg[at / 2].to_be_bytes()[at % 2];
+    // 0 does not know the memory, 6 formats it, and 0 does then, with more than 0 in D0. What it
+    // has is what it has without a save
+    assert_eq!(prg[0x16640 / 2..][..5], [no, yes, 8, yes, 0]);
+    let formatted = &backup::formatted()[BACKUP_RAM_LEN - 64..BACKUP_RAM_LEN];
+    assert!((0..64).all(|n| byte(0x16600 + n) == formatted[n]));
     let loads = [
         (0x17000, 0x15000, 96),
         (0x17100, 0x15100, 128),
@@ -404,7 +410,10 @@ fn saves_were_right(console: &mut MegaDrive) {
 
 #[test]
 fn our_code_starts_a_disc_and_does_what_games_call() {
-    let mut console = MegaDrive::load_disc(Box::new(Programs), None, &Settings::default()).unwrap();
+    // Its saves are none that it knows, so that it has to format the memory
+    let saves = vec![0x5A; backup::LEN];
+    let mut console =
+        MegaDrive::load_disc(Box::new(Programs), Some(&saves), &Settings::default()).unwrap();
     for _ in 0..700 {
         console.run_frame([Pad::default(); 2]);
     }

@@ -108,20 +108,20 @@ how:
   are missing before its menu, and why is not known. Saves from other emulators and consoles cannot be used.
 - **250 games,** one version of each title in a set, without demos, prototypes and unlicensed discs, were run
   for 2,000 frames each with the same buttons. All of them start. 145 show more than 100 different
-  pictures, 42 show 11 to 100, 57 show 10 or fewer, and 6 stop with an exception. Except for those that are
+  pictures, 43 show 11 to 100, 57 show 10 or fewer, and 5 stop with an exception. Except for those that are
   named above, their pictures were not looked at. Games that stop early often use calls of the
   console's that do nothing yet. In a run of 9,000 frames, Jurassic Park and Earnest Evans got into the
   game, and The Adventures of Willy Beamish showed its title and credits. In one of 3,000, RDF
-  got into the game and Mansion of Hidden Souls into its house. Lunar: The Silver Star stays in a
-  menu of saves with some wrong letters. Popful Mail stops with an exception. It did not before the
-  console's calls were there, and why is not known.
+  got into the game and Mansion of Hidden Souls into its house. Popful Mail (USA and Japan)
+  got into the game in one of 4,000, once the BIOS said that the memory for saves is formatted. With no buttons pressed, Lunar: The
+  Silver Star shows its opening. **It has no sound there,** and why is not known.
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
   console's own memory and not in the cartridge, and parts of the drive's state are.
 - **The console's side** has the start, its interrupts, and 15 of its calls: the pads, waiting for a picture, and drawing. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 79 planted faults were found, 15 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 85 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
   code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:

@@ -1038,6 +1038,8 @@ call_read:
 saves:
         movem.l %d2-%d7/%a0-%a6, -(%sp)
         moveq   #0, %d7                 | 1 when it fails
+        tst.w   %d0
+        beq     saves_begin
         cmp.w   #1, %d0
         beq     saves_free
         cmp.w   #2, %d0
@@ -1048,12 +1050,53 @@ saves:
         beq     saves_save
         cmp.w   #5, %d0
         beq     saves_delete
+        cmp.w   #6, %d0
+        beq     saves_format
         cmp.w   #8, %d0
         beq     saves_check
 saves_end:
         lsr.w   #1, %d7                 | To carry, which MOVEM leaves
         movem.l (%sp)+, %d2-%d7/%a0-%a6
         rts
+
+| Carry is set when the memory is not formatted. Popful Mail also wants more than 0 in D0. That
+| this is how many KB there are is a guess
+saves_begin:
+        moveq   #0, %d0
+        lea     footer + 32(%pc), %a2
+        place   #FOOTER + 32, %a3
+        moveq   #11 - 1, %d2
+1:      move.b  (%a3), %d3
+        addq.l  #2, %a3
+        cmp.b   (%a2)+, %d3
+        bne     saves_fail
+        dbra    %d2, 1b
+        moveq   #8, %d0
+        bra     saves_end
+
+| Nothing is kept after this
+saves_format:
+        lea     SAVES, %a3
+        move.w  #FOOTER - 1, %d2
+1:      clr.b   (%a3)
+        addq.l  #2, %a3
+        dbra    %d2, 1b
+        lea     footer(%pc), %a2
+        moveq   #64 - 1, %d2
+1:      move.b  (%a2)+, (%a3)
+        addq.l  #2, %a3
+        dbra    %d2, 1b
+        bra     saves_end
+
+| What `formatted` in backup.rs has for the console's memory, which a test compares
+footer: .ascii  "___________"
+        .byte   0, 0, 0, 0, 0x40
+        .word   125, 125, 125, 125
+        .long   0, 0
+        .ascii  "SEGA_CD_ROM"
+        .byte   0, 1, 0, 0, 0
+        .ascii  "RAM_CARTRIDGE___"
+        .balign 2
 
 | D0 is how many blocks are free, and D1 how many files there are, which is a guess
 saves_free:
