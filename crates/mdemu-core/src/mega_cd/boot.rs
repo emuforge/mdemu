@@ -81,7 +81,18 @@
 //! real Mega CD looks for that code, and this one does not.
 
 /// From the console's address 0 on.
-static CODE: &[u8] = include_bytes!("boot/boot.bin");
+const CODE: &[u8] = include_bytes!("boot/boot.bin");
+
+/// Which code this is (its FNV-1a hash). A state has it, as a copy of the sub CPU's part is in its
+/// memory, and the console's memory has places in the other part. With other code, neither is right.
+pub const ID: u64 = {
+    let (mut hash, mut at) = (0xCBF2_9CE4_8422_2325_u64, 0);
+    while at < CODE.len() {
+        hash = (hash ^ CODE[at] as u64).wrapping_mul(0x100_0000_01B3);
+        at += 1;
+    }
+    hash
+};
 
 /// The word at this address, which is even.
 pub fn read(address: u32) -> u16 {

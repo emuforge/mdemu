@@ -404,6 +404,34 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
 }
 
 #[test]
+fn a_state_with_other_boot_code_is_refused_and_changes_nothing() {
+    let load = || MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    let mut console = load();
+    for _ in 0..5 {
+        console.run_frame([Pad::default(); 2]);
+    }
+    let state = console.save_state();
+    let at = state.windows(4).rposition(|tag| tag == b"MCD ").unwrap();
+    // After the tag are the version, the length and which code it is
+    assert_eq!(state[at + 4..at + 8], [2, 0, 0, 0]);
+    let mut other = state.clone();
+    other[at + 16] ^= 1;
+    let mut first = state.clone();
+    first[at + 4] = 1;
+
+    let mut now = load();
+    now.run_frame([Pad::default(); 2]);
+    let before = now.save_state();
+    for wrong in [other, first] {
+        let error = now.load_state(&wrong).unwrap_err();
+        assert!(error.contains("another version of mdemu's Mega CD code"), "{error}");
+        assert!(now.save_state() == before);
+    }
+    now.load_state(&state).unwrap();
+    assert!(now.save_state() == state);
+}
+
+#[test]
 fn values_that_it_cannot_have_are_found() {
     let valid = |damage: fn(&mut MegaCd)| {
         let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc);

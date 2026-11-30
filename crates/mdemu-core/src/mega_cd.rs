@@ -20,6 +20,7 @@ mod wordram;
 #[cfg(test)]
 mod tests;
 
+pub use crate::mega_cd::boot::ID as BOOT_ID;
 pub use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, SECTOR};
 pub use crate::mega_cd::sound::Sound;
 

@@ -3,7 +3,7 @@
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::input::{ControllerKind, Pad, Ports};
-use crate::mega_cd::{Disc, Inserted, MegaCd, SECTOR};
+use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR};
 use crate::sound;
 use crate::vdp::{self, VdpTickEffect};
 use crate::video::{Color, FrameSize, TimingMode};
@@ -281,7 +281,18 @@ impl MegaDrive {
             io.section(*b"32X ", 1, |io, _| s32x.state(io));
         }
         if let Some(mega_cd) = &mut self.bus.mega_cd {
-            io.section(*b"MCD ", 1, |io, _| mega_cd.state(io));
+            io.section(*b"MCD ", 2, |io, version| {
+                // The first version did not say which boot code it was from, so it cannot be used
+                let mut boot = if version < 2 { 0 } else { BOOT_ID };
+                if version >= 2 {
+                    boot.state(io);
+                }
+                if boot == BOOT_ID {
+                    mega_cd.state(io);
+                } else {
+                    io.fail("the state is from another version of mdemu's Mega CD code");
+                }
+            });
         }
         if io.loading() && !self.bus.is_sane() {
             io.fail("the state has values that no console can have");
