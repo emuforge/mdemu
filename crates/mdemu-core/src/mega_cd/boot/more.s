@@ -63,6 +63,12 @@ console:
         bcs     1b
 2:      move.w  %d7, 0xFF800A
 
+        moveq   #-1, %d1                | There is no cartridge for saves
+        moveq   #0, %d0
+        jsr     0xFFFDAE
+        scs     0xFF800E
+        move.l  %d1, 0xFF8024
+
         lea     moved(%pc), %a0         | A program that is copied and then goes on, not at its start
         lea     0xFF9000, %a1
         lea     0xFF9002, %a2
@@ -195,6 +201,53 @@ main:
         jsr     0x5F22
         bsr     state
         move.b  7(%a0), 0x1801B
+
+        move.b  0x5E91, 0x18050         | The disc's last track
+        lea     twelfth(%pc), %a0       | It goes to track 12, which is not two digits
+        move.w  #0x19, %d0
+        jsr     0x5F22
+        moveq   #20 - 1, %d7
+1:      jsr     0x5F10
+        dbra    %d7, 1b
+1:      jsr     0x5F10
+        bsr     state
+        cmp.b   #5, (%a0)
+        bne     1b
+        moveq   #20 - 1, %d7
+1:      jsr     0x5F10
+        dbra    %d7, 1b
+        bsr     state
+        move.b  7(%a0), 0x18051
+
+        lea     first5(%pc), %a0        | Its level 5 calls ours first, as Radical Rex's does
+        move.l  %a0, 0x5F90
+        move.b  #3, 0xFF8004
+        lea     two(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+1:      move.w  #0x8A, %d0              | And the sector is still there for this
+        jsr     0x5F22
+        bcs     1b
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x18054
+        bsr     state
+        move.l  28(%a0), 0x18058        | Its time and mode come with $8D
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        bsr     state
+        move.l  28(%a0), 0x1805C
+
+        lea     ends5(%pc), %a0         | A level 5 ends the read, and then another starts one again,
+        move.l  %a0, 0x5F90             | when a sector waits and the next one just came
+        moveq   #2 - 1, %d6
+again:  sf      ended
+        lea     four(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+1:      tst.b   ended
+        beq     1b
+        dbra    %d6, again
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 
@@ -204,8 +257,49 @@ state:  move.w  #0x81, %d0
 own5:   addq.w  #1, came
         jmp     0x634
 
+first5: pea     1f(%pc)
+        move.w  %sr, -(%sp)
+        jmp     0x634
+1:      movem.l %d0-%d1/%a0-%a1, -(%sp)
+        move.w  #0x8A, %d0
+        jsr     0x5F22
+        bcs     2f
+        st      0x18052
+2:      move.w  #0x8B, %d0
+        jsr     0x5F22
+        bcs     2f
+        st      0x18053
+2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rte
+
+ends5:  pea     1f(%pc)
+        move.w  %sr, -(%sp)
+        jmp     0x634
+1:      movem.l %d0-%d1/%a0-%a1, -(%sp)
+        tst.b   ended
+        bne     3f
+        move.w  #0x8A, %d0
+        jsr     0x5F22
+        bcs     3f
+        move.w  #0x89, %d0
+        tst.w   %d6
+        beq     1f
+        lea     four(%pc), %a0
+        move.w  #0x20, %d0
+1:      jsr     0x5F22
+        move.w  #0x8A, %d0              | Nothing from before that can be taken
+        jsr     0x5F22
+        bcs     2f
+        st      0x18060
+2:      addq.b  #1, 0x18061
+        st      ended
+3:      movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rte
+
 second: .word   2
+twelfth: .word  12
 two:    .long   40, 2
+four:   .long   40, 4
         .balign 4
 other:  .ascii  "OTHER      "
         .byte   0
@@ -216,3 +310,4 @@ other:  .ascii  "OTHER      "
         .word   0x0100, 0x0200, 0
 came    = 0x18030
 old     = 0x18034
+ended   = 0x18038

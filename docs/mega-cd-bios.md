@@ -14,9 +14,10 @@ the way. It is for people who want to check it, go on with it or use the same wa
 - [Status](status.md) says what works.
 
 > **How this was tested:** all 419 discs in the set were run with the old and new BIOS for 2,500 pictures
-> (about 40 seconds) each, with the same simple button presses. **404 show more than 10 different pictures, and 371 did before.**
-> 41 are better. None went from working to broken, but two things changed for the worse: The Terminator (2 releases) now gets to its menu and then
-> stops, where it was black, and Dungeon Master II shows the same screens about five seconds later. A picture does not
+> (about 40 seconds) each, with the same simple button presses. **406 show more than 10 different pictures, and 371 did before.**
+> 51 are better, and 6 were flagged as worse. Both releases of The Terminator now get to their menu and then
+> stop, where they were black. The pictures of the other four were looked at, and nothing that worked is broken in them. Dungeon Master II
+> shows the same screens about five seconds later. A picture does not
 > say that a game works, and **nobody has played these games with it**. The [public results](https://emuforge.org/emulators/mdemu/compatibility/) are from a separate
 > run of the lab.
 
@@ -235,6 +236,7 @@ games.**
 | `$38C` is a step of a fade from black, with variables from `$FFFE46` on | **Seen** | F1 Circus sets them. It calls this 8 times, and not 463 |
 | `$390` sets those variables from a list of colours at A1 | **Guess** | WonderMega and Alshark call it before `$38C`, and WonderMega then shows its background colour |
 | `$388` is a step of a fade to black, and the zero flag says that it is done | **Tested** | F1 Circus: 8 pictures to 264 |
+| `$FFFDAE` is for saves in a cartridge. Without one, it sets carry and D1 is 0 | **Tested**: with carry clear, Lunar lists three saves that are not there. With D1 as it was, Urusei Yatsura says that the cartridge is not formatted. With 1 or 2, Wing Commander and Shining Force CD nearly stop | Burai: no crash in 2,500 frames, and 67 pictures to 220. 54 of the 419 discs call it |
 | `$1A4` is the last address of the BIOS | **Seen**. The number, `$1FFFF`, is **our own** | Death Bringer: 2 pictures to 39 |
 
 ### What the sub CPU has
@@ -242,14 +244,17 @@ games.**
 | What | How sure | What showed it |
 |---|---|---|
 | Byte 1 of the drive's state is 8 while it looks for data, and 1 while it reads | **Seen**, and all values were tried in some games | Both versions of The Terminator: 1 picture to about 200. Both stop later |
-| Byte 7 is the track for music, and 0 for data | **Seen** for track 2. 0 for data was **tested** in one game. Two digits are a **guess** | Tenkafubu: 4 pictures to 136. Lunar: The Silver Star waits for 0 after it has read data. With any of 13 other values that were tried, it is black |
+| Byte 7 is the track for music, as a plain number, and 0 for data | **Tested** with track 51: the Japanese Lunar: The Silver Star goes there, waits for 51, and stayed at its first screen with two digits (`$51`). 0 for data was **tested** in one game | Tenkafubu: 4 pictures to 136. Lunar: The Silver Star waits for 0 after it has read data. With any of 13 other values that were tried, it is black |
 | Both times are cleared when the drive starts to look for a place | **Tested**. What the real one gives then is not known | Final Fight (4): 8 pictures to 939-1472 |
 | After `$02`, the state is 0 | **Tested**. That the drive is only paused inside is **our own**: stopping it left out two releases | Three versions of Spider-Man vs. The Kingpin: 6 pictures to 481-494. Lethal Enforcers (6): sound for the first time. Both call it again while the state is 5 |
 | `$5F0A` sets the jumps at A0 from the header of a program at A1 | **Tested**: with a table at A1, it stops | Dark Wizard (USA): 2 pictures to 25. Its title is only partly drawn |
+| `$5E91` is the disc's last track, as a plain number | **Tested**: Lunar (USA) wants track 15. With 14 there it stops at the memorial, as with 0. With 52, its last track, it goes on. That it is the last track is the simplest reading, and not shown in another way | Lunar: The Silver Star (USA and Japan): music, and the story goes on. 2 frames with sound of 12,000 became about 10,000. Wing Commander (2) has music too |
+| Bytes 28 to 31 of the drive's state are the time and mode of the last sector that a game took, from `$8D` on | **Tested**. From `$8B` on, Midnight Raiders (USA) is black | Pitfall (2): 2 pictures to 523 and 775 |
+| A sector that just came can only be taken after the next level 4 | That a game's own level 5 cannot have it at once was **tested**. Level 4 is **our own** | Radical Rex: its handler calls ours first, and then took a sector that its main program waited for. With level 5 off it ran too, but Tomcat Alley, Fahrenheit and others need it on |
 | `$1F0` has the letter of the region | `J` was **tested**. `U` and `E` as the others' letters are a **guess** | Ishii: 2 pictures to 114, but scrambled |
 | `$634` goes to the handler of the decoder's interrupt | **Seen**: the game always uses it, also after ours had moved | Flashback gets further, but is still black |
 | That interrupt goes on after a read, and the decoder stops writing | **Tested** in one game. How it is done is **our own** | Flashback waits for it |
-| The sub CPU cannot write below `$5400` | That it needs protection was **seen**. How much is **our own** | Pitfall reads a sector to address 0, over our BIOS. It does not crash now, but is still black |
+| The sub CPU cannot write below `$5400` | That it needs protection was **seen**. How much is **our own** | Pitfall reads a sector to address 0, over our BIOS. It no longer crashes there. What made it show pictures is bytes 28 to 31 of the drive's state, above |
 
 ### How a game starts
 
@@ -274,6 +279,11 @@ test on a console, or documentation.
 - **Too short a wait is no answer.** It only says something about that length. A wrong note can then stop others from trying again.
 - **Something that runs for longer can be worse.** The Terminator read the disc again and again, and that was the same read that failed each time.
 - **Sound can be noise.** Pitfall's frames with sound were most likely from a crash: they went away when it no longer overwrote our BIOS.
+- **A picture that changes does not say that a game can be played.** Lunar: The Silver Star had changing pictures, and the list of what is wrong had only its missing sound.
+  A player found that it stops at its first scene. It waited for music that had never started.
+- **The first explanation can be a real fault, and not the one.** Lunar's list of saves that are not there was one, and looked like the reason why it stopped. It was not.
+- **Look at which interrupt code is in.** The change for Radical Rex was first written down as level 2. It is in the handler of level 4. Two planted faults
+  that were not found showed that.
 - **One game is not all games.** Sending level 2 before every game's handler started three games and broke about 25 others.
 - **A button press can look like a difference.** Scripts paused Lords of Thunder and Cadillacs and Dinosaurs. When a result is strange, run it with no buttons pressed.
 - **Some games change with small differences in time,** such as Aisle Lord and Seirei Shinseiki. One better or worse result is not enough there.
@@ -290,18 +300,19 @@ test on a console, or documentation.
 
 ## What is not known
 
-Of 46 releases that showed 10 pictures or fewer with the old BIOS, **33 show more now, and 13 do not.** More pictures do
-not mean that a game works: some of the 33 have scrambled or missing graphics, go black or stop. What is known to be wrong with a game is on its
+Of 46 releases that showed 10 pictures or fewer with the old BIOS, **35 show more now, and 11 do not.** More pictures do
+not mean that a game works: some of the 35 have scrambled or missing graphics, go black or stop. What is known to be wrong with a game is on its
 page in the [public results](https://emuforge.org/emulators/mdemu/compatibility/).
 
 Still open:
 
-- **Games:** Microcosm (3), Links (2), Pitfall (2), Dark Wizard (Japan), Dragon's Lair (Japan), Flashback and WonderMega.
+- **Games:** Microcosm (3), Links (2), Dark Wizard (Japan), Dragon's Lair (Japan), Flashback and WonderMega.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
 - **Calls of the console that do nothing yet:** `$2A0` to `$2AC`, `$2F4`, `$30C`, `$340`, `$378` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
+- **Saves in a cartridge:** there is none yet. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
 - **Times:** how long real calls take. Ours are choices that let games work.
 - **The real BIOS:** nothing here was compared with one. A game that works shows that our answer was good enough for what it
   did, and not that the real one is the same.

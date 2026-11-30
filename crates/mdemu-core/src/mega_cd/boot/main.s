@@ -190,7 +190,7 @@ start:
         dbra    %d1, 1b
         move.l  #picture, JUMPS + 0x06 + 2
         move.l  #nothing, JUMPS + 0xA8 + 2
-        move.l  #nothing, JUMPS + 0xAE + 2 | Games call these two
+        move.l  #no_cartridge, JUMPS + 0xAE + 2 | Games call these two
         move.w  #0xFD0C, LINE_VECTOR
 
         | The sub CPU's code, while it is held
@@ -306,6 +306,13 @@ stop:   bra     stop
 stops:  .rept   64
         bra.s   .
         .endr
+
+| $FFFDAE, for saves in a cartridge. Carry and 0 in D1 say that there is none: with another D1, games
+| find one that is not formatted, or stop
+no_cartridge:
+        moveq   #0, %d1
+        or.b    #1, %ccr
+        rts
 
 nothing:
         rts

@@ -309,8 +309,8 @@ fn a_state_goes_on_the_same_and_is_only_for_a_console_with_a_disc() {
     assert!(console.load_state(&plain.save_state()).is_err());
 }
 
-/// A disc with the programs in `boot/test.s` or `boot/more.s`.
-struct Programs(&'static [u8]);
+/// A disc with the programs in `boot/test.s` or `boot/more.s`, and how many tracks it has.
+struct Programs(&'static [u8], u8);
 
 static TEST: &[u8] = include_bytes!("boot/test.bin");
 static MORE: &[u8] = include_bytes!("boot/more.bin");
@@ -318,7 +318,13 @@ static MORE: &[u8] = include_bytes!("boot/more.bin");
 impl Disc for Programs {
     fn tracks(&self) -> Vec<DiscTrack> {
         let second = track(2, true, [3000, 3150, 3450]);
-        vec![track(1, false, [0, 0, 3000]), second, track(3, true, [3450, 3600, 4000])]
+        let mut all =
+            vec![track(1, false, [0, 0, 3000]), second, track(3, true, [3450, 3600, 4000])];
+        all.extend((4..=self.1).map(|number| {
+            let start = 3200 + 200 * u32::from(number);
+            track(number, true, [start, start, start + 200])
+        }));
+        all
     }
 
     fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
@@ -536,7 +542,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     // Its saves are none that it knows, so that it has to format the memory
     let saves = vec![0x5A; backup::LEN];
     let mut console =
-        MegaDrive::load_disc(Box::new(Programs(TEST)), Some(&saves), &Settings::default()).unwrap();
+        MegaDrive::load_disc(Box::new(Programs(TEST, 3)), Some(&saves), &Settings::default())
+            .unwrap();
     for _ in 0..700 {
         console.run_frame([Pad::default(); 2]);
     }
@@ -684,6 +691,9 @@ fn more_of_the_console_was_right(console: &MegaDrive) {
         assert_eq!(now[5], if n == 6 { 0x1FF } else { 0x100 }, "{n}");
     }
 
+    // There is no cartridge for saves
+    assert_eq!((ram(0xFF800E) >> 8, long(0xFF8024)), (0xFF, 0));
+
     // $310 copied its program, and no more, and started it after its first instruction
     assert_eq!(ram(0xFF800C), 0x1234);
     assert_eq!([0xFF9000, 0xFF900C, 0xFF900E].map(ram), [0x60FE, 0x5A5A, 0]);
@@ -695,7 +705,8 @@ fn our_code_does_more_of_what_games_call() {
         [(Region::Japan, b'J'), (Region::Americas, b'U'), (Region::Europe, b'E')]
     {
         let settings = Settings { region: Some(region), ..Settings::default() };
-        let mut console = MegaDrive::load_disc(Box::new(Programs(MORE)), None, &settings).unwrap();
+        let mut console =
+            MegaDrive::load_disc(Box::new(Programs(MORE, 12)), None, &settings).unwrap();
         for _ in 0..1500 {
             if console.prg_ram().unwrap()[0x18020 / 2] == 0xAAAA {
                 break;
@@ -729,6 +740,16 @@ fn our_code_does_more_of_what_games_call() {
         // It is stopped after $02, also after a pause, until something else is asked for
         assert_eq!(prg[0x18012 / 2], 0);
         assert_eq!(prg[0x18018 / 2], 0x0205);
+        // The disc's last track, and the track where the drive is, are plain numbers
+        assert_eq!(prg[0x18050 / 2], 0x0C0C);
+        // A level 5 that calls ours first cannot take the sector that just came, and the game can
+        assert_eq!(prg[0x18052 / 2], 0);
+        // Its time and mode are in the drive's state after $8D. Before, they are those of the last
+        // sector that our code read when it started
+        let taken = [0x18054, 0x18058, 0x1805C].map(long);
+        assert_eq!(taken, [0x0002_4001, 0x0002_1501, 0x0002_4001]);
+        // In a level 5, what came before a read ended, or another one started, cannot be taken
+        assert_eq!(prg[0x18060 / 2], 2);
         more_of_the_console_was_right(&console);
         assert_eq!(console.stopped(), None);
     }

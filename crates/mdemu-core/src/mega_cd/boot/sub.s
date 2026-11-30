@@ -2,6 +2,7 @@
 | rests on. tools/boot.sh assembles it.
 
         .equ    STACK, 0x5E80
+        .equ    LAST_TRACK, 0x5E91      | Lunar plays no track that is after the one here
         .equ    PROGRAM, 0x6000         | Where the game's program for the sub CPU goes
         .equ    LOADED, 0x10000         | Where the disc's first sectors go, until the console took them
 
@@ -252,6 +253,7 @@ drive:
 6:
         bsr     keep_time
         bsr     fade
+        clr.w   fresh
         bsr     watch_track
         lea     DRIVE_COMMAND, %a0
         tst.w   quiet                   | Once for its command, and once for the block after that
@@ -323,7 +325,7 @@ keep_time:
         bne     1f
         moveq   #0, %d0
         move.b  status + 2, %d0
-        lsl.b   #4, %d0
+        mulu    #10, %d0
         add.b   status + 3, %d0
         move.b  %d0, status_block + 7
 1:      rts
@@ -467,6 +469,7 @@ read_from:
         move.l  %d1, wanted
         move.l  %d2, left
         clr.w   waiting
+        clr.w   fresh
         clr.w   first
         bsr     find
         move.w  (%sp)+, %sr
@@ -509,6 +512,7 @@ stop_reading:
         clr.w   reading
         clr.w   must_find
         clr.w   waiting
+        clr.w   fresh
         clr.w   first
         clr.l   left
         move.w  (%sp)+, %sr
@@ -566,6 +570,7 @@ decoder:
         move.l  block, (%a1)+
         move.w  %d3, (%a1)
         addq.w  #1, waiting
+        addq.w  #1, fresh
         addq.l  #1, wanted
         cmp.l   #ENDLESS, left
         beq     decoder_end
@@ -617,7 +622,7 @@ from_bcd:
 | Carry is set when no sector waits
 data_waits:
         bsr     find_when_empty
-        tst.w   waiting
+        bsr     offered
         beq     set_carry
         moveq   #0, %d0                 | Dark Wizard goes on when some of its bits are 0
 clear_carry:
@@ -647,12 +652,25 @@ find_now:
         movem.l (%sp)+, %d0-%d2/%a0
         rts
 
+| Z is set when the game can take no sector. One that just came can only be taken after the next
+| level 4: Radical Rex's own level 5 handler calls ours first, and must not find the new one.
+| Others take sectors in theirs, so level 5 has to come. That it is level 4 is our own choice. It
+| keeps all registers
+offered:
+        movem.l %d0, -(%sp)
+        move.w  waiting, %d0
+        sub.w   fresh, %d0
+        movem.l (%sp)+, %d0
+        rts
+
 | Takes the first sector that waits, starts to send it where the game chose, and gives its time and
 | mode in D0. DMA has only its 2,048 bytes, and a CPU reads its time and mode before them. Carry
 | is set when there is none. A game that does not want this one calls it again for the next
 start_transfer:
-        tst.w   waiting
+        bsr     offered
         bne     1f
+        tst.w   waiting
+        bne     set_carry
         bsr     find_now
         bra     set_carry
 1:
@@ -677,6 +695,7 @@ start_transfer:
         move.b  %d1, CDC_DATA
         move.b  #0, CDC_DATA            | Go
         move.l  (%a0, %d0.w), 2(%sp)    | D0, which is kept above SR
+        move.l  (%a0, %d0.w), taken
         subq.w  #1, waiting
         move.w  first, %d0
         addq.w  #1, %d0
@@ -708,6 +727,7 @@ transfer:
 | The game has the sector. With DMA, it can say so before it was all sent
 transfer_done:
         movem.l %d0-%d2/%a0, -(%sp)
+        move.l  taken, status_block + 28 | Pitfall reads the sector's time and mode here
         btst    #2, CDC_MODE
         beq     2f
         move.w  #20000, %d0
@@ -740,6 +760,7 @@ read_contents:
         move.b  status + 5, %d0
         add.w   %d0, %d6
         move.w  %d6, last_track
+        move.b  %d6, LAST_TRACK
         moveq   #3, %d0                 | The end
         moveq   #0, %d1
         bsr     ask
@@ -1499,6 +1520,7 @@ picture_came:   .space  2
 command_waits:  .space  2
 command:        .space  10
 status:         .space  10
+taken:          .space  4
 status_block:   .space  32
 contents_wait:  .space  2               | How long to say that the contents are read
 last_track:     .space  2
@@ -1519,6 +1541,7 @@ quiet:          .space  2               | How many of the drive's clocks blocks 
 must_find:      .space  2               | Whether to look for the wanted one when none wait
 pointer:        .space  2               | Where the last block was
 waiting:        .space  2               | How many blocks wait for the game
+fresh:          .space  2               | How many of them came after the last level 4
 first:          .space  2               | The first of them
 wanted:         .space  4               | The sector that comes next
 left:           .space  4               | How many are still to come
