@@ -25,9 +25,9 @@
 //! - The console's level 6 is on when a game starts, and sends level 2 to the sub CPU. Space Ace
 //!   does not send it at first, and waits for it while it loads. The three ports' TH pins are outputs,
 //!   as it reads the pad and does not set them up. SR lets interrupts in (Sonic CD waits for them), the
-//!   Z80 runs (six of the games wait for its bus, and do not end its reset), and the sub CPU has
-//!   word RAM (Lunar: The Silver Star and Silpheed wait until it gives it to the console). It is in
-//!   1M mode: six games, such as Road Avenger, load to $C0000 and do not set that mode, and most
+//!   Z80 runs (six of the games wait for its bus, and do not end its reset), and in one block,
+//!   word RAM is the console's (Novastorm's and Psychic Detective's consoles wait for that). It is in
+//!   1M mode, where Lunar: The Silver Star and Silpheed wait until the sub CPU gives it to the console: six games, such as Road Avenger, load to $C0000 and do not set that mode, and most
 //!   of the others clear it first.
 //! - The console's memory has variables that games use. From $FFFDB4 on is a copy of the VDP's 19
 //!   registers, as the words that set them: 8 to 15 games write $80xx to $92xx at just those places.
@@ -49,12 +49,33 @@
 //!   | $2E8 | When $FFFE29 is not 0, sends the 64 colours at $FFFB80 to the VDP, and makes it 0. Games that call it had graphics and no colour at all. Eight of them have colours at $FFFB80, and Burai at $FFFBC0. These nine write 1 to $FFFE29, and Arcus and Burai wait for it to be 0. Whether it does more is not known |
 //!   | $344 | Exchanges the two CPUs' 16 bytes, and sends level 2 as $360 does. Two games, Ishii Hisaichi no Daiseikai and the Sega Classics Arcade Collection, do all of this themselves at each picture, and this follows them. It clears bit 1 of the game's flag ($A1200E) and of its copy ($FFFDDE). When the sub CPU runs and bit 0 of its flag ($A1200F) is set, it sets bit 1 of the copy and changes its bit 0. Bit 1 of the sub CPU's flag has to be 0 when that bit 0 was 1 before, and 1 when it was 0: Ishii waits until it is. Then the sub CPU's flag goes to $FFFDDF, and the 16 bytes at $FFFDE0 go to $A12010 and are cleared. The sub CPU's 16 ($A12020) come to $FFFDF0. Level 2 comes after that, also without an exchange, and then bit 1 of the game's flag is set. The games clear it at the end of their handlers, and Lords of Thunder, which calls this, changes its flag there too. How long this waits at most is our own, and so is what it does after that: it goes on. No game was seen to need it |
 //!   | $308 | Waits until $FFFE26 is 0, and makes it 2 before. 26 games call it up to 2,125 times a picture when it does nothing, and all 28 that call it read $FFFE26, mostly to clear it. Each of its bits was tried in eight games: with bit 1, Quiz Scramble Special and Sing!! go on, and so does Formula One's title when Start is pressed, and no other bit did that. 3 is as good as 2 in 150 discs |
-//!   | $35C | Gives the sub CPU a call of $5F22: D0 is its number and D1 a word for it, at $FFFDE0 and $FFFDE2. $344 sends them, and then they are 0. The sub CPU of Final Fight takes them to its own D0 and D1 and calls $5F22, and those of others have the same code. With them left there, it was called in each picture. Calls $0C and $1C do nothing yet |
+//!   | $350, $35C, $358 | Gives the sub CPU a command: D0 is its number and D1 a word for it, in the first, second and fourth of the four at $FFFDE0. $344 sends them, and then they are 0. The first is for $5F22: Final Fight gives $350 numbers of it (3, $19 with a track, and 4). The others are for the game's program, and their numbers are places in its tables. All four places were tried for $35C, and only the second starts Lords of Thunder, Formula One, Panic! and others. Only the fourth for $358 gives Panic! its sound. That the third is $354's would fit, but no game was seen to call it |
+//!   | $310 | D0 bytes go from A0 to A1, and then the program at A2 goes on. F1 Circus gives $5000, where it has read 10 sectors. Sega Classics starts its games with it. Going on at A1 stops or does nothing |
+//!   | $390, $38C | A fade from black. $390 sets the first colour ($FFFE46), how many there are less one ($FFFE47), how dark they are ($FFFE48, 14 at first) and where the colours are ($FFFE4A), from A1. That its list is as for $2E4 is a guess, from WonderMega Collection and Alshark. F1 Circus sets all of them itself. $38C takes how dark they are from each part of each colour, not below 0, and then that is less by 2: F1 Circus calls it eight times. What tells it that this is done is not known |
+//!   | $388 | A step of a fade to black of those colours. Z is set when all of them are black: F1 Circus calls it until then, and goes wrong with the opposite |
 //!
 //!   The others from $280 on do nothing, but for these three. $368 makes A1
 //!   the handler of its level 6: with it as a subroutine of ours, 14 of 15 games stop, and with it as
 //!   the handler, none does. $360 (Vay) and $344 (Final Fight) send level 2 to the sub CPU, as their
 //!   own handlers call one of them at each picture.
+//! - The console's flag ($A1200E) is not 0 when a game starts, and is not 0 for a moment before that: Psychic Detective's sub CPU
+//!   waits until its console made it 0. All nine values that were tried are right for it, but games take the
+//!   flag's bits as orders: AX-101 is black with 2, 3, $40 and $FF, and Cosmic Fantasy Stories with 4 and $C. When all 419 discs were run
+//!   with each, 8 stopped 58 that go on with 4, such as Jurassic Park, and $10 stopped 10, Sherlock Holmes and Final Fight.
+//!   $20 stopped none. It is our own. The console's program
+//!   starts after the sub CPU's, as Formula One's looks at word RAM at once. 50 rounds of DBRA are not enough for that, and
+//!   100 to 20,000 are. 1,000 is our own.
+//! - $1A4 has the BIOS's last address. Death Bringer adds up all words from $200 to there, and with 0 that does not end
+//!   soon. $1FFFF is our own.
+//! - The sub CPU cannot write below $5400, as Pitfall reads a sector that it does not want to address 0. How
+//!   much is protected is our own: it ends where our variables start.
+//! - The sub CPU's $1F0 is the region's letter. Ishii Hisaichi no Daiseikai stops without its J. That the others are U
+//!   and E is a guess.
+//! - The sub CPU's $634 goes to the handler of level 5. Flashback's own handler goes on to that place, also
+//!   when our handler is somewhere else. It also waits for a level 5 after it has read all of its sectors, so the
+//!   decoder still decodes then and does not write, which is our own.
+//! - A call of $5F0A sets the four jumps at A0 from the program whose header is at A1, as is done for the first one. Dark Wizard
+//!   does this with its second program. With the table itself in A1, it stops.
 //! - Games also call $FFFDA8 (Android Assault) and $FFFDAE (Popful Mail, Shining Force CD) as
 //!   subroutines, so both end with RTS.
 //! - The security code of Japanese discs writes to the sub CPU's memory at $528. Nothing of ours is
@@ -64,7 +85,7 @@
 //!
 //!   | D0 | What it does |
 //!   |---|---|
-//!   | $02 | What plays or is read ends, and the drive pauses, which is a guess |
+//!   | $02 | What plays or is read ends, and the drive's state is 0 until something else is asked for, but for a pause. Spider-Man and Lethal Enforcers call it in each picture while the state is 5. The drive is only paused, which is our own: two versions of Lethal Enforcers II do not go on when it is stopped |
 //!   | $03, $04 | The drive pauses, and goes on. Music still ends as it would |
 //!   | $08, $09 | The same here. Dragon's Lair calls them when a player pauses it and goes on, and waits for the drive to play. Lunar: Eternal Blue waits for a pause after $08 |
 //!   | $10 | Reads the table of contents. Ours is read before the game starts, and this says for 12 of the drive's clocks that it is being read |
@@ -75,7 +96,7 @@
 //!   | $19 | Goes to a track as $15 does: all four games that were looked at then call $04. Arcus then has its music. What is different from $15 is not known |
 //!   | $20 | The same as $17, for as many sectors as the next long says |
 //!   | $80 | Sets carry while the drive does not have the last command |
-//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. It is 8 as soon as a call sends the drive somewhere, and not only when the drive says it: Robo Aleste calls $04 when it is 5 after $19, and that came too early for the drive. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. Byte 1 is 1 while the drive looks for data or plays it, as soon as a call asks for that, and 0 for music and when it is paused or stopped. Only 1 of its 256 values starts Ground Zero Texas, and bit 3 keeps it from reading. After $18 it is 5, also when the drive is paused, until something else is asked for: of all 256 values, only 5 starts Third World War. It, its Japanese version, Battle Fantasy and Revengers of Vengeance wait for it. 5 only when it is paused stops Earnest Evans. With 1 at all times, Snatcher and Fresh Cleaner stop. With 1 also when it is paused, Snatcher does, and with 1 only while it plays, Cadillacs and Dinosaurs and Loadstar do not start. From 8 on is the time on the disc, and from 12 on the one in the track: minutes, seconds and sectors, with two digits in each byte. Willy Beamish reads the second again and again, and went on when it was there. Lunar: The Silver Star reads bytes 7 and 14 so, and went on too. Byte 7 stays 0. Which of the two times comes first is a guess. So are the first and last track at 16 and 17, the disc's end from 20 on, and the most that the volume can be at 24. The volume is at 26: Wild Woody fades to $200 again and again while that is not there. The rest is not known |
+//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. It is 8 as soon as a call sends the drive somewhere, and not only when the drive says it: Robo Aleste calls $04 when it is 5 after $19, and that came too early for the drive. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. Byte 1 is the same for data: 8 while the drive looks for it, as soon as a call asks for that, and 1 while it plays it. It is 0 for music and when the drive is paused or stopped. The Terminator's console has its sub CPU wait for 8, and that one sets a flag for 8 and clears it for 1. Of all 256 values at all times, only 1 starts Ground Zero Texas. After $18 it is 5, also when the drive is paused, until something else is asked for: of all 256 values, only 5 starts Third World War. It, its Japanese version, Battle Fantasy and Revengers of Vengeance wait for it. 5 only when it is paused stops Earnest Evans. With 1 at all times, Snatcher and Fresh Cleaner stop. With 1 also when it is paused, Snatcher does, and with 1 only while it plays, Cadillacs and Dinosaurs and Loadstar do not start. From 8 on is the time on the disc, and from 12 on the one in the track: minutes, seconds and sectors, with two digits in each byte. Willy Beamish reads the second again and again, and went on when it was there. Lunar: The Silver Star reads bytes 7 and 14 so, and went on too. Both are 0 from when the drive is sent somewhere until they are new: Final Fight's intro takes the time in the track at once, and the one of before was too late for all of it. Byte 7 is the track for music, when the drive says it, and 0 for data. Tenkafubu waits until it is 2, the track that it went to. Lunar: The Silver Star waits until it is 0 after it has read data, and is black with the data's track (1) there, and with 12 other values. That it has two digits is a guess. Which of the two times comes first is a guess. So are the first and last track at 16 and 17, the disc's end from 20 on, and the most that the volume can be at 24. The volume is at 26: Wild Woody fades to $200 again and again while that is not there. The rest is not known |
 //!   | $83 | Where the track in D1 starts, and whether it has data. When there is none, D0 is 0: Ecco and Mickey Mania ask for one after another until then, and stop one after their last. Carry is set too, which is a guess. **How the rest comes back, in D0 and D1, is a guess** |
 //!   | $85 | D1 is the music's volume, up to $400. With its highest bit, it is the most that the volume can be, which is a guess: Batman Returns has only that one |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
@@ -124,7 +145,7 @@
 //! - The game's level 2 comes about 200 cycles after ours, which is our own: Earnest Evans' sub CPU
 //!   clears its answer very soon, and its console can miss that while it is still in its handler.
 //!   From 100 to 800 cycles are all right. How long a real one takes is not known.
-//! - **Not known:** what the other places from $280 on are for. All of them come back at once. The
+//! - **Not known:** what $340, $378, $394, $2A0 to $2AC, $2F4, $30C and the other places from $280 on are for. All of them come back at once. The
 //!   security code of all 36 games calls $364.
 //!
 //! Nothing here is from a BIOS, a disassembly of one, or its maker's manual, and nothing is from the
@@ -187,7 +208,12 @@ mod tests {
         // Its code is at $1000 here. After its vectors, it has nothing up to $1000 of its memory
         let sub = &CODE[0x1000..];
         assert_eq!(sub[..8], [0, 0, 0x5E, 0x80, 0, 0, 0x10, 0]);
-        assert!(sub[0x100..0x1000].iter().all(|&byte| byte == 0));
+        // But for the jump to level 5's handler, which is far from $528
+        let empty = |at: std::ops::Range<usize>| sub[at].iter().all(|&byte| byte == 0);
+        assert!(empty(0x100..0x634) && empty(0x638..0x1000));
+        let jump = [0x634, 0x636].map(|at| u16::from_be_bytes([sub[at], sub[at + 1]]));
+        assert_eq!(jump[0], 0x6000);
+        assert!((0x1000..0x5400).contains(&(0x636 + usize::from(jump[1]))));
         assert!(sub[0x1000..][..16].iter().any(|&byte| byte != 0));
     }
 }

@@ -5,4 +5,6 @@ are for people who build it and work on it.
 
 - [Status](status.md): what works today
 - [Features](features.md): the base and the console's hardware, and what is there
+- [How the Mega CD BIOS was made](mega-cd-bios.md): what games showed, how sure each part is, and what
+  is not known
 - [Development](development.md): how to build, check and test it

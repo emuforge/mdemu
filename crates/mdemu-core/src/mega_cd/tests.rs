@@ -309,8 +309,11 @@ fn a_state_goes_on_the_same_and_is_only_for_a_console_with_a_disc() {
     assert!(console.load_state(&plain.save_state()).is_err());
 }
 
-/// A disc with the programs in `boot/test.s`.
-struct Programs;
+/// A disc with the programs in `boot/test.s` or `boot/more.s`.
+struct Programs(&'static [u8]);
+
+static TEST: &[u8] = include_bytes!("boot/test.bin");
+static MORE: &[u8] = include_bytes!("boot/more.bin");
 
 impl Disc for Programs {
     fn tracks(&self) -> Vec<DiscTrack> {
@@ -324,7 +327,6 @@ impl Disc for Programs {
             bytes.fill(if (3150..3450).contains(&sector) { 0x20 } else { 0 });
             return true;
         }
-        static PROGRAMS: &[u8] = include_bytes!("boot/test.bin");
         let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
         let time = sector + LEAD_IN;
         bytes.fill(sector as u8);
@@ -337,7 +339,7 @@ impl Disc for Programs {
             for (at, long) in [(0x30, 0x200_u32), (0x34, 0x40), (0x40, 0xA00), (0x44, 0x7600)] {
                 first[at..at + 4].copy_from_slice(&long.to_be_bytes());
             }
-            first[0x200..][..PROGRAMS.len()].copy_from_slice(PROGRAMS);
+            first[0x200..][..self.0.len()].copy_from_slice(self.0);
             bytes[16..2064].copy_from_slice(&first[sector as usize * 2048..][..2048]);
         }
         true
@@ -534,7 +536,7 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     // Its saves are none that it knows, so that it has to format the memory
     let saves = vec![0x5A; backup::LEN];
     let mut console =
-        MegaDrive::load_disc(Box::new(Programs), Some(&saves), &Settings::default()).unwrap();
+        MegaDrive::load_disc(Box::new(Programs(TEST)), Some(&saves), &Settings::default()).unwrap();
     for _ in 0..700 {
         console.run_frame([Pad::default(); 2]);
     }
@@ -549,7 +551,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
 
     let prg = console.prg_ram().unwrap();
     let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
-    assert_eq!(prg[0x14012 / 2] >> 8 & 7, 2);
+    // In one block, word RAM is the console's
+    assert_eq!(prg[0x14012 / 2] >> 8 & 7, 1);
     // Each of its entries ran, and the main one got to its end
     assert_eq!(prg[0x13000 / 2..][..5], [0x1111, 0x2222, 0x3333, 0x4444, 0x5555]);
     // Sector 20 is at 0:02:20. This CPU reads its time and mode, and then its data
@@ -613,7 +616,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert_eq!([prg[0x1401A / 2], prg[0x1401C / 2]], [0x0808, 0x0808]);
     // The second byte of the state: data plays, is paused and is looked for, and music is looked for
     let second = [0x1F000, 0x1F002, 0x1F004].map(|at| prg[at / 2]);
-    assert_eq!([second[0], second[1], second[2]], [0x0100, 0x0100, 0x0105]);
+    // It is 8 while data is looked for, 1 while it plays, and 0 for music
+    assert_eq!([second[0], second[1], second[2]], [0x0100, 0x0800, 0x0805]);
     // It is also 5 when the drive is paused after $18
     assert_eq!(prg[0x1F008 / 2] >> 8, 5);
     // Bit 1 of the console's flag is 0 while $344 waits
@@ -642,6 +646,110 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert!(pictures > 1000 && pictures.abs_diff(came) < 20, "{pictures} {came}");
     // All but the first 100 went to the handler that it gave to $368
     assert!(pictures - console.ram()[0x4005] < 110);
+}
+
+/// What `boot/more.s` did on the console. It says what each of these is.
+fn more_of_the_console_was_right(console: &MegaDrive) {
+    let ram = |at: usize| console.ram()[(at & 0xFFFF) / 2];
+    let long = |at: usize| u32::from(ram(at)) << 16 | u32::from(ram(at + 2));
+    // As it starts: its flag, what is protected, whose word RAM is, and that the sub CPU ran
+    assert_eq!(ram(0xFF8000), 0x202A);
+    assert_eq!(ram(0xFF8002) >> 8 & 7, 1);
+    assert_eq!(long(0xFF8004), 0x1FFFF);
+    assert_eq!(ram(0xFF8008), 0x4321);
+    // $350, $35C and $358
+    let slots = [0, 4, 8, 12].map(|n| long(0xFF8010 + n));
+    assert_eq!(slots, [0x11_0022, 0x33_0044, 0, 0x55_0066]);
+
+    // Each step of a fade from black, and of one to black. Only its three colours change
+    let step =
+        |at: usize, n: usize| -> [u16; 6] { std::array::from_fn(|i| ram(at + 12 * n + 2 * i)) };
+    let colours = |colour: &dyn Fn(u16) -> u16| {
+        let each = |all: u16| {
+            [0, 4, 8].iter().map(|shift| colour(all >> shift & 0xE) << shift).sum::<u16>()
+        };
+        [0x7777, each(0xEEE), each(0xA40), each(0x208), 0x7777]
+    };
+    for n in 0..10 {
+        let dark = 14_u16.saturating_sub(2 * n as u16);
+        let now = step(0xFF8030, n);
+        assert_eq!(now[..5], colours(&|c| c.saturating_sub(dark)), "{n}");
+        assert_eq!(now[5], if n < 8 { 0x100 } else { 0 }, "{n}");
+    }
+    assert_eq!(ram(long(0xFF8020) as usize), 0x0302);
+    assert_eq!(ram(0xFF800A), 7);
+    for n in 0..7 {
+        let now = step(0xFF8100, n);
+        assert_eq!(now[..5], colours(&|c| c.saturating_sub(2 * (n as u16 + 1))), "{n}");
+        assert_eq!(now[5], if n == 6 { 0x1FF } else { 0x100 }, "{n}");
+    }
+
+    // $310 copied its program, and no more, and started it after its first instruction
+    assert_eq!(ram(0xFF800C), 0x1234);
+    assert_eq!([0xFF9000, 0xFF900C, 0xFF900E].map(ram), [0x60FE, 0x5A5A, 0]);
+}
+
+#[test]
+fn our_code_does_more_of_what_games_call() {
+    for (region, letter) in
+        [(Region::Japan, b'J'), (Region::Americas, b'U'), (Region::Europe, b'E')]
+    {
+        let settings = Settings { region: Some(region), ..Settings::default() };
+        let mut console = MegaDrive::load_disc(Box::new(Programs(MORE)), None, &settings).unwrap();
+        for _ in 0..1500 {
+            if console.prg_ram().unwrap()[0x18020 / 2] == 0xAAAA {
+                break;
+            }
+            console.run_frame([Pad::default(); 2]);
+        }
+        let prg = console.prg_ram().unwrap();
+        let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
+        assert_eq!(prg[0x18020 / 2], 0xAAAA, "{region:?}");
+        // The region's letter, and it could not change its BIOS
+        assert_eq!(prg[0x18000 / 2].to_be_bytes(), [letter, 0xFF]);
+
+        // The console's flag was never 0 for its game
+        assert_eq!(prg[0x18040 / 2] >> 8, 0);
+        // $5F0A sets a jump for each entry, and no more. It keeps A0 and A1
+        let other = long(0x18114);
+        assert_eq!(long(0x18110), 0x18100);
+        let jump = |at: usize| (prg[at / 2], long(at + 2));
+        assert_eq!(jump(0x18100), (0x4EF9, other + 0x120));
+        assert_eq!(jump(0x18106), (0x4EF9, other + 0x220));
+        assert_eq!(long(0x1810C), 0x5555_5555);
+
+        // Data is looked for, without the times of before. It is read, and then the drive is paused
+        assert_eq!([prg[0x18002 / 2], prg[0x1800C / 2], prg[0x1800E / 2]], [0x808, 0x101, 0x500]);
+        assert_eq!([long(0x18004), long(0x18008), long(0x18014)], [0; 3]);
+        // Level 5 also came after the last sector, and $634 went on with ours each time
+        // Without the one after the last sector, there are 16
+        assert_eq!(prg[0x18010 / 2], 17);
+        // There is no track for data, also after music
+        assert_eq!(prg[0x1801A / 2], 0);
+        // It is stopped after $02, also after a pause, until something else is asked for
+        assert_eq!(prg[0x18012 / 2], 0);
+        assert_eq!(prg[0x18018 / 2], 0x0205);
+        more_of_the_console_was_right(&console);
+        assert_eq!(console.stopped(), None);
+    }
+}
+
+#[test]
+fn level_2_is_dropped_when_the_sub_cpu_has_it_off() {
+    let mut console = MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    let mut pending = |on: bool| {
+        let cd = console.bus_for_tests().mega_cd.as_mut().unwrap();
+        cd.bus.registers.software_interrupt_enabled = on;
+        cd.bus.main_write_register::<false>(0xA12000, 0x0101);
+        let now = cd.bus.main_read_register::<true>(0xA12000);
+        // It also stays when it is turned off after that
+        cd.bus.registers.software_interrupt_enabled = false;
+        let then = cd.bus.main_read_register::<true>(0xA12000);
+        cd.bus.registers.software_interrupt_pending = false;
+        [now, then].map(|value| value >> 8 & 1)
+    };
+    assert_eq!(pending(false), [0, 0]);
+    assert_eq!(pending(true), [1, 1]);
 }
 
 /// A disc whose console calls $364 and then says so at $FF8000. Its sub CPU counts level 2 at $10000

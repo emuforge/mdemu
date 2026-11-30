@@ -48,6 +48,10 @@
         .set    n, n + 1
         .endr
 
+        | Flashback's own handler of level 5 goes on to this place
+        .org    0x634
+        bra.w   decoder
+
         | Discs write below this: the security code of Japanese ones does, at $528
         .org    0x1000
 start:
@@ -60,7 +64,7 @@ start:
 1:      move.w  #0x4EF9, (%a0)+
         move.l  #return_from_exception, (%a0)+
         dbra    %d0, 1b
-        move.l  #nothing, 0x5F0C
+        move.l  #set_jumps, 0x5F0C
         move.l  #wait_for_picture, 0x5F12
         move.l  #saves, 0x5F18
         move.l  #nothing, 0x5F1E
@@ -137,9 +141,10 @@ entry:  moveq   #0, %d0
         addq.l  #6, %a1
         dbra    %d2, entry
 entries_end:
+        move.b  #5, MEMORY_MODE + 1     | In one block, word RAM is the console's: Novastorm's waits for it
         move.b  #4, MEMORY_MODE + 1     | Word RAM is in two banks: some games load into this CPU's, and do not say so
         move.b  #0, SUB_FLAG
-1:      tst.b   MAIN_FLAG
+1:      cmp.b   #0x20, MAIN_FLAG
         bne     1b
 
         moveq   #0, %d0
@@ -166,6 +171,22 @@ entries_end:
 stops:  .rept   64
         bra.s   .
         .endr
+
+| The four jumps at A0 get the entries of the program whose header is at A1
+set_jumps:
+        movem.l %d0-%d2/%a0-%a1, -(%sp)
+        add.l   0x18(%a1), %a1
+        move.l  %a1, %d1
+        moveq   #4 - 1, %d2
+1:      moveq   #0, %d0
+        move.w  (%a1)+, %d0
+        beq     2f
+        add.l   %d1, %d0
+        move.w  #0x4EF9, (%a0)+
+        move.l  %d0, (%a0)+
+        dbra    %d2, 1b
+2:      movem.l (%sp)+, %d0-%d2/%a0-%a1
+        rts
 
 return_from_exception:
         rte
@@ -210,15 +231,24 @@ drive:
         beq     5f
         subq.w  #1, seeking
         moveq   #8, %d0
-5:      move.b  %d0, status_block
+5:      tst.w   ended                   | After $02, games get 0 and not 5
+        beq     8f
+        cmp.b   #5, %d0
+        bne     8f
+        moveq   #0, %d0
+8:      move.b  %d0, status_block
         move.b  second_byte + 1, status_block + 1
         cmp.w   #5, second_byte         | That stays, and the others only while it seeks or plays
         beq     6f
         cmp.b   #1, %d0
         beq     6f
         cmp.b   #8, %d0
-        beq     6f
-        clr.b   status_block + 1
+        bne     7f
+        cmp.w   #1, second_byte
+        bne     6f
+        move.b  #8, status_block + 1
+        bra     6f
+7:      clr.b   status_block + 1
 6:
         bsr     keep_time
         bsr     fade
@@ -263,15 +293,23 @@ no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
 
 | Games get that the drive looks for a place, until it has its command and then says it itself.
-| The second byte is 1 when that is for data, and 5 for $18
+| The second byte is as the first when that is for data, and 5 for $18. What was there of the
+| times and the track is from before that, so they are 0 until they are new
 says_seeking:
+        clr.w   ended
         move.w  #3, seeking
+        clr.l   status_block + 8
+        clr.l   status_block + 12
+        clr.b   status_block + 7
         move.b  #8, status_block
         move.b  second_byte + 1, status_block + 1
-        rts
+        cmp.w   #1, second_byte
+        bne     1f
+        move.b  #8, status_block + 1
+1:      rts
 
-| What games get of where the drive is: on the disc from 8 on, and in the track from 12 on. Which
-| is where is a guess. It changes D0, D1 and A0 to A1
+| What games get of where the drive is: on the disc from 8 on, in the track from 12 on, and the
+| track at 7. Which time is where is a guess, and so is that the track has two digits. It changes D0, D1 and A0 to A1
 keep_time:
         lea     status_block + 8, %a0
         move.b  status + 1, %d0
@@ -279,7 +317,16 @@ keep_time:
         lea     status_block + 12, %a0
         cmp.b   #1, %d0
         beq     pack_time
-        rts
+        cmp.b   #2, %d0
+        bne     1f
+        tst.w   second_byte             | Only for music: Lunar wants 0 after it has read data
+        bne     1f
+        moveq   #0, %d0
+        move.b  status + 2, %d0
+        lsl.b   #4, %d0
+        add.b   status + 3, %d0
+        move.b  %d0, status_block + 7
+1:      rts
 
 | The six digits of the time in the drive's status go to A0, two in each byte
 pack_time:
@@ -533,7 +580,7 @@ again:
         clr.w   reading
 no_more:
         move.b  #10, CDC_ADDRESS
-        move.b  #0, CDC_DATA
+        move.b  #0xA0, CDC_DATA         | It still decodes and does not write: Flashback waits for level 5
         tst.w   must_find
         bne     find_if_empty
         bsr     pause
@@ -996,16 +1043,19 @@ volume_in_d1:
 1:      swap    %d1
         rts
 
-| What plays or is read ends, and the drive pauses. That $02 does this is a guess
+| What plays or is read ends, and games get that the drive is stopped. It only pauses, which is our
+| own: stopping it was too much for two versions of Lethal Enforcers II
 call_end:
         clr.w   track_mode
         bsr     stop_reading
+        move.w  #1, ended
 | The drive pauses, and goes on from there
 call_pause:
         movem.l %d0-%d2/%a0, -(%sp)
         moveq   #6, %d0
         bra     1f
 call_go_on:
+        clr.w   ended
         movem.l %d0-%d2/%a0, -(%sp)
         moveq   #7, %d0
 1:      move.w  %sr, -(%sp)
@@ -1456,6 +1506,7 @@ track:          .space  2               | The one that plays
 track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
 track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
+ended:          .space  2               | Whether $02 was the last that the drive was asked for
 second_byte:    .space  2               | 1 when data was last asked for, 0 for music, and 5 for $18
 seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last

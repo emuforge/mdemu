@@ -340,7 +340,11 @@ impl Bus {
             0xA12000 | 0xA12001 => {
                 // Initialization / reset
                 if WORD || !address.bit(0) {
-                    self.registers.software_interrupt_pending = value_msb.bit(0);
+                    // Level 2 is dropped when the sub CPU has it off. Arslan Senki's console sends it
+                    // then, and waits until it is not pending. ares does this too, and the base
+                    // keeps it. That the hardware does so rests on these two, and not on a test of it
+                    self.registers.software_interrupt_pending =
+                        value_msb.bit(0) && self.registers.software_interrupt_enabled;
                 }
 
                 if WORD || address.bit(0) {

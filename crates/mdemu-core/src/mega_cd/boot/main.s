@@ -9,6 +9,10 @@
         .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
         .equ    NEW_COLOURS, 0xFFFE29   | Whether they go to the VDP
         .equ    COLOURS, 0xFFFB80       | 64 of them
+        .equ    FADE_FIRST, 0xFFFE46    | A fade's first colour, how many there are less one, how
+        .equ    FADE_COUNT, 0xFFFE47    | dark they are yet (14 to 0), and where they are
+        .equ    FADE_DARK, 0xFFFE48
+        .equ    FADE_TO, 0xFFFE4A
         .equ    TALK, 0xFFFDE0          | 16 bytes for the sub CPU, and 16 from it. Just before them is its flag
         .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
         .equ    LOADED, SUB_MEMORY + 0x10000
@@ -43,6 +47,9 @@
         .set    n, n + 1
         .endr
 
+        .org    0x1A0
+        .long   0, 0x1FFFF              | Where the ROM starts and ends: Death Bringer adds it up
+
         | What games call, from $280 on. boot.rs says which are known, and the others do nothing
         .org    0x280
         .set    n, 0x280
@@ -75,8 +82,20 @@
         bra.w   display_on
         .elseif n == 0x2DC
         bra.w   display_off
+        .elseif n == 0x388
+        bra.w   fade_out_step
+        .elseif n == 0x390
+        bra.w   set_fade
+        .elseif n == 0x38C
+        bra.w   fade_step
+        .elseif n == 0x310
+        bra.w   start_program
+        .elseif n == 0x350
+        bra.w   command_slot_0
+        .elseif n == 0x358
+        bra.w   command_slot_3
         .elseif n == 0x35C
-        bra.w   command
+        bra.w   command_slot_1
         .elseif n == 0x2CC
         bra.w   fill_tiles
         .elseif n == 0x2E4
@@ -184,6 +203,15 @@ start:
         move.w  #(sub_code_end - sub_code) / 2 - 1, %d1
 1:      move.w  (%a0)+, (%a1)+
         dbra    %d1, 1b
+        move.b  0xA10001, %d0           | The console's region, where the sub CPU's BIOS has it
+        moveq   #'J', %d1
+        btst    #7, %d0
+        beq     1f
+        moveq   #'U', %d1
+        btst    #6, %d0
+        beq     1f
+        moveq   #'E', %d1
+1:      move.b  %d1, SUB_MEMORY + 0x1F0
         move.b  #0, MAIN_FLAG
         move.b  #0, CONTROL_SUB         | It starts from its vectors
         moveq   #100, %d1
@@ -242,12 +270,14 @@ start:
 1:      move.w  (%a2)+, (%a1)+
         dbra    %d1, 1b
 
-        move.b  #2, MEMORY_MODE + 1     | The sub CPU has word RAM first: games wait until it gives it
+        move.b  #0x5400 / 0x200, MEMORY_MODE | The sub CPU cannot change its BIOS: Pitfall reads to address 0
+        move.b  #2, MEMORY_MODE + 1     | The sub CPU has word RAM, and gives it to this one in its one block
         move.b  #1, MAIN_FLAG
         move.b  #1, CONTROL_SUB
 1:      tst.b   SUB_FLAG                | It has its entries
         bne     1b
-        move.b  #0, MAIN_FLAG
+        move.b  #0x20, MAIN_FLAG        | Not 0 when the game starts, or since then. Games take its bits as
+                                        | orders, and no game of 419 discs was seen to take this one
 
         moveq   #0, %d0
         moveq   #0, %d1
@@ -264,6 +294,9 @@ start:
         move.l  %d0, %a4
         move.l  %d0, %a5
         move.l  %d0, %a6
+        move.w  #1000, %d0              | The sub CPU's program starts first. How long this takes is our own
+1:      dbra    %d0, 1b
+        moveq   #0, %d0
         move.w  #0x2000, %sr            | Some games wait for an interrupt and do not let them in
         jmp     0xFFFF0000              | PROGRAM, as games compare their places with others
 
@@ -286,6 +319,108 @@ wait_picture:
 1:      tst.b   WAITS
         bne     1b
         rts
+
+| A step of a fade to black: each of its colours gets darker. Z is set when all are black
+fade_out_step:
+        movem.l %d0-%d4/%a0, -(%sp)
+        moveq   #0, %d0
+        move.b  FADE_FIRST, %d0
+        and.w   #0x3F, %d0
+        add.w   %d0, %d0
+        lea     COLOURS, %a0
+        add.w   %d0, %a0
+        moveq   #0, %d1
+        move.b  FADE_COUNT, %d1
+        moveq   #0, %d4
+1:      cmp.l   #COLOURS + 128, %a0
+        bcc     5f
+        move.w  (%a0), %d2
+        move.w  %d2, %d3
+        and.w   #0xE, %d3
+        beq     2f
+        subq.w  #2, %d2
+2:      move.w  %d2, %d3
+        and.w   #0xE0, %d3
+        beq     3f
+        sub.w   #0x20, %d2
+3:      move.w  %d2, %d3
+        and.w   #0xE00, %d3
+        beq     4f
+        sub.w   #0x200, %d2
+4:      move.w  %d2, (%a0)+
+        or.w    %d2, %d4
+        dbra    %d1, 1b
+5:      move.b  #1, NEW_COLOURS
+        tst.w   %d4
+        movem.l (%sp)+, %d0-%d4/%a0
+        rts
+
+| A1 has the first colour, how many there are less one, and the colours that a fade from black ends
+| with. That they are as for load_colours is a guess
+set_fade:
+        move.l  %a1, -(%sp)
+        move.b  (%a1)+, FADE_FIRST
+        move.b  (%a1)+, FADE_COUNT
+        move.w  #0xE, FADE_DARK
+        move.l  %a1, FADE_TO
+        move.l  (%sp)+, %a1
+        rts
+
+| A step of that fade: each colour without how dark it is, which gets less by 2
+fade_step:
+        movem.l %d0-%d5/%a0-%a1, -(%sp)
+        move.w  FADE_DARK, %d5
+        bmi     4f
+        moveq   #0, %d0
+        move.b  FADE_FIRST, %d0
+        and.w   #0x3F, %d0
+        add.w   %d0, %d0
+        lea     COLOURS, %a0
+        add.w   %d0, %a0
+        moveq   #0, %d1
+        move.b  FADE_COUNT, %d1
+        move.l  FADE_TO, %a1
+1:      cmp.l   #COLOURS + 128, %a0
+        bcc     3f
+        move.w  (%a1)+, %d2
+        moveq   #0, %d3
+        move.w  %d2, %d4                | Red
+        and.w   #0xE, %d4
+        sub.w   %d5, %d4
+        bcs     2f
+        or.w    %d4, %d3
+2:      move.w  %d2, %d4                | Green
+        lsr.w   #4, %d4
+        and.w   #0xE, %d4
+        sub.w   %d5, %d4
+        bcs     2f
+        lsl.w   #4, %d4
+        or.w    %d4, %d3
+2:      move.w  %d2, %d4                | Blue
+        lsr.w   #8, %d4
+        and.w   #0xE, %d4
+        sub.w   %d5, %d4
+        bcs     2f
+        lsl.w   #8, %d4
+        or.w    %d4, %d3
+2:      move.w  %d3, (%a0)+
+        dbra    %d1, 1b
+3:      subq.w  #2, FADE_DARK
+        move.b  #1, NEW_COLOURS
+4:      movem.l (%sp)+, %d0-%d5/%a0-%a1
+        rts
+
+| D0 bytes go from A0 to A1, and then the program at A2 goes on
+start_program:
+        and.l   #0xFFFF, %d0
+        addq.l  #1, %d0
+        lsr.l   #1, %d0
+1:      tst.l   %d0
+        beq     2f
+        move.w  (%a0)+, (%a1)+
+        subq.l  #1, %d0
+        bra     1b
+2:      jmp     (%a2)
 
 | Reads both pads: Start, A, C, B, right, left, down and up, from bit 7 to 0
 read_pads:
@@ -389,10 +524,19 @@ exchange:
         movem.l (%sp)+, %d0/%a0-%a1
         rts
 
-| A command for the sub CPU: D0, with D1
-command:
+| A command for the sub CPU: D0, with D1. It has four of them: the first is for $5F22, and the
+| others are for the game's program. No game was seen to send the third
+command_slot_0:
         move.w  %d1, TALK + 2
         move.w  %d0, TALK
+        rts
+command_slot_1:
+        move.w  %d1, TALK + 6
+        move.w  %d0, TALK + 4
+        rts
+command_slot_3:
+        move.w  %d1, TALK + 14
+        move.w  %d0, TALK + 12
         rts
 
 | Draws the tile in D3 at each place of a rectangle. D0 to D2 are as for draw_tiles, and so is the

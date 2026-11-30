@@ -123,7 +123,7 @@ console:
         move.w  #0x33, %d0              | A command for the sub CPU
         move.w  #0x44, %d1
         jsr     0x35C
-        move.l  0xFFFDE0, 0xFF8684
+        move.l  0xFFFDE4, 0xFF8684
         lea     0xFFFDE0, %a0
         move.w  #0x2001, %d0
         moveq   #8 - 1, %d1
