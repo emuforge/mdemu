@@ -20,7 +20,7 @@ mod wordram;
 #[cfg(test)]
 mod tests;
 
-pub use crate::mega_cd::boot::ID as BOOT_ID;
+pub use crate::mega_cd::boot::{ID as BOOT_ID, exception_at};
 pub use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, SECTOR};
 pub use crate::mega_cd::sound::Sound;
 
@@ -126,6 +126,14 @@ impl MegaCd {
     /// The sub CPU's memory, in words.
     pub fn prg_ram(&self) -> &[u16] {
         self.bus.prg_ram()
+    }
+
+    /// Which exception the sub CPU stopped with ([`exception_at`]). A game can have its own code
+    /// there instead of ours.
+    pub fn sub_cpu_stopped(&self) -> Option<u8> {
+        let pc = self.sub_cpu.pc();
+        let ours = self.prg_ram().get(pc as usize / 2) == Some(&0x60FE);
+        exception_at(pc, true).filter(|_| ours)
     }
 
     /// What keeps saves.

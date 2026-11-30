@@ -186,4 +186,4 @@ and what is missing here. Take a row out when a test shows that it is kept.
 | 5 | rewind, and the interface to settings for front ends |
 | 6 | tests of the app's saves and states with many games |
 | 8 | a standard for its speed, and measuring it |
-| 9 | the lab, movies, the public record of what games do, and the rest of the app's tests |
+| 9 | movies and live sessions in the lab (`apps/mdemu-lab`), which runs games unattended, the public record of what games do, and the rest of the app's tests |

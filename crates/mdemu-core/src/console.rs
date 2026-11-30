@@ -3,7 +3,7 @@
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::input::{ControllerKind, Pad, Ports};
-use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR};
+use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR, exception_at};
 use crate::sound;
 use crate::vdp::{self, VdpTickEffect};
 use crate::video::{Color, FrameSize, TimingMode};
@@ -68,6 +68,15 @@ impl std::fmt::Display for LoadError {
 }
 
 impl std::error::Error for LoadError {}
+
+/// A processor that stopped ([`MegaDrive::stopped`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Stopped {
+    /// It is the Mega CD's, and not the console's.
+    pub sub_cpu: bool,
+    /// The 68000's number of the exception.
+    pub exception: u8,
+}
 
 /// A console with a cartridge.
 #[derive(Debug)]
@@ -134,6 +143,17 @@ impl MegaDrive {
         self.bus.m68k_reset = true;
         self.m68k.execute_instruction(&mut self.bus);
         self.bus.m68k_reset = false;
+    }
+
+    /// With a disc: which processor stopped, and with which of the 68000's exceptions, when the game
+    /// has no handler for it. It stays so until a reset. A cartridge's game has its own.
+    #[must_use]
+    pub fn stopped(&self) -> Option<Stopped> {
+        let mega_cd = self.bus.mega_cd.as_ref()?;
+        let main = exception_at(self.m68k.pc(), false);
+        let stopped = |sub_cpu, exception| Stopped { sub_cpu, exception };
+        main.map(|exception| stopped(false, exception))
+            .or_else(|| mega_cd.sub_cpu_stopped().map(|exception| stopped(true, exception)))
     }
 
     /// Presses the reset button. Memory stays as it is.

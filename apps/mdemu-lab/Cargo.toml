@@ -1,0 +1,22 @@
+[package]
+name = "mdemu-lab"
+description = "The mdemu compatibility lab: games run without a window, unattended."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+build = "build.rs"
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-app = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+# The whole lab of a stepped console.
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+mdemu-core = { path = "../../crates/mdemu-core" }
+mdemu-disc = { path = "../../crates/mdemu-disc" }

@@ -55,4 +55,4 @@ Everything else is an
 [extra](https://github.com/emuforge/harness/blob/main/guides/commandments.md#extras):
 an optional crate that plugs in. The plug points that mdemu has are named here.
 There are none yet. Playing back movies to test
-the core is the lab's work.
+the core is the lab's work, and it does not do that yet.

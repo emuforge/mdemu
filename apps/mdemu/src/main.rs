@@ -5,8 +5,8 @@
 use std::process::ExitCode;
 
 use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Setting, Values};
-use forge_disc::TrackKind;
-use mdemu_core::{ControllerKind, DiscTrack, FrameSize, MegaDrive, Pad, Region, SECTOR, Settings};
+use mdemu_core::{ControllerKind, FrameSize, MegaDrive, Pad, Region, Settings};
+use mdemu_disc::{Disc, disc_data};
 
 const fn button(name: &'static str, pad: &'static str) -> Button {
     Button { name, pad }
@@ -97,49 +97,6 @@ fn console_settings(settings: &[i32]) -> Settings {
         controllers: controllers(settings[CONTROLLERS]),
         ..Settings::default()
     }
-}
-
-/// A disc for the core, which reads no files.
-struct Disc(forge_disc::Disc);
-
-impl mdemu_core::Disc for Disc {
-    fn tracks(&self) -> Vec<DiscTrack> {
-        let track = |track: &forge_disc::Track| DiscTrack {
-            number: track.number,
-            audio: track.kind == TrackKind::Audio,
-            pause: track.pause,
-            start: track.start,
-            end: track.end,
-        };
-        self.0.tracks().iter().map(track).collect()
-    }
-
-    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
-        let read = self.0.read(sector, bytes);
-        if let Err(e) = &read {
-            log::warn!(target: "disc", "cannot read sector {sector}: {e}");
-        }
-        read.is_ok()
-    }
-}
-
-/// What tells a disc from others, from any kind of image: where its tracks are, and the data of its
-/// first 16 sectors, which have its header and its first programs.
-fn disc_data(disc: &mut dyn mdemu_core::Disc) -> Vec<u8> {
-    let mut data = Vec::new();
-    for track in disc.tracks() {
-        data.extend([track.number, track.audio.into()]);
-        for place in [track.pause, track.start, track.end] {
-            data.extend(place.to_be_bytes());
-        }
-    }
-    let mut sector = [0; SECTOR];
-    for at in 0..16 {
-        if disc.read(at, &mut sector) {
-            data.extend(&sector[16..][..2048]);
-        }
-    }
-    data
 }
 
 struct Game {
@@ -246,24 +203,6 @@ mod tests {
         assert_eq!(shape(320, 224), 320.0 / 224.0);
         assert_eq!(shape(320, 448), 320.0 / 224.0);
         assert!((shape(1293, 224) / shape(320, 224) - 1.0).abs() < 0.02);
-    }
-
-    #[test]
-    fn a_disc_is_told_from_others_by_its_tracks_and_its_first_sectors() {
-        struct Made(u32, u8);
-        impl mdemu_core::Disc for Made {
-            fn tracks(&self) -> Vec<DiscTrack> {
-                vec![DiscTrack { number: 1, audio: false, pause: 0, start: 0, end: self.0 }]
-            }
-            fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
-                bytes.fill(if sector == 15 { self.1 } else { 0 });
-                true
-            }
-        }
-        let data = |end, last| disc_data(&mut Made(end, last));
-        assert_eq!(data(100, 1), data(100, 1));
-        assert_ne!(data(100, 1), data(101, 1));
-        assert_ne!(data(100, 1), data(100, 2));
     }
 
     #[test]

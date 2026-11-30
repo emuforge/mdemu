@@ -25,7 +25,7 @@ mod video;
 mod ym2612;
 
 pub use cartridge::cartridge_data;
-pub use console::{LoadError, MegaDrive, Region, Settings};
+pub use console::{LoadError, MegaDrive, Region, Settings, Stopped};
 pub use input::{ControllerKind, Pad};
 pub use mega_cd::{Disc, DiscTrack, SECTOR};
 pub use video::{Color, FrameSize, TimingMode};

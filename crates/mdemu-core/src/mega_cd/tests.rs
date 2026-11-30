@@ -541,6 +541,7 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert!(near(quarter, full / 4), "{full} {quarter}");
     blocks_were_right(&console);
     console_calls_were_right(&mut console);
+    assert_eq!(console.stopped(), None);
     // The sub CPU had level 2 at each picture, also from the two calls
     let pictures = console.ram()[0x4002];
     let came = console.prg_ram().unwrap()[0x14010 / 2];

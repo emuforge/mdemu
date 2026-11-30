@@ -75,6 +75,10 @@ The console's ROMs were not read, and nor was a disassembly of them.
   database.
 - This software is based in part on the work of the Independent JPEG Group
   (through the `jpeg-encoder` crate, which writes screenshots).
+- **No-Intro,** <https://no-intro.org>, and **Redump,** <http://redump.org>: the names of the
+  releases in the lab's list (`apps/mdemu-lab/games.tsv`) are as in their sets, No-Intro's
+  for cartridges and Redump's for discs. The hashes are of a person's own files. Nothing else
+  of them is used.
 - **SingleStepTests' 68000 tests,** <https://github.com/SingleStepTests/m68000>, MIT, at
   `64b253116a3de04aaac4346c43680960dc9b67e5`, made with MAME's 68000. They are used
   to test the port, and are not in this repository.

@@ -132,9 +132,36 @@ pub fn read(address: u32) -> u16 {
     u16::from_be_bytes([byte(address as usize), byte(address as usize + 1)])
 }
 
+/// Which exception a processor of a Mega CD stopped with, when it is at this place and a game has no
+/// handler for it: ours is then a loop at a place of its own. The processors' tables have
+/// where these are.
+pub fn exception_at(pc: u32, sub_cpu: bool) -> Option<u8> {
+    let table = if sub_cpu { 0x1000 } else { 0 };
+    let word = |at: u32| u32::from(read(table + at));
+    // Both tables have the place of exception 12
+    let first = (word(48) << 16 | word(50)) - 2 * 12;
+    let number = pc.checked_sub(first)? / 2;
+    (pc.is_multiple_of(2) && number < 64).then_some(number as u8)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_exception_has_a_place_where_it_stops() {
+        for (sub_cpu, code) in [(false, 0), (true, 0x1000)] {
+            let places: Vec<u32> =
+                (0..0x6000).step_by(2).filter(|&pc| exception_at(pc, sub_cpu).is_some()).collect();
+            assert_eq!(places.len(), 64);
+            for (number, &pc) in places.iter().enumerate() {
+                assert_eq!(exception_at(pc, sub_cpu), Some(number as u8));
+                assert_eq!(exception_at(pc + 1, sub_cpu), None);
+                // BRA to itself
+                assert_eq!(read(code + pc), 0x60FE, "{number}");
+            }
+        }
+    }
 
     #[test]
     fn nothing_of_ours_is_where_discs_write_in_the_sub_cpus_memory() {

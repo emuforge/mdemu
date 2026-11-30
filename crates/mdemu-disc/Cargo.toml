@@ -1,0 +1,18 @@
+[package]
+name = "mdemu-disc"
+description = "Discs for mdemu: what reads them, and what tells one from another."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+log = "0.4.29"
+mdemu-core = { path = "../mdemu-core" }
