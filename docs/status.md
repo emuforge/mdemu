@@ -89,19 +89,19 @@ how:
   one goes on. No move was pressed in that run. A person then played it in the app, and said that controls,
   savestates and everything else work. It was not compared with the base. The app ran its first 1,000 frames on a hidden screen, from a `.cue` and from a
   `.chd`: it has the same id from both, and the one picture that was taken from each is the same.
-- **36 games** were run for 3,000 frames each, with one script of buttons. 27 showed more than 100 different
-  pictures, which says little by itself. Pictures of 27 games were looked at, some from an earlier run. These got into
+- **36 games** were run for 3,000 frames each, with one script of buttons. 28 showed more than 100 different
+  pictures, which says little by itself. Pictures of 28 games were looked at, some from an earlier run. These got into
   the game: Sonic CD (USA), Batman Returns, Eternal Champions, Robo Aleste, Time Gal, Cobra Command, Sol-Feace,
-  Devastator, Snatcher, Ecco the Dolphin, Mickey Mania, Dragon's Lair, Space Ace and Shining Force CD (in a run
+  Devastator, Snatcher, Ecco the Dolphin, Mickey Mania, Dragon's Lair, Earthworm Jim, Night Trap, Space Ace and Shining Force CD (in a run
   with its own script). Sonic CD (Japan) got to its first level, where it may have been paused. Sewer Shark,
   Android Assault, Wonder Dog, Yumimi Mix, Road Avenger, Heart of the Alien, Vay and Lunar: Eternal Blue
   showed intros, titles or menus. In a longer run, Keio
-  Flying Squadron got into the game and Aisle Lord showed a long intro. Both end with a black screen,
-  and why is not known.
+  Flying Squadron got into the game and Aisle Lord showed a long intro. Aisle Lord ends with a black screen,
+  and why is not known. **Keio's opening video has sound and no picture.**
   Silpheed said "READ ERROR" in its first stage, and does not in 9,000 frames now, up to
   that stage's results. **SoulStar is black after a view from its cockpit, and Popful Mail is nearly all
   black.**
-  9 games showed 100 pictures or fewer, and most of those nothing. Only Space Ace is known to have been played
+  8 games showed 100 pictures or fewer, and most of those nothing. Only Space Ace is known to have been played
   by a person who then said how it was, and the music has not been judged.
 - **Saves:** Shining Force CD said that it needs 100 free blocks, which a person found. It now starts, and in runs with
   scripts, a new game was saved, and it went on from that save after the console was off. It says that books
@@ -112,7 +112,7 @@ how:
 - **The console's side** has the start, its interrupts, and three of its calls. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 46 planted faults were found, 15 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 49 planted faults were found, 15 of them in saves, and one by another test, which looks at where our
   code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:

@@ -51,10 +51,10 @@
 //!   | $85 | D1 is the music's volume, up to $400. Its highest bit is not known |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
 //!   | $89, $96 | Stops the decoder, and forgets its sectors. How the two differ is not known |
-//!   | $8A | Sets carry when no sector waits |
-//!   | $8B | Starts to send one where the decoder's mode says. Its time and mode come back in D0, and DMA does not have them |
+//!   | $8A | Sets carry when no sector waits. Or D0 is 0: Dark Wizard goes on with any value without bits 3 and 7 that was tried, and not with two that have them |
+//!   | $8B | Takes one, and starts to send it where the decoder's mode says. Its time and mode come back in D0. DMA does not have them, and a CPU reads them first: Keio Flying Squadron and Lunar: Eternal Blue read 1,026 words themselves. Earthworm Jim calls this again for the next one, without $8D, until it has the one that it wants |
 //!   | $8C | Reads it: those four bytes to A1, and 2,048 to A0, and both go on |
-//!   | $8D | The game is done with that sector. With DMA, this waits until all of it was sent: Night Trap says so before that |
+//!   | $8D | Ends that. With DMA, this waits until all of it was sent: Night Trap says so before that |
 //!
 //! - Games call $5F16 for saves, with a number in D0. Names have 11 characters. Others do nothing:
 //!

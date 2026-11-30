@@ -19,8 +19,9 @@
         .equ    DRIVE_STATUS, 0xFF8038
         .equ    DRIVE_COMMAND, 0xFF8042
 
-        | How many sectors wait at most: the decoder's 16 KB has not quite seven
-        .equ    MOST, 5
+        | How many sectors wait at most. The decoder's 16 KB has not quite seven, and one more can be
+        | on its way to the game, and another be written
+        .equ    MOST, 4
         .equ    ENDLESS, 0xFFFFFFFF
 
         .text
@@ -94,6 +95,7 @@ start:
         bsr     read_contents
 
         | The disc's first 16 sectors, which have both programs
+load_all:
         clr.l   %d1
         moveq   #16, %d2
         bsr     read_from
@@ -105,7 +107,7 @@ load:   bsr     data_waits
         move.b  #3, CDC_MODE            | Read by the sub CPU
         bsr     start_transfer
         bsr     transfer
-        bcs     load                    | It is still there, so once more
+        bcs     load_all                | It was taken, so all of them once more
         bsr     transfer_done
         dbra    %d7, load
         bsr     stop_reading
@@ -465,6 +467,8 @@ no_more:
 find_if_empty:
         tst.w   waiting
         bne     1f
+        btst    #6, CDC_MODE            | Not while the last one is sent
+        bne     1f
         bsr     find
         bra     decoder_end
 1:      bsr     pause
@@ -491,8 +495,10 @@ from_bcd:
 
 | Carry is set when no sector waits
 data_waits:
+        bsr     find_when_empty
         tst.w   waiting
         beq     set_carry
+        moveq   #0, %d0                 | Dark Wizard goes on when some of its bits are 0
 clear_carry:
         and.b   #0xFE, %ccr
         rts
@@ -500,12 +506,35 @@ set_carry:
         or.b    #1, %ccr
         rts
 
-| Starts to send the first sector that waits where the game chose, and gives its time and mode in
-| D0. DMA has only its 2,048 bytes, and a CPU reads its time and mode before them. Carry is set
-| when there is none
+| Looks for the wanted sector again when it has to and none waits. Looking empties the decoder, so
+| not while it still sends a sector. It keeps all registers
+find_when_empty:
+        tst.w   waiting
+        bne     1f
+        btst    #6, CDC_MODE
+        beq     find_now
+1:      rts
+
+find_now:
+        movem.l %d0-%d2/%a0, -(%sp)
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        tst.w   must_find
+        beq     1f
+        bsr     find
+1:      move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d2/%a0
+        rts
+
+| Takes the first sector that waits, starts to send it where the game chose, and gives its time and
+| mode in D0. DMA has only its 2,048 bytes, and a CPU reads its time and mode before them. Carry
+| is set when there is none. A game that does not want this one calls it again for the next
 start_transfer:
         tst.w   waiting
-        beq     set_carry
+        bne     1f
+        bsr     find_now
+        bra     set_carry
+1:
         movem.l %d0-%d2/%a0, -(%sp)
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
@@ -527,6 +556,11 @@ start_transfer:
         move.b  %d1, CDC_DATA
         move.b  #0, CDC_DATA            | Go
         move.l  (%a0, %d0.w), 2(%sp)    | D0, which is kept above SR
+        subq.w  #1, waiting
+        move.w  first, %d0
+        addq.w  #1, %d0
+        and.w   #7, %d0
+        move.w  %d0, first
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
@@ -563,20 +597,11 @@ transfer_done:
         move.w  #0x2700, %sr
         move.b  #7, CDC_ADDRESS
         move.b  #0, CDC_DATA
-        tst.w   waiting
-        beq     1f
-        subq.w  #1, waiting
-        move.w  first, %d0
-        addq.w  #1, %d0
-        and.w   #7, %d0
-        move.w  %d0, first
-        tst.w   waiting
-        bne     1f
-        tst.w   must_find
-        beq     1f
-        bsr     find
-1:      move.w  (%sp)+, %sr
+        move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d2/%a0
+        tst.w   waiting
+        bne     clear_carry
+        bsr     find_now
         bra     clear_carry
 
 | ---- The table of contents ----

@@ -359,6 +359,18 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     // All of a sector comes when it says too soon that it is done with it
     assert!(prg[0x44000 / 2..][..1024] == [0x3C3C; 1024]);
     assert!(prg[0x46000 / 2..][..1024] == [0x3D3D; 1024]);
+    // It skips sector 70 without saying that it is done with it
+    assert_eq!([long(0x16320), long(0x16324), long(0x16328)], [0xFFFF, 0x0002_7101, 0x0002_7101]);
+    assert!(prg[0x48000 / 2..][..1024] == [0x4747; 1024]);
+    // Sectors from 100 on, with all of their data
+    for i in 0..12 {
+        let time = 100 + LEAD_IN + i;
+        let bcd = |n: u32| n / 10 * 16 + n % 10;
+        let header = bcd(time / 75) << 16 | bcd(time % 75) << 8 | 1;
+        let at = 0x16400 + 12 * i as usize;
+        let expected = [header, header, (100 + i) * 0x0101_0101];
+        assert_eq!([long(at), long(at + 4), long(at + 8)], expected, "{i}");
+    }
     // Looking for a place takes the drive at least 7 of its clocks, and then 6 until it plays
     let pictures = &prg[0x16300 / 2..][..4];
     assert!(pictures.iter().all(|count| (7..30).contains(count)), "{pictures:?}");

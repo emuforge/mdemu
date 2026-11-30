@@ -180,6 +180,56 @@ next:   bsr     wait
         move.w  #0x8D, %d0
         jsr     0x5F22
 
+        | It does not want the first of three sectors, and takes the next one
+        lea     three(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+        bsr     wait
+        move.l  %d0, 0x16320            | 8A gave 0
+        not.w   0x16322
+        move.b  #3, 0xFF8004
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        bsr     wait
+        move.b  #3, 0xFF8004
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x16324
+        lea     0x48000, %a0
+        lea     0x16328, %a1
+        move.w  #0x8C, %d0
+        jsr     0x5F22
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+
+        | It takes so long with each that the disc has to be stopped, also while one is sent
+        lea     hundred(%pc), %a0
+        move.w  #0x17, %d0
+        jsr     0x5F22
+        lea     0x16400, %a2
+        moveq   #12 - 1, %d7
+slow:   bsr     wait
+        move.b  #3, 0xFF8004
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, (%a2)+
+        moveq   #12 - 1, %d6
+1:      jsr     0x5F10
+        dbra    %d6, 1b
+        move.w  #0x8A, %d0              | It also asks for the next one while this one is sent
+        jsr     0x5F22
+        lea     0x4A000, %a0
+        lea     0x16330, %a1
+        move.w  #0x8C, %d0
+        jsr     0x5F22
+        move.l  0x16330, (%a2)+
+        move.l  0x4A7FC, (%a2)+
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        dbra    %d7, slow
+        move.w  #0x89, %d0
+        jsr     0x5F22
+
         | While the disc plays, it reads on from a sector near where the disc is, four times. How
         | many pictures the first one takes goes to $16300. The one that the drive reads before it
         | gets the command must not be it
@@ -521,5 +571,8 @@ sectors:
         .long   20, 2
 first:  .long   30
 two:    .long   60, 2
+three:  .long   70, 3
+hundred:
+        .long   100
 count:  .word   0
         .balign 2
