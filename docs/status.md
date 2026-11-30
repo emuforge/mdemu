@@ -115,15 +115,18 @@ how:
   got into the game and Mansion of Hidden Souls into its house. Popful Mail (USA and Japan)
   got into the game in one of 4,000, once the BIOS said that the memory for saves is formatted. Arcus, Burai, Formula One,
   Heavy Nova, Nostalgia 1907 and Black Hole Assault were black before the BIOS sent their colours, and show titles,
-  logos or other pictures now. With no buttons pressed, Lunar: The
+  logos or other pictures now. In later runs of some of the games, four of Koei's
+  (Aoki Ookami, Nobunaga, Sangokushi III and Winning Post) and 3 Ninjas Kick Back went on from a black
+  picture. Their pictures were not looked at. In all regional versions that were compared, what failed in one failed in
+  the others in the same way, but for the CD 32X versions, as the Mega CD and the 32X do not work together yet. With no buttons pressed, Lunar: The
   Silver Star shows its opening. **It has no sound there,** and why is not known.
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
   console's own memory and not in the cartridge, and parts of the drive's state are.
-- **The console's side** has the start, its interrupts, and 16 of its calls: the pads, waiting for a picture, drawing and colours. 278 of the 566 discs stop in or call the
+- **The console's side** has the start, its interrupts, and more of its calls: the pads, waiting for a picture, drawing, colours, and what the two CPUs send each other. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 91 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 98 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
   code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:

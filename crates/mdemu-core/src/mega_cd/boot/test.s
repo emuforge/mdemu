@@ -6,6 +6,7 @@
 | ---- The console's, at $FF0000 ----
 console:
         move.w  %sr, 0xFF8006           | Interrupts are on
+        move.b  #0x2A, 0xA12002         | The sub CPU cannot write below $5400, as in two games
         move.b  0xA12003, 0xFF8008      | Word RAM is in two banks, and was not given back
         move.w  #0x100, 0xA11100        | The Z80 gives its bus
         move.w  #1000, %d0
@@ -116,6 +117,27 @@ console:
         lea     registers(%pc), %a1
         jsr     0x2B0
         jsr     0x2DC
+        | The two CPUs' 16 bytes and the sub CPU's flag. Its own flag stays as it is
+        lea     0xFFFDE0, %a0
+        move.w  #0x2001, %d0
+        moveq   #8 - 1, %d1
+1:      move.w  %d0, (%a0)+
+        addq.w  #1, %d0
+        dbra    %d1, 1b
+        move.b  #0x77, 0xA1200E
+        move.b  #0x11, 0xFFFDDE
+        jsr     0x344
+        move.w  0xFFFDDE, 0xFF8680
+        move.b  0xA1200E, 0xFF8682
+        lea     0xA12010, %a0
+        lea     0xFF8600, %a1
+        moveq   #8 - 1, %d0             | What the sub CPU can see, and then what came from it
+1:      move.l  (%a0)+, (%a1)+
+        dbra    %d0, 1b
+        lea     0xFFFDF0, %a0
+        moveq   #4 - 1, %d0
+1:      move.l  (%a0)+, (%a1)+
+        dbra    %d0, 1b
         move.w  0xFFFDB6, 0xFF8010 + 8
         jsr     0x2D8
         move.w  0xFFFDB6, 0xFF8010 + 10
@@ -192,6 +214,13 @@ user:
 
 main:
         move.w  #0x2222, 0x13002
+        lea     0xFF8020, %a0           | For the console
+        move.w  #0x3001, %d0
+1:      move.w  %d0, (%a0)+
+        addq.w  #1, %d0
+        cmp.w   #0x3009, %d0
+        bne     1b
+        move.b  #0x5A, 0xFF800F
         jsr     0x5F3A
 1:      tst.w   count - sub + 0x6000
         beq     1b

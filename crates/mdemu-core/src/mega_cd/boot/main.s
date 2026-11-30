@@ -9,6 +9,7 @@
         .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
         .equ    NEW_COLOURS, 0xFFFE29   | Whether they go to the VDP
         .equ    COLOURS, 0xFFFB80       | 64 of them
+        .equ    TALK, 0xFFFDE0          | 16 bytes for the sub CPU, and 16 from it. Just before them is its flag
         .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
         .equ    LOADED, SUB_MEMORY + 0x10000
         .equ    SUB_PROGRAM, SUB_MEMORY + 0x6000
@@ -46,7 +47,7 @@
         .set    n, 0x280
         .rept   (0x400 - 0x280) / 4
         .if     n == 0x344
-        bra.w   tell_sub
+        bra.w   exchange
         .elseif n == 0x360              | Not with "or" above, as that is where a comment starts
         bra.w   tell_sub
         .elseif n == 0x368
@@ -320,6 +321,22 @@ set_registers:
         bra     1b
 2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
         rts
+
+| The game's 16 bytes go to the sub CPU. Its 16 bytes and its flag come back, and then it gets level
+| 2. Which of these is first is a guess. Games set their own flag themselves
+exchange:
+        movem.l %d0/%a0-%a1, -(%sp)
+        lea     TALK, %a0
+        lea     0xA12010, %a1
+        moveq   #8 - 1, %d0
+1:      move.w  (%a0)+, (%a1)+
+        dbra    %d0, 1b
+        moveq   #8 - 1, %d0             | Both go on: to $FFFDF0, from $A12020
+1:      move.w  (%a1)+, (%a0)+
+        dbra    %d0, 1b
+        move.b  0xA1200F, TALK - 1
+        movem.l (%sp)+, %d0/%a0-%a1
+        bra.w   tell_sub
 
 | The 64 colours go to the VDP when the game wants that, once
 send_colours:

@@ -11,6 +11,9 @@
 //!   addresses, and Space Ace runs from them. Nothing else is from there. When there is something
 //!   between the two programs, it goes to $FF0000's too: of 250 discs, four have that, and all four
 //!   ran into empty memory without it.
+//! - Our sub CPU's variables are from $5400 on, below its stack. Games can lock the start of its
+//!   memory with $A12002: 3 Ninjas Kick Back up to $3E00, and The Secret of Monkey Island up to
+//!   $5400. When ours were at $208C, the drive's state was never new again in 3 Ninjas.
 //! - The sub CPU's program has a table of its entries, and $18 of the program says where it is. Each
 //!   word counts from the table's start, and 0 ends it. The first entry comes back, and the second is
 //!   the game. The third is called for level 2. What the fourth is for is not known.
@@ -41,6 +44,7 @@
 //!   | $2D0, $2D4 | Sends D2 words from D1 to D0's place with DMA, and the second one from word RAM. Games have the sizes of all of CRAM and VSRAM |
 //!   | $2D8, $2DC | The picture is shown, or not. Keio Flying Squadron sends data between them |
 //!   | $2E8 | When $FFFE29 is not 0, sends the 64 colours at $FFFB80 to the VDP, and makes it 0. Games that call it had graphics and no colour at all. Eight of them have colours at $FFFB80, and Burai at $FFFBC0. These nine write 1 to $FFFE29, and Arcus and Burai wait for it to be 0. Whether it does more is not known |
+//!   | $344 | Sends level 2, as $360 does. Before that, the 16 bytes at $FFFDE0 go to the sub CPU ($A12010), and its 16 ($A12020) come to $FFFDF0, with its flag ($A1200F) at $FFFDDF. All 16 games of 250 that call it read $FFFDF4 to $FFFDF7, and write only 0 there. Four Koei games went on with this, and in an experiment without the flag nine games crashed. Games write their own flag ($A1200E) themselves, and Formula One and Sing!! lost what they had when this call did. What comes first is a guess |
 //!   | $308 | Waits until $FFFE26 is 0, and sets it before. 26 games call it up to 2,125 times a picture when it does nothing, and all 28 that call it read $FFFE26, mostly to clear it. That it sets it to 1 is a guess |
 //!
 //!   The others from $280 on do nothing, but for these three. $368 makes A1

@@ -1392,6 +1392,7 @@ delete_file:
         bra     write_free
 
         .balign 4
+        .struct 0x5400
 variables:
 running:        .space  2               | Whether the game's first entry came back
 picture_came:   .space  2
@@ -1423,4 +1424,5 @@ header_bytes:   .space  4 * 16
 blocks:         .space  8 * 8           | The time and mode of each, and where it is
 contents:       .space  4 * 101         | Where each track starts, and then the disc's end
 variables_end:
+        .text
         .balign 4

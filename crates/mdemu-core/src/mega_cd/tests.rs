@@ -323,6 +323,11 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     // Two rows of three tiles, with 64 tiles from one to the next
     assert_eq!(part(console, 4)[..4], [0x1001, 0x1002, 0x1003, 0]);
     assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
+    // $344: 8 words each way, and the sub CPU's flag. The console's own flag is not changed
+    let words =
+        |at: usize, first: u16| (0..8).all(|n| ram(console, at + 2 * n) == first + n as u16);
+    assert!(words(0xFF8600, 0x2001) && words(0xFF8610, 0x3001) && words(0xFF8620, 0x3001));
+    assert_eq!([ram(console, 0xFF8680), ram(console, 0xFF8682) >> 8], [0x115A, 0x77]);
     // The colours: none are there when it is not wanted, then all 64, and then it is not wanted
     let colours = |console: &MegaDrive, n: usize| -> Vec<u16> {
         (0..64).map(|i| ram(console, 0xFF8400 + 128 * n + 2 * i)).collect()
