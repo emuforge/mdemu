@@ -13,7 +13,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-forge-state = { git = "https://github.com/emuforge/forge", rev = "9ba87b15417557f1404fcf7f1a9d0de01c589999" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "cfc64c44e8755bb9b44b51519ecc87343840e875" }
 md-bits = { path = "../md-bits" }
 md-m68000 = { path = "../md-m68000" }
 md-sh2 = { path = "../md-sh2" }

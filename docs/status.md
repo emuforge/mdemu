@@ -7,7 +7,7 @@ replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that 
 The Mega CD's hardware is there, and our own replacement for its BIOS is started. With it,
 all of 36 games that were run start, some get into their intros or the game, and others stop
 before they show anything. The app opens discs
-(a `.cue` with its files, or a `.chd`). A person played Space Ace, and said that controls, savestates and everything else work.
+(a `.cue` with its files, a `.chd`, or a `.zip` with one of them). A person played Space Ace, and said that controls, savestates and everything else work.
 
 ## What is ported
 
