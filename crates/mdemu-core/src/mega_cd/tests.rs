@@ -323,6 +323,23 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     // Two rows of three tiles, with 64 tiles from one to the next
     assert_eq!(part(console, 4)[..4], [0x1001, 0x1002, 0x1003, 0]);
     assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
+    // The colours: none are there when it is not wanted, then all 64, and then it is not wanted
+    let colours = |console: &MegaDrive, n: usize| -> Vec<u16> {
+        (0..64).map(|i| ram(console, 0xFF8400 + 128 * n + 2 * i)).collect()
+    };
+    let mut colour = 0;
+    let expected: Vec<u16> = std::iter::repeat_with(|| {
+        colour = (colour + 0x22) & 0xEEE;
+        colour
+    })
+    .take(64)
+    .collect();
+    assert_ne!(colours(console, 0), expected);
+    assert_eq!(colours(console, 1), expected);
+    assert_eq!(ram(console, 0xFF801E) >> 8, 0);
+    // A step of 4 is still there after that
+    assert_eq!([0, 2, 4].map(|n| ram(console, 0xFF8500 + n)), [0x1111, 0, 0x2222]);
+    assert!((0..64).all(|n| ram(console, 0xFF8524 + 2 * n) == expected[n]));
     // The copy of the registers: two that were set, and the picture off and on
     let copy = [0xFFFDB4 + 2 * 10, 0xFFFDB4 + 2 * 13, 0xFF8018, 0xFF801A];
     assert_eq!(copy.map(|at| ram(console, at)), [0x8A5A, 0x8D3E, 0x8124, 0x8164]);

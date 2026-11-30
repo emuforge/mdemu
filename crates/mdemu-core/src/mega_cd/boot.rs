@@ -40,6 +40,7 @@
 //!   | $2C4 | Draws D1 + 1 by D2 + 1 tiles from A1. That rows are as far from each other as the planes are wide is a guess |
 //!   | $2D0, $2D4 | Sends D2 words from D1 to D0's place with DMA, and the second one from word RAM. Games have the sizes of all of CRAM and VSRAM |
 //!   | $2D8, $2DC | The picture is shown, or not. Keio Flying Squadron sends data between them |
+//!   | $2E8 | When $FFFE29 is not 0, sends the 64 colours at $FFFB80 to the VDP, and makes it 0. Games that call it had graphics and no colour at all. Eight of them have colours at $FFFB80, and Burai at $FFFBC0. These nine write 1 to $FFFE29, and Arcus and Burai wait for it to be 0. Whether it does more is not known |
 //!   | $308 | Waits until $FFFE26 is 0, and sets it before. 26 games call it up to 2,125 times a picture when it does nothing, and all 28 that call it read $FFFE26, mostly to clear it. That it sets it to 1 is a guess |
 //!
 //!   The others from $280 on do nothing, but for these three. $368 makes A1

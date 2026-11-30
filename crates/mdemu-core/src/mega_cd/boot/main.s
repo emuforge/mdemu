@@ -7,6 +7,8 @@
         .equ    VDP_COPY, 0xFFFDB4      | The VDP's 19 registers, as words that set them
         .equ    PADS, 0xFFFE20          | For each of two, what is held and what was just pressed
         .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
+        .equ    NEW_COLOURS, 0xFFFE29   | Whether they go to the VDP
+        .equ    COLOURS, 0xFFFB80       | 64 of them
         .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
         .equ    LOADED, SUB_MEMORY + 0x10000
         .equ    SUB_PROGRAM, SUB_MEMORY + 0x6000
@@ -69,6 +71,8 @@
         bra.w   display_on
         .elseif n == 0x2DC
         bra.w   display_off
+        .elseif n == 0x2E8
+        bra.w   send_colours
         .elseif n == 0x2D0
         bra.w   dma
         .elseif n == 0x2D4
@@ -316,6 +320,23 @@ set_registers:
         bra     1b
 2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
         rts
+
+| The 64 colours go to the VDP when the game wants that, once
+send_colours:
+        tst.b   NEW_COLOURS
+        beq     1f
+        clr.b   NEW_COLOURS
+        movem.l %d0/%a0-%a1, -(%sp)
+        lea     COLOURS, %a0
+        lea     VDP_DATA, %a1
+        move.w  #0x8F02, VDP_CONTROL
+        move.l  #0xC0000000, VDP_CONTROL
+        moveq   #32 - 1, %d0
+2:      move.l  (%a0)+, (%a1)
+        dbra    %d0, 2b
+        move.w  VDP_COPY + 2 * 15, VDP_CONTROL
+        movem.l (%sp)+, %d0/%a0-%a1
+1:      rts
 
 | The picture is shown, or not
 display_on:

@@ -85,6 +85,34 @@ console:
         bsr     read_back
         move.l  #0x00800003, %d3
         bsr     read_back
+        | 64 colours are sent only when it is wanted, and once. What the VDP has then goes to $FF8400
+        lea     0xFFFB80, %a0
+        moveq   #0x22, %d0
+        moveq   #64 - 1, %d1
+1:      move.w  %d0, (%a0)+
+        add.w   #0x22, %d0
+        and.w   #0xEEE, %d0
+        dbra    %d1, 1b
+        clr.b   0xFFFE29
+        jsr     0x2E8
+        lea     0xFF8400, %a2
+        bsr     colours
+        move.b  #1, 0xFFFE29
+        jsr     0x2E8
+        move.b  0xFFFE29, 0xFF801E
+        bsr     colours
+        lea     by_four(%pc), %a1       | The game's step stays, which is 4 here
+        jsr     0x2B0
+        move.b  #1, 0xFFFE29
+        jsr     0x2E8
+        move.l  #0x78000001, 0xC00004
+        move.w  #0x1111, 0xC00000
+        move.w  #0x2222, 0xC00000
+        lea     by_two(%pc), %a1
+        jsr     0x2B0
+        move.l  #0x38000001, %d3
+        bsr     read_back
+        bsr     colours
         lea     registers(%pc), %a1
         jsr     0x2B0
         jsr     0x2DC
@@ -105,6 +133,19 @@ read_back:
         dbra    %d3, 1b
         rts
 
+| The VDP's 64 colours go on at A2
+colours:
+        move.l  #0x00000020, 0xC00004
+        moveq   #64 - 1, %d0
+1:      move.w  0xC00000, %d1
+        and.w   #0xEEE, %d1
+        move.w  %d1, (%a2)+
+        dbra    %d0, 1b
+        rts
+
+by_four:
+        .word   0x8F04, 0
+by_two: .word   0x8F02, 0
 registers:
         .word   0x8A5A, 0x8D3E, 0
 
