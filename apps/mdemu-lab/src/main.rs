@@ -6,7 +6,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use forge_app::files;
-use forge_sweep::{Buttons, Lab, Machine, Picture};
+use forge_sweep::{Buttons, Lab, Machine, NotStarted, Picture};
 use mdemu_core::{MegaDrive, Pad, Settings, Stopped};
 use mdemu_disc::{Disc, disc_data};
 
@@ -23,34 +23,34 @@ static LAB: Lab = Lab {
     start,
 };
 
-/// A disc, if the file is one, or is a ZIP with one.
-fn disc(path: &Path) -> Option<Result<Disc, String>> {
+/// Whether the file is a disc, or a ZIP with one.
+fn is_disc(path: &Path) -> bool {
     let end = path.extension().unwrap_or_default();
-    let is_disc = ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind));
-    (is_disc || forge_disc::Disc::is_in_zip(path)).then(|| forge_disc::Disc::open(path).map(Disc))
+    ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
+        || forge_disc::Disc::is_in_zip(path)
 }
 
 fn identify(path: &Path) -> Result<String, String> {
-    let data = match disc(path) {
-        Some(disc) => disc_data(&mut disc?),
-        None => mdemu_core::cartridge_data(&files::read_game(path, CARTRIDGES)?),
+    let data = if is_disc(path) {
+        // Its tracks and its first sectors are enough, and a ZIP is not read through for them
+        disc_data(&mut Disc(forge_disc::Disc::open_start(path)?))
+    } else {
+        mdemu_core::cartridge_data(&files::read_game(path, CARTRIDGES)?)
     };
     Ok(files::game_id(&data))
 }
 
-fn start(path: &Path) -> Result<Box<dyn Machine>, String> {
+fn start(path: &Path) -> Result<Box<dyn Machine>, NotStarted> {
     let settings = Settings::default();
-    let console = match disc(path) {
-        Some(disc) => {
-            let disc = disc.map_err(|_| "the disc cannot be read")?;
-            MegaDrive::load_disc(Box::new(disc), None, &settings)
-        }
-        None => {
-            let game = files::read_game(path, CARTRIDGES).map_err(|_| "the file cannot be read")?;
-            MegaDrive::load(&game, None, &settings)
-        }
+    let console = if is_disc(path) {
+        // This reads all of it, and finds damage
+        let disc = forge_disc::Disc::open(path).map_err(|_| NotStarted::File)?;
+        MegaDrive::load_disc(Box::new(Disc(disc)), None, &settings)
+    } else {
+        let game = files::read_game(path, CARTRIDGES).map_err(|_| NotStarted::File)?;
+        MegaDrive::load(&game, None, &settings)
     };
-    Ok(Box::new(Console(console.map_err(|e| e.to_string())?)))
+    Ok(Box::new(Console(console.map_err(|e| NotStarted::Game(e.to_string()))?)))
 }
 
 struct Console(MegaDrive);
