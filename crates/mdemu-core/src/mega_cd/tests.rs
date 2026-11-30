@@ -592,6 +592,11 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     until(&mut console, 0x14008, 0x6666);
     let prg = console.prg_ram().unwrap();
     assert_eq!([prg[0x7000 + 0x3000], prg[0x7000 + 0x3001]], [0x0044, 0x0002]);
+    // It looked for a place at once each time. It was paused at 0:44:00 and at sector 20 (0:02:20)
+    assert_eq!([prg[0x1401A / 2], prg[0x1401C / 2]], [0x0808, 0x0808]);
+    assert_eq!(prg[0x1401E / 2] >> 8, 0);
+    let places = [0x140C0, 0x140C4].map(|at| [prg[at / 2], prg[at / 2 + 1] >> 8]);
+    assert_eq!(places, [[0x0044, 0x00], [0x0002, 0x20]]);
     assert_eq!([prg[0x14004 / 2], prg[0x14006 / 2] >> 8], [0x00FF, 0xFF]);
     assert_eq!(prg[0x14016 / 2] >> 8, 0xFF);
     assert_eq!(prg[0x14006 / 2] & 0xFF, 0x20);

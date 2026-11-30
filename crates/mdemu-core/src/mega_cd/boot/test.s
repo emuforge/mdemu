@@ -632,6 +632,41 @@ near:   lea     first(%pc), %a0
         and.b   #0xF0, %d2
         bne     1b
 
+        | Each of these says at once that the drive looks for a place. After the first two, it is
+        | paused there, and where that is goes to $140C0
+        lea     0x140C0, %a1
+        lea     second(%pc), %a0
+        move.w  #0x19, %d0
+        jsr     0x5F22
+        bsr     state
+        move.b  %d2, 0x1401A
+        move.w  #2000 - 1, %d6          | It still does so for some of the drive's clocks
+        sf      0x1401E
+1:      bsr     state
+        cmp.b   #8, %d2
+        beq     2f
+        st      0x1401E
+2:      dbra    %d6, 1b
+        bsr     keep_place
+        move.w  #0x04, %d0              | And then it plays
+        jsr     0x5F22
+        moveq   #1, %d1
+        bsr     until
+        lea     sectors(%pc), %a0
+        move.w  #0x18, %d0
+        jsr     0x5F22
+        bsr     state
+        move.b  %d2, 0x1401B
+        bsr     keep_place
+        lea     sectors(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+        bsr     state
+        move.b  %d2, 0x1401C
+        bsr     wait
+        move.w  #0x96, %d0
+        jsr     0x5F22
+
         | Where track 2 is, and that there is no track 4
         moveq   #2, %d1
         move.w  #0x83, %d0
@@ -654,6 +689,8 @@ near:   lea     first(%pc), %a0
         lea     second(%pc), %a0
         move.w  #0x12, %d0
         jsr     0x5F22
+        bsr     state
+        move.b  %d2, 0x1401D
         moveq   #1, %d1
         bsr     until
         moveq   #5, %d1
@@ -719,6 +756,17 @@ near:   lea     first(%pc), %a0
         bsr     keep_block
         move.w  #0xBBBB, 0x14018
 stop:   bra     stop
+
+| When the drive is paused, and its place had time to come, that goes on at A1
+keep_place:
+        moveq   #5, %d1
+        bsr     until
+        moveq   #10 - 1, %d6
+1:      jsr     0x5F10
+        dbra    %d6, 1b
+        bsr     state
+        move.l  8(%a0), (%a1)+
+        rts
 
 | All that $81 gives goes on at A1
 keep_block:

@@ -202,7 +202,11 @@ drive:
         beq     1f
         subq.w  #1, contents_wait
         moveq   #0x20, %d0              | It reads the table of contents
-1:      move.b  %d0, status_block
+1:      tst.w   seeking
+        beq     5f
+        subq.w  #1, seeking
+        moveq   #8, %d0
+5:      move.b  %d0, status_block
         bsr     keep_time
         bsr     fade
         bsr     watch_track
@@ -244,6 +248,12 @@ questions:
         .byte   2, 0, 0, 2, 0, 0, 0, 0, 0, 0xB
 no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
+
+| Games get that the drive looks for a place, until it has its command and then says it itself
+says_seeking:
+        move.w  #3, seeking
+        move.b  #8, status_block
+        rts
 
 | What games get of where the drive is: on the disc from 8 on, and in the track from 12 on. Which
 | is where is a guess. It changes D0, D1 and A0 to A1
@@ -421,6 +431,7 @@ find:
         bset    #5, INTERRUPTS          | Games can have turned level 5 off
         move.w  #3, quiet
         move.w  #1, reading
+        bsr     says_seeking
         moveq   #3, %d0                 | Play from there
         move.l  wanted, %d1
         bra     send
@@ -790,6 +801,10 @@ call:
         beq     command_is_waiting
         cmp.w   #0x81, %d0
         beq     call_status
+        cmp.w   #0x18, %d0
+        beq     call_seek_sector
+        cmp.w   #0x19, %d0
+        beq     call_seek_track
         cmp.w   #0x17, %d0
         beq     call_read_on
         cmp.w   #0x20, %d0
@@ -853,6 +868,7 @@ play:
         moveq   #0, %d3
         moveq   #4, %d0
 1:      move.w  %d3, track_mode
+        bsr     says_seeking
         bsr     send
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d3/%a0
@@ -997,6 +1013,22 @@ call_status:
 
 call_stop:
         bsr     stop_reading
+        bra     clear_carry
+
+| A0 has a sector, and the drive goes there and is paused
+call_seek_sector:
+        movem.l %d0-%d2/%a0, -(%sp)
+        bsr     stop_reading
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        clr.w   track_mode
+        move.l  (%a0), %d1
+        add.l   #150, %d1
+        moveq   #4, %d0
+        bsr     says_seeking
+        bsr     send
+        move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
 
 | A0 has the first sector
@@ -1406,6 +1438,7 @@ track:          .space  2               | The one that plays
 track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
 track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
+seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last
 master:         .space  2
 volume:         .space  4               | Each of these is a word, and a part of one below it

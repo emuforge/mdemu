@@ -119,7 +119,8 @@ how:
   Heavy Nova, Nostalgia 1907 and Black Hole Assault were black before the BIOS sent their colours, and show titles,
   logos or other pictures now. In later runs of some of the games, four of Koei's
   (Aoki Ookami, Nobunaga, Sangokushi III and Winning Post) and 3 Ninjas Kick Back went on from a black
-  picture, and so did Dynamic Country Club and Egawa Suguru no Super League CD. Pictures of these seven games were looked at: they
+  picture, and so did Dynamic Country Club and Egawa Suguru no Super League CD. Arcus now goes on to its opening with music, and Fresh
+  Cleaner to its title. Pictures of these nine games were looked at: they
   show openings, menus and players to choose from. A red block in one of Koei's logos may be wrong. In all regional versions that were compared, what failed in one failed in
   the others in the same way, but for the CD 32X versions, which the next point is about. With no buttons pressed, Lunar: The
   Silver Star shows its opening. **It has no sound there,** and why is not known.
@@ -134,7 +135,7 @@ how:
 - **The console's side** has the start, its interrupts, and more of its calls: the pads, waiting for a picture, drawing, colours, and what the two CPUs send each other. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 110 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 120 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
   code is.
 
 Where the Mega CD's hardware is not as in the base, or not done:
