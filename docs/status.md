@@ -106,6 +106,11 @@ how:
 - **Saves:** Shining Force CD said that it needs 100 free blocks, which a person found. It now starts, and in runs with
   scripts, a new game was saved, and it went on from that save after the console was off. It says that books
   are missing before its menu, and why is not known. Saves from other emulators and consoles cannot be used.
+- **250 games,** one version of each title in a set, without demos, prototypes and unlicensed discs, were run
+  for 2,000 frames each with the same buttons. All of them start. 137 show more than 100 different
+  pictures, 37 show 11 to 100, 67 show 10 or fewer, and 9 stop with an exception. Except for those that are
+  named above, their pictures were not looked at. Games that stop early often ask for more of the
+  drive's state than its first byte, or use calls of the console's that do nothing yet.
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
   console's own memory and not in the cartridge, and only the first byte of the drive's state is.
