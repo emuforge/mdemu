@@ -83,6 +83,24 @@ start:
 1:      move.l  %d0, (%a0)+
         dbra    %d1, 1b
 
+        | The Z80 runs a loop, as games wait for its bus, and do not let go of its reset
+        move.w  #0x100, 0xA11100
+        move.w  #0x100, 0xA11200
+1:      btst    #0, 0xA11100
+        bne     1b
+        move.b  #0xF3, 0xA00000         | di
+        move.b  #0x18, 0xA00001         | jr to itself
+        move.b  #0xFE, 0xA00002
+        move.w  #0, 0xA11200
+        moveq   #30, %d1
+1:      dbra    %d1, 1b
+        move.w  #0x100, 0xA11200
+        move.w  #0, 0xA11100
+        move.b  #0x9F, 0xC00011         | No sound from the PSG
+        move.b  #0xBF, 0xC00011
+        move.b  #0xDF, 0xC00011
+        move.b  #0xFF, 0xC00011
+
         | The jumps: errors stop, and interrupts do what they do here
         lea     JUMPS, %a0
         moveq   #32 - 1, %d1
@@ -91,6 +109,7 @@ start:
         dbra    %d1, 1b
         move.l  #picture, JUMPS + 0x06 + 2
         move.l  #nothing, JUMPS + 0xA8 + 2
+        move.l  #nothing, JUMPS + 0xAE + 2 | Games call these two
         move.w  #0xFD0C, LINE_VECTOR
 
         | The sub CPU's code, while it is held
@@ -151,6 +170,7 @@ start:
 1:      move.w  (%a2)+, (%a1)+
         dbra    %d1, 1b
 
+        move.b  #2, MEMORY_MODE + 1     | The sub CPU has word RAM first: games wait until it gives it
         move.b  #1, MAIN_FLAG
         move.b  #1, CONTROL_SUB
 1:      tst.b   SUB_FLAG                | It has its entries
@@ -172,6 +192,7 @@ start:
         move.l  %d0, %a4
         move.l  %d0, %a5
         move.l  %d0, %a6
+        move.w  #0x2000, %sr            | Some games wait for an interrupt and do not let them in
         jmp     PROGRAM
 
 stop:   bra     stop

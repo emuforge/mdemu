@@ -248,10 +248,16 @@ struct Programs;
 
 impl Disc for Programs {
     fn tracks(&self) -> Vec<DiscTrack> {
-        vec![track(1, false, [0, 0, 3000])]
+        let second = track(2, true, [3000, 3150, 3450]);
+        vec![track(1, false, [0, 0, 3000]), second, track(3, true, [3450, 3600, 4000])]
     }
 
     fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        if sector >= 3000 {
+            // The same sample in all of track 2, and nothing before and after it
+            bytes.fill(if (3150..3450).contains(&sector) { 0x20 } else { 0 });
+            return true;
+        }
         static PROGRAMS: &[u8] = include_bytes!("boot/test.bin");
         let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
         let time = sector + LEAD_IN;
@@ -273,15 +279,17 @@ impl Disc for Programs {
 #[test]
 fn our_code_starts_a_disc_and_does_what_games_call() {
     let mut console = MegaDrive::load_disc(Box::new(Programs), None, &Settings::default()).unwrap();
-    for _ in 0..600 {
+    for _ in 0..700 {
         console.run_frame([Pad::default(); 2]);
     }
 
     // The console's program
     let ram = console.ram();
     assert_eq!([ram[0x4000], ram[0x4001]], [0x40, 0x1234]);
+    assert_eq!(ram[0x4003] & 0x700, 0);
+    assert_eq!(ram[0x4004] & 0x03FF, 0x02FF);
     // Its picture interrupt went on to ours, which told the sub CPU
-    assert!((300..600).contains(&ram[0x4002]));
+    assert!((300..700).contains(&ram[0x4002]));
 
     let prg = console.prg_ram().unwrap();
     let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
@@ -307,6 +315,32 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
         let at = 0x12000 + 8 * i as usize;
         assert_eq!([long(at), long(at + 4)], [expected, (30 + i) * 0x0101_0101], "{i}");
     }
+
+    // Track 2 starts at 0:44:00, with sound. Track 1 has data, and there is no track 4
+    let mut loudest = 0;
+    let mut until = |console: &mut MegaDrive, place: usize, mark: u16| {
+        for _ in 0..3000 {
+            console.run_frame([Pad::default(); 2]);
+            let loud = console.sound().iter().map(|sample| sample.unsigned_abs()).max();
+            loudest = loud.unwrap_or(0);
+            if console.prg_ram().unwrap()[place / 2] == mark {
+                return loudest;
+            }
+        }
+        panic!("{mark:X} did not come");
+    };
+    until(&mut console, 0x14008, 0x6666);
+    let prg = console.prg_ram().unwrap();
+    assert_eq!([prg[0x7000 + 0x3000], prg[0x7000 + 0x3001]], [0x0044, 0x0002]);
+    assert_eq!([prg[0x14004 / 2], prg[0x14006 / 2] >> 8], [0x00FF, 0xFF]);
+    assert_eq!(prg[0x14006 / 2] & 0xFF, 0x20);
+    // It is played again and again, at full volume, and then more quietly
+    let full = until(&mut console, 0x1400A, 0x7777);
+    let half = until(&mut console, 0x1400C, 0x8888);
+    let eighth = until(&mut console, 0x1400E, 0x9999);
+    let near = |value: u16, expected: u16| value.abs_diff(expected) < 40;
+    assert!(full > 3000, "{full}");
+    assert!(near(half, full / 2) && near(eighth, full / 8), "{full} {half} {eighth}");
 }
 
 #[test]

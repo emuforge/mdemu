@@ -2,8 +2,8 @@
 //! console's BIOS. It is in `boot/main.s` (for the console) and `boot/sub.s` (for the sub CPU).
 //! `tools/boot.sh` assembles both to `boot/boot.bin`, and has to be run after each change.
 //!
-//! It rests on what 566 discs have outside their security code, and on what Space Ace (USA) does
-//! when it runs with it. What it uses of the hardware is as the port of the base has it:
+//! It rests on what 566 discs have outside their security code, and on what games do when they
+//! run with it: Space Ace (USA) first, and then 35 others. What it uses of the hardware is as the port of the base has it:
 //!
 //! - A disc's header says at $30 where the console's program is and how long, and at $40 the same
 //!   for the sub CPU's. What is from $200 of the disc to the end of the first goes to $FF0000, and
@@ -19,16 +19,30 @@
 //!   back. $FFFDA8 is called at each picture, and that is a guess.
 //! - The console's level 6 is on when a game starts, and sends level 2 to the sub CPU. Space Ace
 //!   does not send it at first, and waits for it while it loads. The three ports' TH pins are outputs,
-//!   as it reads the pad and does not set them up.
+//!   as it reads the pad and does not set them up. SR lets interrupts in (Sonic CD waits for them), the
+//!   Z80 runs (six of the games wait for its bus, and do not end its reset), and the sub CPU has
+//!   word RAM (Lunar: The Silver Star and Silpheed wait until it gives it to the console).
+//! - Games also call $FFFDA8 (Android Assault) and $FFFDAE (Popful Mail, Shining Force CD) as
+//!   subroutines, so both end with RTS.
+//! - The security code of Japanese discs writes to the sub CPU's memory at $528. Nothing of ours is
+//!   there, and what it is for is not known.
+//! - Each read turns level 5 on again, as SoulStar and Radical Rex have it off.
 //! - Games call $5F22 with a number in D0. These are known, and others do nothing and clear carry:
 //!
 //!   | D0 | What it does |
 //!   |---|---|
-//!   | $03, $04 | The drive pauses, and goes on |
+//!   | $02, $08 | What plays or is read ends, and the drive pauses. Lunar: Eternal Blue waits for that after $08, and $02 is a guess |
+//!   | $03, $04 | The drive pauses, and goes on. Music still ends as it would |
+//!   | $10 | Reads the table of contents. Ours is read before the game starts, and this says for 12 of the drive's clocks that it is being read |
+//!   | $11, $12, $13 | Plays the track that A0 points to. That $12 stops at its end, $13 plays it again, and $11 plays on is a guess, from which tracks games choose and how often |
+//!   | $15 | Goes to that track, and pauses. Heart of the Alien waits for that and then plays it with $11 |
 //!   | $17 | Reads on from the sector that A0 points to |
 //!   | $20 | The same, for as many sectors as the next long says |
 //!   | $80 | Sets carry while the drive does not have the last command |
-//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays and 5 is paused. What comes after that byte, and its other values, are not known |
+//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. What comes after that byte is not known |
+//!   | $83 | Where the track in D1 starts, and whether it has data. Carry is set when there is none: Ecco asks for one after another until it finds no more. **How the rest comes back, in D0 and D1, is a guess** |
+//!   | $85 | D1 is the music's volume, up to $400. Its highest bit is not known |
+//!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
 //!   | $89, $96 | Stops the decoder, and forgets its sectors. How the two differ is not known |
 //!   | $8A | Sets carry when no sector waits |
 //!   | $8B | Starts to send one where the decoder's mode says. Its time and mode come back in D0, and DMA does not have them |

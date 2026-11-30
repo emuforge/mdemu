@@ -29,8 +29,10 @@
         .irp    n, 0x5F40, 0x5F40, 0x5F46, 0x5F4C, 0x5F52, 0x5F58, 0x5F5E, 0x5F64, 0x5F6A, 0x5F70
         .long   \n                      | Vectors 2 to 11
         .endr
+        .set    n, 12
         .rept   13
-        .long   stop                    | 12 to 24
+        .long   stops + 2 * n           | 12 to 24
+        .set    n, n + 1
         .endr
         .long   0x5F76, 0x5F7C, 0x5F82, 0x5F88, 0x5F8E, 0x5F94, 0x5F9A
         .irp    n, 0x5FA0, 0x5FA6, 0x5FAC, 0x5FB2, 0x5FB8, 0x5FBE, 0x5FC4, 0x5FCA
@@ -39,10 +41,14 @@
         .irp    n, 0x5FD0, 0x5FD6, 0x5FDC, 0x5FE2, 0x5FE8, 0x5FEE, 0x5FF4, 0x5FFA
         .long   \n                      | TRAP 8 to 15
         .endr
+        .set    n, 48
         .rept   16
-        .long   stop                    | 48 to 63
+        .long   stops + 2 * n           | 48 to 63
+        .set    n, n + 1
         .endr
 
+        | Discs write below this: the security code of Japanese ones does, at $528
+        .org    0x1000
 start:
         move.w  #0x2700, %sr
         move.b  #0, INTERRUPTS
@@ -64,7 +70,9 @@ start:
         move.l  #nothing, 0x5F3C
         lea     0x5F42, %a0             | Errors
         moveq   #9 - 1, %d0
-1:      move.l  #stop, (%a0)
+        move.l  #stops + 2 * 3, %d1
+1:      move.l  %d1, (%a0)
+        addq.l  #2, %d1
         addq.l  #6, %a0
         dbra    %d0, 1b
         move.l  #picture, 0x5F7E        | Level 2
@@ -76,10 +84,14 @@ start:
 1:      clr.w   (%a0)+
         dbra    %d0, 1b
 
-        move.w  #0x4000, FADER          | Full volume: 1024 in bits 4 to 14
+        move.w  #0x400, FADER           | Full volume, as the hardware's port takes it
+        move.l  #0x4000000, volume
+        move.l  #0x4000000, volume_to
         move.b  #4, DRIVE_CONTROL       | The drive's clock
         move.b  #0x34, INTERRUPTS       | Levels 2, 4 and 5
         move.w  #0x2000, %sr
+
+        bsr     read_contents
 
         | The disc's first 16 sectors, which have both programs
         clr.l   %d1
@@ -146,7 +158,10 @@ entries_end:
 1:      jsr     0x5F2E
         bra     1b
 
-stop:   bra     stop
+| Each exception that is not handled stops at its own place, which says which one it was
+stops:  .rept   64
+        bra.s   .
+        .endr
 
 return_from_exception:
         rte
@@ -169,7 +184,7 @@ wait_for_picture:
 
 | ---- Level 4, 75 times a second: the drive's status, and a command ----
 drive:
-        movem.l %d0/%a0-%a1, -(%sp)
+        movem.l %d0-%d3/%a0-%a1, -(%sp)
         lea     DRIVE_STATUS, %a0
         lea     status, %a1
         move.l  (%a0)+, (%a1)+
@@ -177,25 +192,100 @@ drive:
         move.w  (%a0)+, (%a1)+
         moveq   #0, %d0                 | What games get: 0 is stopped, 1 plays, 5 is paused
         move.b  status, %d0
-        move.b  games_status(%pc, %d0.w), status_block
+        move.b  games_status(%pc, %d0.w), %d0
+        tst.w   contents_wait
+        beq     1f
+        subq.w  #1, contents_wait
+        moveq   #0x20, %d0              | It reads the table of contents
+1:      move.b  %d0, status_block
+        bsr     fade
+        bsr     watch_track
         lea     DRIVE_COMMAND, %a0
         lea     no_command(%pc), %a1
         tst.w   command_waits
+        bne     2f
+        tst.w   track_mode
         beq     1f
-        clr.w   command_waits
+        lea     ask_track(%pc), %a1     | Which track it is on, while that says when to stop
+        bra     1f
+2:      clr.w   command_waits
         lea     command, %a1
 1:      move.w  (%a1)+, (%a0)+
         move.w  (%a1)+, (%a0)+
         move.w  (%a1)+, (%a0)+
         move.w  (%a1)+, (%a0)+
         move.w  (%a1)+, (%a0)+          | The last one sends it
-        movem.l (%sp)+, %d0/%a0-%a1
+        movem.l (%sp)+, %d0-%d3/%a0-%a1
         rte
 
+| 8 is seeking. What the others are is not known
 games_status:
-        .byte   0, 1, 2, 2, 5, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2
+        .byte   0, 1, 8, 3, 5, 2, 2, 2, 2, 2, 8, 2, 2, 2, 2, 2
+ask_track:
+        .byte   2, 0, 0, 2, 0, 0, 0, 0, 0, 0xB
 no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
+
+| The volume goes to where the game wants it, by as much as it wants each time. It changes D0
+| to D2
+fade:
+        move.l  volume, %d0
+        move.l  volume_to, %d1
+        cmp.l   %d1, %d0
+        beq     2f
+        bcc     1f
+        add.l   volume_step, %d0        | Up
+        cmp.l   %d1, %d0
+        bcs     3f
+        move.l  %d1, %d0
+        bra     3f
+1:      move.l  volume_step, %d2        | Down
+        sub.l   %d2, %d0
+        bcs     4f
+        cmp.l   %d1, %d0
+        bcc     3f
+4:      move.l  %d1, %d0
+3:      move.l  %d0, volume
+        swap    %d0
+        move.w  %d0, FADER
+2:      rts
+
+| Looks for the end of the track that plays. The drive is asked for its track while there is one to
+| wait for. It changes D0 to D2 and A0
+watch_track:
+        tst.w   track_mode
+        beq     9f
+        tst.w   command_waits           | A new command comes first
+        bne     9f
+        cmp.b   #0xC, status            | The end of the disc
+        beq     1f
+        cmp.b   #1, status
+        bne     9f
+        cmp.b   #2, status + 1          | Not its track
+        bne     9f
+        moveq   #0, %d0
+        move.b  status + 2, %d0
+        mulu    #10, %d0
+        moveq   #0, %d1
+        move.b  status + 3, %d1
+        add.w   %d1, %d0
+        cmp.w   track, %d0
+        bne     2f
+        move.w  #1, track_came
+        rts
+2:      tst.w   track_came
+        beq     9f                      | It is not there yet
+1:      tst.w   track_came
+        beq     9f
+        clr.w   track_came
+        cmp.w   #2, track_mode
+        bne     3f
+        moveq   #3, %d0                 | Again from its start
+        move.l  track_start, %d1
+        bra     send
+3:      clr.w   track_mode
+        bra     pause
+9:      rts
 
 | Sends the command in D0, at the time in D1 (in sectors, with the disc's first two seconds).
 | It changes D0 to D2 and A0
@@ -219,6 +309,7 @@ send:
         bsr     two_digits
         clr.w   (%a0)
         | The last digit makes the sum of all of them 15
+end_command:
         lea     command, %a0
         moveq   #0, %d0
         moveq   #9 - 1, %d1
@@ -245,6 +336,7 @@ read_from:
         movem.l %d0-%d2/%a0, -(%sp)
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
+        clr.w   track_mode
         add.l   #150, %d1
         move.l  %d1, wanted
         move.l  %d2, left
@@ -273,6 +365,7 @@ find:
         move.b  #10, CDC_ADDRESS
         move.b  #0xA4, CDC_DATA         | It decodes, corrects and writes
         move.b  #0xF0, CDC_DATA         | It looks for the start of blocks, and descrambles them
+        bset    #5, INTERRUPTS          | Games can have turned level 5 off
         move.w  #1, reading
         moveq   #3, %d0                 | Play from there
         move.l  wanted, %d1
@@ -473,8 +566,129 @@ transfer_done:
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
 
+| ---- The table of contents ----
+
+| Reads it from the drive: where each track starts, and the highest bit when it has data. The end
+| of the disc follows the last track. It changes D0 to D7 and A0 to A1
+read_contents:
+        moveq   #4, %d0                 | The last track
+        moveq   #0, %d1
+        bsr     ask
+        moveq   #0, %d6
+        move.b  status + 4, %d6
+        mulu    #10, %d6
+        moveq   #0, %d0
+        move.b  status + 5, %d0
+        add.w   %d0, %d6
+        move.w  %d6, last_track
+        moveq   #3, %d0                 | The end
+        moveq   #0, %d1
+        bsr     ask
+        bsr     status_time
+        lea     contents, %a1
+        move.w  %d6, %d1
+        addq.w  #1, %d1
+        lsl.w   #2, %d1
+        move.l  %d0, (%a1, %d1.w)
+        moveq   #1, %d7
+1:      moveq   #5, %d0
+        move.w  %d7, %d1
+        bsr     ask
+        bsr     status_time
+        btst    #3, status + 6
+        beq     2f
+        bset    #31, %d0
+2:      lea     contents, %a1
+        move.w  %d7, %d1
+        lsl.w   #2, %d1
+        move.l  %d0, (%a1, %d1.w)
+        addq.w  #1, %d7
+        cmp.w   %d6, %d7
+        bls     1b
+        rts
+
+| Asks the drive for what D0 says, of the track in D1, and waits until it is there. It changes D0 to
+| D4 and A0
+ask:
+        move.w  %d0, %d3
+        move.w  %d1, %d4
+        move.w  #0x2700, %sr
+        lea     command, %a0
+        move.l  #0x02000000, (%a0)+
+        clr.l   (%a0)+
+        clr.w   (%a0)
+        lea     command + 3, %a0
+        move.b  %d3, (%a0)+
+        moveq   #0, %d0
+        move.w  %d4, %d0
+        bsr     two_digits
+        bsr     end_command
+        move.w  #0x2000, %sr
+1:      tst.w   command_waits
+        bne     1b
+2:      move.b  status + 1, %d0
+        cmp.b   %d3, %d0
+        bne     2b
+        cmp.b   #5, %d3
+        bne     3f
+        moveq   #0, %d0                 | And of this track, which its last digit says
+        move.w  %d4, %d0
+        divu    #10, %d0
+        swap    %d0
+        cmp.b   status + 8, %d0
+        bne     2b
+3:      rts
+
+| The time in the drive's status, in sectors. The highest digit of the sectors can have a mark. It
+| changes D0 to D1
+status_time:
+        moveq   #0, %d0
+        move.b  status + 2, %d0
+        mulu    #10, %d0
+        moveq   #0, %d1
+        move.b  status + 3, %d1
+        add.w   %d1, %d0
+        mulu    #60, %d0
+        moveq   #0, %d1
+        move.b  status + 4, %d1
+        mulu    #10, %d1
+        add.l   %d1, %d0
+        moveq   #0, %d1
+        move.b  status + 5, %d1
+        add.l   %d1, %d0
+        mulu    #75, %d0
+        moveq   #0, %d1
+        move.b  status + 6, %d1
+        and.w   #7, %d1
+        mulu    #10, %d1
+        add.l   %d1, %d0
+        moveq   #0, %d1
+        move.b  status + 7, %d1
+        add.l   %d1, %d0
+        rts
+
 | ---- $5F22: what games call, with a number in D0 ----
 call:
+        cmp.w   #0x08, %d0
+        beq     call_end
+        cmp.w   #0x02, %d0
+        beq     call_end
+        cmp.w   #0x10, %d0
+        beq     call_contents
+        cmp.w   #0x11, %d0
+        beq     call_play_on
+        cmp.w   #0x12, %d0
+        beq     call_play_once
+        cmp.w   #0x13, %d0
+        beq     call_play_again
+        cmp.w   #0x15, %d0
+        beq     call_seek_track
+        cmp.w   #0x83, %d0
+        beq     call_track
+        cmp.w   #0x85, %d0
+        beq     call_volume
+        cmp.w   #0x86, %d0
+        beq     call_fade
         cmp.w   #0x03, %d0
         beq     call_pause
         cmp.w   #0x04, %d0
@@ -502,7 +716,159 @@ call:
 nothing:
         bra     clear_carry
 
-| The drive pauses, and goes on
+| The table of contents was read at the start. This shows the state in which it is read for a
+| while, as games wait for it and then for its end
+call_contents:
+        move.w  #12, contents_wait
+        move.b  #0x20, status_block
+        bra     clear_carry
+
+| A0 has a track. 0 plays on, 1 stops at its end, 2 plays it again, and 4 only goes there
+call_play_on:
+        movem.l %d0-%d3/%a0, -(%sp)
+        moveq   #0, %d3
+        bra     play
+call_play_once:
+        movem.l %d0-%d3/%a0, -(%sp)
+        moveq   #1, %d3
+        bra     play
+call_play_again:
+        movem.l %d0-%d3/%a0, -(%sp)
+        moveq   #2, %d3
+        bra     play
+call_seek_track:
+        movem.l %d0-%d3/%a0, -(%sp)
+        moveq   #4, %d3
+play:
+        move.w  (%a0), %d0
+        beq     8f
+        cmp.w   last_track, %d0
+        bhi     8f
+        bsr     stop_reading
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        move.w  %d0, track
+        clr.w   track_came
+        lsl.w   #2, %d0
+        lea     contents, %a0
+        move.l  (%a0, %d0.w), %d1
+        bclr    #31, %d1
+        move.l  %d1, track_start
+        moveq   #3, %d0
+        cmp.w   #4, %d3
+        bne     1f
+        moveq   #0, %d3
+        moveq   #4, %d0
+1:      move.w  %d3, track_mode
+        bsr     send
+        move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d3/%a0
+        bra     clear_carry
+8:      movem.l (%sp)+, %d0-%d3/%a0
+        bra     set_carry
+
+| D1 is a track. D0 is the time when it starts, as digits (minutes, seconds, sectors), and the
+| track. D1 is $FF for data, and 0 for sound. Carry is set when there is none. That D0 and D1 are
+| so is a guess
+call_track:
+        tst.b   %d1
+        beq     set_carry
+        movem.l %d2-%d4/%a0, -(%sp)
+        moveq   #0, %d2
+        move.b  %d1, %d2
+        cmp.w   last_track, %d2
+        bhi     8f
+        move.w  %d2, %d4
+        lsl.w   #2, %d2
+        lea     contents, %a0
+        move.l  (%a0, %d2.w), %d2
+        smi     %d1
+        bclr    #31, %d2
+        divu    #75, %d2
+        swap    %d2
+        moveq   #0, %d3
+        move.w  %d2, %d3                | Sectors
+        clr.w   %d2
+        swap    %d2
+        divu    #60, %d2                | Minutes, and seconds above them
+        moveq   #0, %d0
+        move.w  %d2, %d0
+        bsr     to_bcd
+        lsl.l   #8, %d0
+        swap    %d2
+        move.w  %d2, -(%sp)
+        move.l  %d0, %d2
+        moveq   #0, %d0
+        move.w  (%sp)+, %d0
+        bsr     to_bcd
+        or.l    %d0, %d2
+        lsl.l   #8, %d2
+        move.l  %d3, %d0
+        bsr     to_bcd
+        or.l    %d0, %d2
+        lsl.l   #8, %d2
+        or.b    %d4, %d2
+        move.l  %d2, %d0
+        movem.l (%sp)+, %d2-%d4/%a0
+        bra     clear_carry
+8:      movem.l (%sp)+, %d2-%d4/%a0
+        bra     set_carry
+
+| A number below 100 in D0, as two digits
+to_bcd:
+        divu    #10, %d0
+        move.l  %d0, -(%sp)
+        lsl.w   #4, %d0
+        add.w   (%sp), %d0
+        addq.l  #4, %sp
+        and.l   #0xFF, %d0
+        rts
+
+| D1 is the volume, up to $400, at once. What its highest bit is for is not known
+call_volume:
+        movem.l %d0-%d1, -(%sp)
+        bsr     volume_in_d1
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        move.l  %d1, volume
+        move.l  %d1, volume_to
+        swap    %d1
+        move.w  %d1, FADER
+        move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d1
+        bra     clear_carry
+
+| The volume to go to is in the upper half of D1, and by how much at a time in the lower half. That
+| this is for each 75th of a second is a guess
+call_fade:
+        movem.l %d0-%d1, -(%sp)
+        moveq   #0, %d0
+        move.w  %d1, %d0
+        swap    %d0
+        swap    %d1
+        bsr     volume_in_d1
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        move.l  %d0, volume_step
+        move.l  %d1, volume_to
+        move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d1
+        bra     clear_carry
+
+| D1's volume as it is kept, in the upper half of a long
+volume_in_d1:
+        and.l   #0x7FF, %d1
+        cmp.w   #0x400, %d1
+        bls     1f
+        move.w  #0x400, %d1
+1:      swap    %d1
+        rts
+
+| What plays or is read ends, and the drive pauses. That $02 is the same as $08 is a guess
+call_end:
+        clr.w   track_mode
+        bsr     stop_reading
+| The drive pauses, and goes on from there
 call_pause:
         movem.l %d0-%d2/%a0, -(%sp)
         moveq   #6, %d0
@@ -560,6 +926,15 @@ command_waits:  .space  2
 command:        .space  10
 status:         .space  10
 status_block:   .space  32
+contents_wait:  .space  2               | How long to say that the contents are read
+last_track:     .space  2
+track:          .space  2               | The one that plays
+track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
+track_came:     .space  2               | Whether the drive was on it
+track_start:    .space  4
+volume:         .space  4               | Each of these is a word, and a part of one below it
+volume_to:      .space  4
+volume_step:    .space  4
 reading:        .space  2               | Whether blocks are looked at
 must_find:      .space  2               | Whether to look for the wanted one when none wait
 pointer:        .space  2               | Where the last block was
@@ -570,5 +945,6 @@ left:           .space  4               | How many are still to come
 block:          .space  4
 header_bytes:   .space  4 * 16
 blocks:         .space  8 * 8           | The time and mode of each, and where it is
+contents:       .space  4 * 101         | Where each track starts, and then the disc's end
 variables_end:
         .balign 4

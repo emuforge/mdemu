@@ -5,8 +5,9 @@ What works today, and what does not. `ROADMAP.md` says what comes next.
 Mega Drive games run, and can be played in the app. 32X games run too, with our own
 replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that it works.
 The Mega CD's hardware is there, and our own replacement for its BIOS is started. With it,
-Space Ace (USA) starts, and it is the only Mega CD game that was run. The app opens discs
-(a `.cue` with its files, or a `.chd`). **Nobody has played one yet.**
+all of 36 games that were run start, some get into their intros or the game, and others stop
+before they show anything. The app opens discs
+(a `.cue` with its files, or a `.chd`). A person played Space Ace, and said that controls, savestates and everything else work.
 
 ## What is ported
 
@@ -85,16 +86,22 @@ how:
 - **Space Ace (USA)** was run with it for up to 6,000 frames, and its pictures were looked at: its logos, title and
   intro (491 different pictures, and then it starts again), and then, with Start, its menu and the first
   scene, the one after a life is lost, and "Lives 4" and "Lives 3". A press of Start pauses it, and another
-  one goes on. No move was pressed, and nobody has listened to its sound. It was not compared with
-  the base. The app ran its first 1,000 frames on a hidden screen, from a `.cue` and from a
+  one goes on. No move was pressed in that run. A person then played it in the app, and said that controls,
+  savestates and everything else work. It was not compared with the base. The app ran its first 1,000 frames on a hidden screen, from a `.cue` and from a
   `.chd`: it has the same id from both, and the one picture that was taken from each is the same.
-- **Other games call more,** and were not run with it. When the start of 566 discs was run for 300 frames,
-  before this code, with a BIOS that did nothing, they called $5F22 with 20 numbers. Ours has eleven, and one
-  more ($04) that Space Ace uses later. Music is not there, and nor are saves through the BIOS.
+- **36 games** were run for 3,000 frames each, with one script of buttons. These showed more than 100 different
+  pictures: Space Ace, Sonic CD (USA and Japan), Silpheed, Popful Mail, Sewer Shark, Batman Returns,
+  SoulStar, Robo Aleste, Android Assault, Wonder Dog, Eternal Champions and Yumimi Mix. Nobody has played any
+  but Space Ace. Most of these pictures were not looked at, and music was not listened to. The other 23 showed
+  fewer, and most showed nothing. Road Avenger, Time Gal, Cobra Command, Sol-Feace, Aisle Lord and
+  Devastator all stop in the same way, and why is not known.
+- **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
+  $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves through the BIOS are not,
+  and only the first byte of the drive's state is.
 - **The console's side** has only the start and its interrupts. 278 of the 566 discs stop in or call the BIOS's
   place in those 300 frames, 144 of them in the security code. All of its calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. Eleven planted faults were found by it.
+  some of the guesses. 24 planted faults were found by it.
 
 Where the Mega CD's hardware is not as in the base, or not done:
 
