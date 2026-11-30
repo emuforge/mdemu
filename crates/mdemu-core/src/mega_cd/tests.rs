@@ -356,6 +356,12 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     let data = &prg[0x20000 / 2..][..1025];
     assert!(data[..1024] == [0x1515; 1024] && data[1024] == 0);
     assert_eq!(prg[0x11004 / 2] >> 8, 0xFF);
+    // All of a sector comes when it says too soon that it is done with it
+    assert!(prg[0x44000 / 2..][..1024] == [0x3C3C; 1024]);
+    assert!(prg[0x46000 / 2..][..1024] == [0x3D3D; 1024]);
+    // Looking for a place takes the drive at least 7 of its clocks, and then 6 until it plays
+    let pictures = &prg[0x16300 / 2..][..4];
+    assert!(pictures.iter().all(|count| (7..30).contains(count)), "{pictures:?}");
     // It says so when the drive does not have a command yet
     assert_eq!(prg[0x11006 / 2] >> 8, 0xFF);
     // None is missed, comes twice or is written over, although the disc was faster than the program

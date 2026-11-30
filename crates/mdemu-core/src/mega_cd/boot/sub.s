@@ -202,7 +202,10 @@ drive:
         bsr     fade
         bsr     watch_track
         lea     DRIVE_COMMAND, %a0
-        lea     no_command(%pc), %a1
+        tst.w   quiet                   | Once for its command, and once for the block after that
+        beq     3f
+        subq.w  #1, quiet
+3:      lea     no_command(%pc), %a1
         tst.w   command_waits
         bne     2f
         tst.w   track_mode
@@ -367,6 +370,7 @@ find:
         move.b  #0xA4, CDC_DATA         | It decodes, corrects and writes
         move.b  #0xF0, CDC_DATA         | It looks for the start of blocks, and descrambles them
         bset    #5, INTERRUPTS          | Games can have turned level 5 off
+        move.w  #3, quiet
         move.w  #1, reading
         moveq   #3, %d0                 | Play from there
         move.l  wanted, %d1
@@ -410,6 +414,8 @@ decoder:
         cmp.w   pointer, %d0            | It also comes when there is no new block
         beq     decoder_end
         move.w  %d0, pointer
+        tst.w   quiet                   | It is from before the drive got the command. It can be the
+        bne     decoder_end             | one that is wanted, but the next would come much later
         move.w  %d0, %d3
 
         | The block's time, in sectors
@@ -544,9 +550,15 @@ transfer:
 2:      movem.l (%sp)+, %d0-%d1/%a2
         bra     set_carry
 
-| The game has the sector
+| The game has the sector. With DMA, it can say so before it was all sent
 transfer_done:
         movem.l %d0-%d2/%a0, -(%sp)
+        btst    #2, CDC_MODE
+        beq     2f
+        move.w  #20000, %d0
+1:      btst    #7, CDC_MODE
+        dbne    %d0, 1b
+2:
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
         move.b  #7, CDC_ADDRESS
@@ -1270,6 +1282,7 @@ volume:         .space  4               | Each of these is a word, and a part of
 volume_to:      .space  4
 volume_step:    .space  4
 reading:        .space  2               | Whether blocks are looked at
+quiet:          .space  2               | How many of the drive's clocks blocks are not looked at for
 must_find:      .space  2               | Whether to look for the wanted one when none wait
 pointer:        .space  2               | Where the last block was
 waiting:        .space  2               | How many blocks wait for the game

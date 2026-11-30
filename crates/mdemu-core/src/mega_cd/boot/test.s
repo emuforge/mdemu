@@ -161,6 +161,58 @@ next:   bsr     wait
         dbra    %d7, next
         move.w  #0x89, %d0
         jsr     0x5F22
+        | It says that it is done before DMA sent it all, and then the next one is sent
+        lea     two(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+        bsr     wait
+        move.b  #5, 0xFF8004
+        move.w  #0x44000 >> 3, 0xFF800A
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        bsr     wait
+        move.b  #5, 0xFF8004
+        move.w  #0x46000 >> 3, 0xFF800A
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+
+        | While the disc plays, it reads on from a sector near where the disc is, four times. How
+        | many pictures the first one takes goes to $16300. The one that the drive reads before it
+        | gets the command must not be it
+        lea     0x16300, %a2
+        moveq   #0, %d7
+near:   lea     first(%pc), %a0
+        move.w  #0x17, %d0
+        jsr     0x5F22
+        moveq   #4 - 1, %d6
+1:      bsr     wait
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, %d5
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        dbra    %d6, 1b
+        move.w  #0x89, %d0
+        jsr     0x5F22
+        lea     0x16310, %a0            | The fourth was 33
+        move.l  #34, (%a0)
+        add.l   %d7, (%a0)
+        move.w  count - sub + 0x6000, %d5
+        move.w  #0x17, %d0
+        jsr     0x5F22
+        bsr     wait
+        sub.w   count - sub + 0x6000, %d5
+        neg.w   %d5
+        move.w  %d5, (%a2)+
+        move.w  #0x89, %d0
+        jsr     0x5F22
+        addq.w  #1, %d7
+        cmp.w   #4, %d7
+        bne     near
         move.w  #0x5555, 0x13008
 
         | Saves. What each call said goes to $16000, and what was loaded after it. The data is
@@ -468,5 +520,6 @@ second: .word   2
 sectors:
         .long   20, 2
 first:  .long   30
+two:    .long   60, 2
 count:  .word   0
         .balign 2

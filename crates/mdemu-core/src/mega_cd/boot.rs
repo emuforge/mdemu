@@ -54,7 +54,7 @@
 //!   | $8A | Sets carry when no sector waits |
 //!   | $8B | Starts to send one where the decoder's mode says. Its time and mode come back in D0, and DMA does not have them |
 //!   | $8C | Reads it: those four bytes to A1, and 2,048 to A0, and both go on |
-//!   | $8D | The game is done with that sector |
+//!   | $8D | The game is done with that sector. With DMA, this waits until all of it was sent: Night Trap says so before that |
 //!
 //! - Games call $5F16 for saves, with a number in D0. Names have 11 characters. Others do nothing:
 //!
@@ -71,6 +71,9 @@
 //!   at $E4B8, which is 99 times 32 after that. That it has 64 without a flag is a guess. How files are
 //!   kept is our own (`sub.s`), so **saves from other emulators and consoles cannot be used**. Only
 //!   the console's own memory is, and not the cartridge.
+//! - The drive reads one more sector after a new command. It can be the one that a game wants, and
+//!   the next one then comes about ten pictures later. Silpheed calls that a read error. So blocks
+//!   do not count until the drive has the command and has read that one more.
 //! - A call of $5F10 waits for the next level 2. **That is a guess** from where 44 discs call it, and
 //!   so is what waits for a sector that there is no room for: the drive goes back to it.
 //! - **Not known:** what the other places from $280 on are for. All of them come back at once. The
