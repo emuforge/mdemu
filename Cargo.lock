@@ -579,7 +579,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 [[package]]
 name = "forge-app"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 dependencies = [
  "cpal",
  "forge-disc",
@@ -599,7 +599,7 @@ dependencies = [
 [[package]]
 name = "forge-disc"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 dependencies = [
  "chd",
  "crc32fast",
@@ -610,7 +610,7 @@ dependencies = [
 [[package]]
 name = "forge-lab"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 dependencies = [
  "serde",
  "serde_json",
@@ -620,17 +620,17 @@ dependencies = [
 [[package]]
 name = "forge-menu"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 
 [[package]]
 name = "forge-state"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 
 [[package]]
 name = "forge-sweep"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=0da3dd58b70f2aa2f2066287fdc027d9230f8f31#0da3dd58b70f2aa2f2066287fdc027d9230f8f31"
+source = "git+https://github.com/emuforge/forge?rev=b603bbd95f098f973b8627d752759465f41cf89f#b603bbd95f098f973b8627d752759465f41cf89f"
 dependencies = [
  "forge-lab",
  "jpeg-encoder",

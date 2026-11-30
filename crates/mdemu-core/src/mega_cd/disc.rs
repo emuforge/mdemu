@@ -1,6 +1,6 @@
 //! Discs. The core reads no files: who uses it gives it a [`Disc`], which has the sectors.
 
-use crate::console::LoadError;
+use crate::console::{LoadError, Region};
 
 /// The bytes of a raw sector.
 pub const SECTOR: usize = 2352;
@@ -12,6 +12,35 @@ pub const LEAD_IN: u32 = 2 * 75;
 /// How long the drive goes on after the last track, with silence. It is the base's, and was not
 /// compared with a console's.
 const LAST_PAUSE: u32 = 2 * 75;
+
+/// The console that a disc is for, by the security code that its first sector starts with. A
+/// console only runs discs that have its region's. `None` is for a disc with other code.
+///
+/// Only hashes of the code's first bytes are here, as many as the shortest one has (Japan's). They
+/// put 390 discs into three groups, and those fit the regions of all but two of them by their
+/// names. A disc's header is wrong for some: Snatcher's American one says Japan.
+pub fn security_region(sector: &[u8; SECTOR]) -> Option<Region> {
+    region_of(security_hash(sector))
+}
+
+fn security_hash(sector: &[u8; SECTOR]) -> u64 {
+    hash(&sector[16 + 0x200..][..0x156])
+}
+
+/// FNV-1a.
+fn hash(bytes: &[u8]) -> u64 {
+    let add = |hash: u64, &byte| (hash ^ u64::from(byte)).wrapping_mul(0x100_0000_01B3);
+    bytes.iter().fold(0xCBF2_9CE4_8422_2325, add)
+}
+
+fn region_of(hash: u64) -> Option<Region> {
+    match hash {
+        0x3D0A_264B_093A_56EF => Some(Region::Americas),
+        0xF08C_3096_D34A_9273 => Some(Region::Japan),
+        0xA872_F7A0_14C7_8B59 => Some(Region::Europe),
+        _ => None,
+    }
+}
 
 /// No disc has more: the drive has two digits for the minutes.
 pub const MAX_TIME: u32 = 100 * 60 * 75 - 1;
@@ -124,4 +153,28 @@ impl Inserted {
 /// A time's minutes, seconds and sectors.
 pub fn split(time: u32) -> (u32, u32, u32) {
     (time / 75 / 60, time / 75 % 60, time % 75)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_security_code_says_the_region_and_other_code_says_nothing() {
+        let regions = [0x3D0A_264B_093A_56EF, 0xF08C_3096_D34A_9273, 0xA872_F7A0_14C7_8B59];
+        let expected = [Region::Americas, Region::Japan, Region::Europe];
+        assert_eq!(regions.map(region_of), expected.map(Some));
+        assert_eq!(region_of(0x3D0A_264B_093A_56EE), None);
+        // The hash's own test values
+        assert_eq!([hash(b""), hash(b"a")], [0xCBF2_9CE4_8422_2325, 0xAF63_DC4C_8601_EC8C]);
+
+        // Only the bytes of the shortest code count
+        let before = security_hash(&[7; SECTOR]);
+        for (at, counts) in [(0x1FF, false), (0x200, true), (0x355, true), (0x356, false)] {
+            let mut sector = [7; SECTOR];
+            sector[16 + at] = 0;
+            assert_eq!(security_hash(&sector) != before, counts, "{at:X}");
+            assert_eq!(security_region(&sector), None);
+        }
+    }
 }

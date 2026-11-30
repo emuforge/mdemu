@@ -14,9 +14,9 @@ build = "build.rs"
 workspace = true
 
 [dependencies]
-forge-app = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "b603bbd95f098f973b8627d752759465f41cf89f" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "b603bbd95f098f973b8627d752759465f41cf89f" }
 # The whole lab of a stepped console.
-forge-sweep = { git = "https://github.com/emuforge/forge", rev = "0da3dd58b70f2aa2f2066287fdc027d9230f8f31" }
+forge-sweep = { git = "https://github.com/emuforge/forge", rev = "b603bbd95f098f973b8627d752759465f41cf89f" }
 mdemu-core = { path = "../../crates/mdemu-core" }
 mdemu-disc = { path = "../../crates/mdemu-disc" }

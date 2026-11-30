@@ -16,6 +16,8 @@ before they show anything. The app opens discs
 | 68000 | Done, apart from what is below. It was compared with the base in SingleStepTests' 317,500 cases: registers, flags, the cycles, each access to the bus in order, and the memory that a case names. They differ only in the 1,267 cases of RESET in user mode. RESET is privileged, and the base does not check that |
 | Z80 | Done, apart from what is below. It was compared with the base in SingleStepTests' 1,604,000 cases: registers, flags, the cycles, all of the memory, and each access to memory and ports in order. They differ in all of the 132,000 cases of 132 opcodes, where the port follows the tests: BIT with an index, the opcodes of NEG, RETN and IM that are not documented, and two that do nothing |
 | Mega Drive | Done, apart from what is below. Compared with the base in 84 files for 3,000 frames each, with one script of buttons: the 68000's memory is the same after each of the 252,000 frames, and so is each of 50 pictures of every file, but for one in three of them (below). The files have the SVP, EEPROMs, battery memory, banks, two games in one file, and PAL. Two of them may not have run, as their memory hardly changed. What the Z80's and the video memory hold was not compared |
+| Regions | A cartridge's region is what its header's field says, and the console's name only counts when that says nothing, which is not as in the base. When the field has several with Europe, a product code that ends with -50 makes it Europe's. Before that, 23 of 1,418 cartridges only showed that they are for another console, as Sonic 3 (Europe) did, and four showed nothing, which all run now. Caliber.50 (USA) and Andre Agassi Tennis (Europe) say Japan. A disc's is what its security code says, by hashes: 390 discs fall into three groups by it, which are their regions but for The Lawnmower Man (Europe), whose code is America's, and an aftermarket disc |
+| Cartridges | Of 1,418 retail releases, each run unattended for 60 seconds, 1,411 showed a picture and none crashed. That does not say that they can be played. Of the other seven, four were in the wrong region. Sonic & Knuckles is another chip's ROM that was first in its ZIP, which forge fixed. Phantasy Star Fukkokuban has no Mega Drive header, and why it and Outback Joey show nothing was not looked into. Some stay on one picture, such as Tiny Toon Adventures (Korea) and Buck Rogers |
 | The app | Started, on forge's `standalone`. On a hidden screen, with Sonic 3, real keys were pressed and the pictures looked at: the menu, which stops the game, settings (also kept), regions (after a reset), reset and quit, a new key, full screen (with a double click too), and states, which were loaded after the app was closed. Damaged and empty slots, and a save that does not fit, say so. A person played Sonic 3 and Comix Zone in it, and said that they run well. Not tested: that the press that closes the menu is hidden, that the game follows a new key, a save made in a game, gamepads, how it sounds, speed and Wayland |
 | Savestates | Done. One of a Mega CD game says which boot code it is from, and is refused with other code: a copy of that code is in it. **So an update can make these states useless, and games' own saves stay.** 8,000 damaged ones were tried: 305 were refused, and 7,695 ran without stopping the core. The tests try 600 |
 | SH-2 | Done, apart from what is below. Compared with the base in 65,536 programs, which start with each opcode and go on with random ones, with interrupts, DMA, the cache and the timers: the registers, each access to the bus and the cycles are the same after each of 5,835,346 steps. Four faults that were put into a copy were all found. Both can be wrong in the same way, as no other tests of it were used |
@@ -119,8 +121,13 @@ how:
   (Aoki Ookami, Nobunaga, Sangokushi III and Winning Post) and 3 Ninjas Kick Back went on from a black
   picture, and so did Dynamic Country Club and Egawa Suguru no Super League CD. Pictures of these seven games were looked at: they
   show openings, menus and players to choose from. A red block in one of Koei's logos may be wrong. In all regional versions that were compared, what failed in one failed in
-  the others in the same way, but for the CD 32X versions, as the Mega CD and the 32X do not work together yet. With no buttons pressed, Lunar: The
+  the others in the same way, but for the CD 32X versions, which the next point is about. With no buttons pressed, Lunar: The
   Silver Star shows its opening. **It has no sound there,** and why is not known.
+- **The Mega CD with the 32X:** a disc whose header says that it is for a 32X has one. Seven of the nine such
+  releases do, and all seven show their films or other pictures, with sound, in 1,500 frames.
+  Night Trap then stops after its first pictures, and why is not known. Slam City (USA) and Surgical Strike (Brazil)
+  do not say it, so they have no 32X and do not run. It was not compared with the base, and how
+  the SH-2s start the game is in part a guess (`s32x/boot.rs`).
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
   console's own memory and not in the cartridge, and parts of the drive's state are.
@@ -145,11 +152,11 @@ Where the Mega CD's hardware is not as in the base, or not done:
 - **After the last track,** the drive goes on for two seconds, as in the base. That was not
   compared with a console.
 - **Games are not recognised.** The base has another region for The Smurfs and Snatcher than
-  their discs say. Here, a setting chooses it.
+  their headers say. Here, the security code of a disc says it, and a setting can change it.
 - **Sound:** music and PCM are brought to the mixer's rate with a curve through four samples, and the
   base does that in another way. Their volumes and PCM's filter are the base's numbers. The mix was
   not compared, and nobody has listened to it.
-- **Not there:** changing the disc, a cartridge with a disc, the 32X with the Mega CD, and
+- **Not there:** changing the disc, a cartridge with a disc, a 32X for a disc that does not say that it needs one, and
   subcode.
 
 Where the Mega Drive is not as in the base, or not done:

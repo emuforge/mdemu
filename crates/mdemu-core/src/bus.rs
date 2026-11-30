@@ -131,7 +131,9 @@ impl Bus {
         ram_fill: u8,
     ) -> Self {
         let timing = region.timing();
-        let s32x = cartridge.needs_32x().then(|| Box::new(Sega32X::new(timing)));
+        // With a disc, there is no cartridge in it
+        let in_slot = mega_cd.is_none();
+        let s32x = cartridge.needs_32x().then(|| Box::new(Sega32X::new(timing, in_slot)));
         Self {
             vdp: Vdp::new(timing, s32x.is_some()),
             cartridge,
@@ -270,7 +272,7 @@ impl Bus {
     /// Reads what is in the cartridge slot: the cartridge's memory, the SVP's registers, or a 32X
     /// and the cartridge in it.
     #[inline]
-    fn read_slot<const WORD: bool>(&mut self, address: u32) -> u16 {
+    pub(crate) fn read_slot<const WORD: bool>(&mut self, address: u32) -> u16 {
         if let Some(mega_cd) = &mut self.mega_cd {
             match address {
                 0x000000..=0x7FFFFF => return mega_cd.read::<WORD>(address),
@@ -311,13 +313,13 @@ impl Bus {
 
     /// Writes to it: its memory, or registers at $A13000 or (the SVP's or the 32X's) at $A15000.
     #[inline]
-    fn write_slot<const WORD: bool>(&mut self, address: u32, value: u16) {
+    pub(crate) fn write_slot<const WORD: bool>(&mut self, address: u32, value: u16) {
         if let Some(mega_cd) = &mut self.mega_cd {
-            return match address {
-                0x000000..=0x7FFFFF => mega_cd.write::<WORD>(address, value),
-                0xA12000..=0xA12FFF => mega_cd.write_register::<WORD>(address, value),
+            match address {
+                0x000000..=0x7FFFFF => return mega_cd.write::<WORD>(address, value),
+                0xA12000..=0xA12FFF => return mega_cd.write_register::<WORD>(address, value),
                 _ => {}
-            };
+            }
         }
         if let Some(s32x) = &mut self.s32x {
             let cartridge = &mut self.cartridge;

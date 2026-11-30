@@ -21,7 +21,7 @@ mod wordram;
 mod tests;
 
 pub use crate::mega_cd::boot::{ID as BOOT_ID, exception_at};
-pub use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, SECTOR};
+pub use crate::mega_cd::disc::{Disc, DiscTrack, Inserted, SECTOR, security_region};
 pub use crate::mega_cd::sound::Sound;
 
 use crate::mega_cd::bus::Bus;

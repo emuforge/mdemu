@@ -217,6 +217,71 @@ fn a_disc_says_which_console_it_is_for() {
     assert_eq!(error, LoadError::NotADisc);
 }
 
+/// As [`made`], for a 32X.
+struct MadeFor32X;
+
+impl Disc for MadeFor32X {
+    fn tracks(&self) -> Vec<DiscTrack> {
+        made().tracks()
+    }
+    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        let read = made().read(sector, bytes);
+        if sector == 0 {
+            bytes[16 + 0x100..][..16].copy_from_slice(b"SEGA 32X        ");
+        }
+        read
+    }
+}
+
+#[test]
+fn a_disc_can_bring_a_32x_which_does_not_change_what_the_mega_cd_has() {
+    let load = || MegaDrive::load_disc(Box::new(MadeFor32X), None, &Settings::default()).unwrap();
+    let plain = MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    assert!(plain.sdram().is_none());
+    let mut console = load();
+    assert!(console.sdram().is_some() && console.prg_ram().is_some());
+
+    let bus = console.bus_for_tests();
+    let boot = bus.read_slot::<true>(0x1002);
+    assert_ne!(boot, 0);
+    let mars = [0xA130EC, 0xA130EE].map(|at| bus.read_slot::<true>(at).to_be_bytes());
+    assert_eq!(mars.as_flattened(), b"MARS");
+    // Both add-ons get what is written to them, also once the 32X is on
+    for on in [false, true] {
+        if on {
+            bus.write_slot::<true>(0xA15100, 1);
+            assert_eq!(bus.read_slot::<true>(0xA15100) & 1, 1);
+        }
+        let value = 0x1234 + u16::from(on);
+        bus.write_slot::<true>(0xA15120, value);
+        bus.write_slot::<true>(0xA12010, !value);
+        bus.write_slot::<true>(0x200000, value);
+        assert_eq!(bus.read_slot::<true>(0xA15120), value);
+        assert_eq!(bus.read_slot::<true>(0xA12010), !value);
+        assert_eq!(bus.read_slot::<true>(0x200000), value);
+        assert_eq!(bus.read_slot::<true>(0x1002), boot);
+    }
+
+    // Its SH-2s know that there is no cartridge, and wait for the disc's program
+    bus.write_slot::<true>(0xA15100, 3);
+    console.run_frame([Pad::default(); 2]);
+    console.run_frame([Pad::default(); 2]);
+    let ports = [0xA15120, 0xA15122, 0xA15124, 0xA15126, 0xA15128, 0xA1512E];
+    let bus = console.bus_for_tests();
+    assert_eq!(ports.map(|port| bus.read_slot::<true>(port)), [0x1235, 0, 0, 0, 0, 0]);
+
+    // A state has both, and is only for a console with both
+    let mut console = load();
+    console.run_frame([Pad::default(); 2]);
+    let state = console.save_state();
+    assert_eq!(forge_state::check(&state).unwrap()[4..], [*b"32X ", *b"MCD "]);
+    let mut other = load();
+    other.load_state(&state).unwrap();
+    assert!(other.save_state() == state);
+    let mut plain = plain;
+    assert!(plain.load_state(&state).is_err());
+}
+
 #[test]
 fn a_state_goes_on_the_same_and_is_only_for_a_console_with_a_disc() {
     let load = || MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();

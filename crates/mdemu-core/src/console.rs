@@ -3,7 +3,7 @@
 use crate::bus::Bus;
 use crate::cartridge::Cartridge;
 use crate::input::{ControllerKind, Pad, Ports};
-use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR, exception_at};
+use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR, exception_at, security_region};
 use crate::sound;
 use crate::vdp::{self, VdpTickEffect};
 use crate::video::{Color, FrameSize, TimingMode};
@@ -116,12 +116,19 @@ impl MegaDrive {
         if !disc.read(0, &mut sector) || &sector[16..30] != b"SEGADISCSYSTEM" {
             return Err(LoadError::NotADisc);
         }
-        let region = settings.region.unwrap_or(Cartridge::header_region(&sector[16..]));
+        let region = settings.region.or_else(|| security_region(&sector));
+        let region = region.unwrap_or_else(|| Cartridge::header_region(&sector[16..]));
         let mut mega_cd = MegaCd::new(Some(Inserted::new(disc)?), region.timing());
         if let Some(save) = save {
             mega_cd.load_saves(save);
         }
-        Ok(Self::start(Cartridge::none(region), Some(mega_cd), region, settings))
+        let slot = Cartridge::none(region, Cartridge::header_needs_32x(&sector[16..]));
+        Ok(Self::start(slot, Some(mega_cd), region, settings))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn bus_for_tests(&mut self) -> &mut Bus {
+        &mut self.bus
     }
 
     fn start(

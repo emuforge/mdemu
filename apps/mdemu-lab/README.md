@@ -45,7 +45,8 @@ as in No-Intro's sets, and in Redump's for discs.
   Check that it was licensed and sold at retail when it was new. A title's id and its
   releases never change once they are published.
 
-The region is what the game says that it is for.
+The region is what the game says that it is for (`docs/status.md`). So a game for several
+regions only runs as for one of them.
 
 ## What a run is
 

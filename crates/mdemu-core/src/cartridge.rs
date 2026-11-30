@@ -260,30 +260,37 @@ impl Stateful for Mapper {
     }
 }
 
-/// The console that a cartridge says it is for. When it is for several, it is America's, and then
-/// Japan's.
+/// The console that a cartridge says it is for, by what its field for that has. When it is for
+/// several with Europe's, and its product code ends as European ones do, it is Europe's: of
+/// 1,418 releases, 25 are like this, and all were sold in Europe. Of others it is America's, and
+/// then Japan's.
+///
+/// Many European and Japanese cartridges have "GENESIS" as their console's name, so that only
+/// says something when the field does not. Before that, 23 of these releases only said that they
+/// are for other consoles.
 fn region(rom: &[u8]) -> Option<Region> {
-    // A cartridge that says "GENESIS" is for America
-    if &rom[0x100..0x10C] == b"SEGA GENESIS" {
-        return Some(Region::Americas);
-    }
     // Some have the word in the place of the letters
     if &rom[0x1F0..0x1F6] == b"EUROPE" {
         return Some(Region::Europe);
     }
     let letters = &rom[0x1F0..0x1F3];
-    for (letter, region) in
-        [(b'U', Region::Americas), (b'J', Region::Japan), (b'E', Region::Europe)]
+    let mut is_for = (*b"UJE").map(|letter| letters.contains(&letter));
+    if is_for == [false; 3]
+        && let Some(bits) = char::from(letters[0]).to_digit(16)
     {
-        if letters.contains(&letter) {
-            return Some(region);
-        }
+        // Later ones have a hexadecimal digit, with a bit for each
+        is_for = [2, 0, 3].map(|bit| bits.bit(bit));
     }
-    // Later ones have a hexadecimal digit, with a bit for each
-    let bits = char::from(letters[0]).to_digit(16)?;
-    [(2, Region::Americas), (0, Region::Japan), (3, Region::Europe)]
-        .into_iter()
-        .find_map(|(bit, region)| bits.bit(bit).then_some(region))
+    // An American and Japanese one for a 32X has this code too
+    let is_european =
+        &rom[0x100..0x108] != b"SEGA 32X" && rom[0x180..0x18E].trim_ascii_end().ends_with(b"-50");
+    match is_for {
+        [true, _, true] | [_, true, true] if is_european => Some(Region::Europe),
+        [true, ..] => Some(Region::Americas),
+        [_, true, _] => Some(Region::Japan),
+        [.., true] => Some(Region::Europe),
+        _ => (&rom[0x100..0x10C] == b"SEGA GENESIS").then_some(Region::Americas),
+    }
 }
 
 /// A file's cartridge, without what copiers did to it: their header, and the order of bytes. It is
@@ -380,20 +387,25 @@ impl Cartridge {
         Ok(Self { rom: Rom::new(&rom_bytes), external: external_memory, mapper, region, needs_32x })
     }
 
-    /// What is in the slot when a disc is in the drive: nothing.
-    pub fn none(region: Region) -> Self {
+    /// What is in the slot when a disc is in the drive: nothing, but maybe a 32X.
+    pub fn none(region: Region, needs_32x: bool) -> Self {
         Self {
             rom: Rom::new(&[]),
             external: ExternalMemory::None,
             mapper: Mapper::Basic(BasicMapper::new(false)),
             region,
-            needs_32x: false,
+            needs_32x,
         }
     }
 
     /// The console that a header is for, which is as in a cartridge at the start of a disc's data.
     pub fn header_region(header: &[u8]) -> Region {
         region(header).unwrap_or(Region::Americas)
+    }
+
+    /// Whether a disc's header says that it is for a 32X. Only some discs that need one say it.
+    pub fn header_needs_32x(header: &[u8]) -> bool {
+        header.get(0x100..0x108) == Some(b"SEGA 32X")
     }
 
     /// Whether it is for a 32X.

@@ -66,7 +66,7 @@ forge_state::state_struct!(Sega32X {
 });
 
 impl Sega32X {
-    pub fn new(timing: TimingMode) -> Self {
+    pub fn new(timing: TimingMode, cartridge_present: bool) -> Self {
         Self {
             master: Sh2::new(),
             slave: Sh2::new(),
@@ -74,7 +74,7 @@ impl Sega32X {
             global_cycles: 0,
             master_cycles: 0,
             slave_cycles: 0,
-            hardware: Hardware::new(timing),
+            hardware: Hardware::new(timing, cartridge_present),
             hint_vector: [0; 4],
         }
     }

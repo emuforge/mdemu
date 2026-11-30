@@ -53,11 +53,11 @@ forge_state::state_struct!(Hardware {
 });
 
 impl Hardware {
-    pub fn new(timing: TimingMode) -> Self {
+    pub fn new(timing: TimingMode, cartridge_present: bool) -> Self {
         Self {
             vdp: Vdp::new(timing),
             pwm: PwmChip::new(),
-            registers: SystemRegisters::new(true),
+            registers: SystemRegisters::new(cartridge_present),
             sdram: crate::boxed(),
             serial: SerialInterface::default(),
             stalled_on_cartridge_access: false,

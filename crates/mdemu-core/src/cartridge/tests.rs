@@ -72,6 +72,31 @@ fn the_region_is_the_one_that_the_header_says() {
         (Region::Americas, Region::Japan, Region::Europe)
     );
     assert_eq!(region(b"?"), Region::Americas, "a header that says nothing");
+
+    // The console's name says nothing when the field does, and a product code only does when
+    // the field has Europe and another one
+    let region = |name: &[u8], code: &[u8], letters: &[u8]| {
+        let mut file = file(0x400);
+        for (at, length, text) in [(0x100, 16, name), (0x180, 14, code), (0x1F0, 16, letters)] {
+            file[at..at + length].fill(b' ');
+            file[at..at + text.len()].copy_from_slice(text);
+        }
+        load(&file).region()
+    };
+    let (genesis, other) = (b"SEGA GENESIS", b"GM T-12345 -00");
+    assert_eq!(region(genesis, other, b"E"), Region::Europe);
+    assert_eq!(region(genesis, other, b"J"), Region::Japan);
+    assert_eq!(region(genesis, other, b"8"), Region::Europe);
+    assert_eq!(region(genesis, other, b""), Region::Americas);
+    let european = b"GM T-12345-50";
+    for letters in [&b"JUE"[..], b"JE", b"UE", b"F", b"C", b"9"] {
+        assert_eq!(region(genesis, european, letters), Region::Europe, "{letters:?}");
+        assert_ne!(region(genesis, other, letters), Region::Europe, "{letters:?}");
+    }
+    assert_eq!(region(b"SEGA 32X", european, b"JUE"), Region::Americas);
+    for (letters, expected) in [(&b"U"[..], Region::Americas), (b"J", Region::Japan)] {
+        assert_eq!(region(genesis, european, letters), expected);
+    }
 }
 
 #[test]

@@ -3,7 +3,7 @@
 use crate::cartridge::Cartridge;
 use crate::s32x::Sega32X;
 use crate::video::TimingMode;
-use crate::{MegaDrive, Pad, Settings};
+use crate::{MegaDrive, Pad, Region, Settings};
 use forge_state::{StateIo, Stateful};
 
 /// A cartridge for a 32X, with this in its header as its checksum. The master writes $12 to the
@@ -36,7 +36,7 @@ struct Machine {
 impl Machine {
     fn new(checksum: u16) -> Self {
         let cartridge = Cartridge::new(&rom(checksum), None).unwrap();
-        let mut machine = Self { s32x: Sega32X::new(TimingMode::Ntsc), cartridge };
+        let mut machine = Self { s32x: Sega32X::new(TimingMode::Ntsc, true), cartridge };
         // The 68000 turns the adapter on, and lets the SH-2s run
         machine.write(0xA15100, 3);
         machine
@@ -73,6 +73,40 @@ fn the_boot_code_copies_the_game_and_says_so() {
     assert_eq!(machine.port(0xA15124).to_be_bytes(), *b"S_OK");
     assert_eq!(machine.port(0xA15128) >> 16, 0xB61C);
     assert_eq!(machine.s32x.sdram()[0x80..0x83], [0xD102, 0xE012, 0x2101]);
+}
+
+#[test]
+fn without_a_cartridge_the_boot_code_starts_what_a_disc_sent() {
+    let cartridge = Cartridge::none(Region::Americas, true);
+    let mut machine = Machine { s32x: Sega32X::new(TimingMode::Ntsc, false), cartridge };
+    machine.write(0xA15100, 3);
+    // As discs do: what is like a cartridge's header, with an address for where to, and the
+    // program after it, which is what [`rom`] has
+    let mut sent = [0; 0x78 / 2];
+    sent[0x14 / 2..][..6].copy_from_slice(&[0, 0, 0x0600, 0x0100, 0, 0x0040]);
+    let starts = [0x0600, 0x0100, 0x0600, 0x0120, 0x0600, 0x0000, 0x0600, 0x0080];
+    sent[0x20 / 2..][..8].copy_from_slice(&starts);
+    let rom = rom(0);
+    for (word, pair) in sent[0x38 / 2..].iter_mut().zip(rom[0x1000..].as_chunks::<2>().0) {
+        *word = u16::from_be_bytes(*pair);
+    }
+    for (address, word) in (0x840000..).step_by(2).zip(sent) {
+        machine.s32x.m68k_write_memory::<true>(address, word, &mut machine.cartridge);
+    }
+    // Nothing starts before the disc's program says so
+    machine.write(0xA15100, 0x8003);
+    machine.run(100_000);
+    assert_eq!((machine.port(0xA15120), machine.port(0xA15124)), (0, 0));
+    assert_eq!(machine.s32x.sdram()[0x80..0xA0], [0; 0x20]);
+
+    machine.write(0xA15120, u16::from_be_bytes(*b"_C"));
+    machine.write(0xA15122, u16::from_be_bytes(*b"D_"));
+    machine.run(100_000);
+    assert_eq!(machine.port(0xA15120).to_be_bytes(), *b"M_OK");
+    assert_eq!(machine.port(0xA15124).to_be_bytes(), *b"S_OK");
+    assert_eq!(machine.s32x.sdram()[0x80..0xA0], sent[0x38 / 2..]);
+    assert_eq!(machine.port(0xA15128), 0x0012_0034);
+    assert!(machine.s32x.master.cache_enabled() && machine.s32x.slave.cache_enabled());
 }
 
 #[test]
@@ -225,7 +259,7 @@ fn states_have_the_32x_only_when_it_is_there() {
 #[test]
 fn values_that_it_cannot_have_are_found() {
     let valid = |damage: fn(&mut Sega32X)| {
-        let mut s32x = Sega32X::new(TimingMode::Ntsc);
+        let mut s32x = Sega32X::new(TimingMode::Ntsc, true);
         damage(&mut s32x);
         s32x.is_sane(0, 0)
     };
@@ -241,7 +275,7 @@ fn values_that_it_cannot_have_are_found() {
         assert!(!valid(damage));
     }
     // It is always where the console's own VDP is
-    assert!(!Sega32X::new(TimingMode::Ntsc).is_sane(1, 0));
+    assert!(!Sega32X::new(TimingMode::Ntsc, true).is_sane(1, 0));
 }
 
 /// When this fails, what is in a state changed: give its section a new version, and still read
@@ -249,6 +283,6 @@ fn values_that_it_cannot_have_are_found() {
 #[test]
 fn the_layout_of_a_state_is_the_one_of_its_version() {
     let mut io = StateIo::probe();
-    Sega32X::new(TimingMode::Ntsc).state(&mut io);
+    Sega32X::new(TimingMode::Ntsc, true).state(&mut io);
     assert_eq!(io.shape_hash(), 11819798928704412434);
 }
