@@ -72,6 +72,14 @@
         bra.w   display_on
         .elseif n == 0x2DC
         bra.w   display_off
+        .elseif n == 0x35C
+        bra.w   command
+        .elseif n == 0x2CC
+        bra.w   fill_tiles
+        .elseif n == 0x2E4
+        bra.w   load_colours
+        .elseif n == 0x29C
+        bra.w   one_pad
         .elseif n == 0x2E8
         bra.w   send_colours
         .elseif n == 0x2D0
@@ -283,7 +291,17 @@ read_pads:
         movem.l (%sp)+, %d0-%d1/%a0-%a1
         rts
 
-read_pad:
+| What is held on the pad at A6 goes to D7's low byte, as in $298. That the others stay is a guess
+one_pad:
+        movem.l %d0-%d1/%a1, -(%sp)
+        move.l  %a6, %a1
+        bsr     held
+        move.b  %d0, %d7
+        movem.l (%sp)+, %d0-%d1/%a1
+        rts
+
+| What is held on the pad at A1, in D0. It changes D1
+held:
         move.b  #0, (%a1)               | Start and A
         nop
         nop
@@ -297,6 +315,10 @@ read_pad:
         and.b   #0x3F, %d1
         or.b    %d1, %d0
         not.b   %d0
+        rts
+
+read_pad:
+        bsr     held
         move.b  (%a0), %d1              | What was held before
         eor.b   %d0, %d1
         and.b   %d0, %d1
@@ -335,8 +357,55 @@ exchange:
 1:      move.w  (%a1)+, (%a0)+
         dbra    %d0, 1b
         move.b  0xA1200F, TALK - 1
+        clr.l   TALK
         movem.l (%sp)+, %d0/%a0-%a1
         bra.w   tell_sub
+
+| A command for the sub CPU: D0, with D1
+command:
+        move.w  %d1, TALK + 2
+        move.w  %d0, TALK
+        rts
+
+| Draws the tile in D3 at each place of a rectangle. D0 to D2 are as for draw_tiles, and so is the
+| guess about its rows
+fill_tiles:
+        movem.l %d0-%d5/%a0, -(%sp)
+        move.w  VDP_COPY + 2 * 16, %d4
+        and.w   #3, %d4
+        addq.w  #1, %d4
+        lsl.w   #6, %d4
+        swap    %d4
+        clr.w   %d4
+        lea     VDP_DATA, %a0
+1:      move.l  %d0, VDP_CONTROL
+        move.w  %d1, %d5
+2:      move.w  %d3, (%a0)
+        dbra    %d5, 2b
+        add.l   %d4, %d0
+        dbra    %d2, 1b
+        movem.l (%sp)+, %d0-%d5/%a0
+        rts
+
+| A1 has the first colour, how many there are less one, and the colours. They go to the ones for
+| the VDP, which are then sent. That the first byte is the first colour is a guess
+load_colours:
+        movem.l %d0-%d1/%a0-%a1, -(%sp)
+        moveq   #0, %d0
+        move.b  (%a1)+, %d0
+        moveq   #0, %d1
+        move.b  (%a1)+, %d1
+        and.w   #0x3F, %d0
+        lea     COLOURS, %a0
+        add.w   %d0, %d0
+        add.w   %d0, %a0
+1:      cmp.l   #COLOURS + 128, %a0     | No more than there are
+        bcc     2f
+        move.w  (%a1)+, (%a0)+
+        dbra    %d1, 1b
+2:      move.b  #1, NEW_COLOURS
+        movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rts
 
 | The 64 colours go to the VDP when the game wants that, once
 send_colours:

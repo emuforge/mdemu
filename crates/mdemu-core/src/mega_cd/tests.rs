@@ -328,6 +328,21 @@ fn console_calls_were_right(console: &mut MegaDrive) {
         |at: usize, first: u16| (0..8).all(|n| ram(console, at + 2 * n) == first + n as u16);
     assert!(words(0xFF8600, 0x2001) && words(0xFF8610, 0x3001) && words(0xFF8620, 0x3001));
     assert_eq!([ram(console, 0xFF8680), ram(console, 0xFF8682) >> 8], [0x115A, 0x77]);
+    // A command and its word from $35C, which are 0 after $344. The rest stays
+    let after = [0xFF8684, 0xFF8686, 0xFF8688, 0xFF868A, 0xFF868C].map(|at| ram(console, at));
+    assert_eq!(after, [0x33, 0x44, 0, 0, 0x2003]);
+    // Two rows of three tiles of one kind
+    for row in [0xFF8700, 0xFF8700 + 36] {
+        let tiles = [0, 2, 4, 6].map(|n| ram(console, row + n));
+        assert_eq!(tiles, [0x2222, 0x2222, 0x2222, 0]);
+    }
+    // Four colours from the third one on, which are wanted then. No more than 64 are there
+    let colours_now = [0x80, 0x82, 0x84, 0x86, 0x88, 0x8A].map(|n| ram(console, 0xFF8700 + n));
+    assert_eq!(colours_now[1..5], [0x222, 0x444, 0x666, 0x888]);
+    assert_ne!([colours_now[0], colours_now[5]], [0x222, 0x888]);
+    assert_eq!(ram(console, 0xFF8790) >> 8, 1);
+    let end = [0xFF8792, 0xFF8794, 0xFF8796].map(|at| ram(console, at));
+    assert_eq!(end, [0xAAA, 0xCCC, 0xBEEF]);
     // The colours: none are there when it is not wanted, then all 64, and then it is not wanted
     let colours = |console: &MegaDrive, n: usize| -> Vec<u16> {
         (0..64).map(|i| ram(console, 0xFF8400 + 128 * n + 2 * i)).collect()
@@ -370,6 +385,8 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     }
     assert_eq!(pressed, [0xC1, 0x3E]);
     assert_eq!(pads(console), [0xC100, 0x3E00]);
+    // $29C has the same for one pad
+    assert_eq!(ram(console, 0xFF8798), 0xC13E);
     console.run_frame([Pad::default(); 2]);
     console.run_frame([Pad::default(); 2]);
     assert_eq!(pads(console), [0; 2]);

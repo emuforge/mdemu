@@ -118,6 +118,10 @@ console:
         jsr     0x2B0
         jsr     0x2DC
         | The two CPUs' 16 bytes and the sub CPU's flag. Its own flag stays as it is
+        move.w  #0x33, %d0              | A command for the sub CPU
+        move.w  #0x44, %d1
+        jsr     0x35C
+        move.l  0xFFFDE0, 0xFF8684
         lea     0xFFFDE0, %a0
         move.w  #0x2001, %d0
         moveq   #8 - 1, %d1
@@ -128,6 +132,8 @@ console:
         move.b  #0x11, 0xFFFDDE
         jsr     0x344
         move.w  0xFFFDDE, 0xFF8680
+        move.l  0xFFFDE0, 0xFF8688      | It is sent once. What comes after it stays
+        move.w  0xFFFDE4, 0xFF868C
         move.b  0xA1200E, 0xFF8682
         lea     0xA12010, %a0
         lea     0xFF8600, %a1
@@ -141,10 +147,40 @@ console:
         move.w  0xFFFDB6, 0xFF8010 + 8
         jsr     0x2D8
         move.w  0xFFFDB6, 0xFF8010 + 10
+        | Two rows of three of one tile at $C400
+        lea     0xFF8700, %a2
+        move.l  #0x44000003, %d0
+        moveq   #3 - 1, %d1
+        moveq   #2 - 1, %d2
+        move.w  #0x2222, %d3
+        jsr     0x2CC
+        move.l  #0x04000003, %d3
+        bsr     read_back
+        move.l  #0x04800003, %d3
+        bsr     read_back
+        | Four colours from the third one on, and then more than there are
+        clr.b   0xFFFE29
+        lea     some_colours(%pc), %a1
+        jsr     0x2E4
+        move.b  0xFFFE29, 0xFF8790
+        move.l  0xFFFB82, 0xFF8780
+        move.l  0xFFFB86, 0xFF8784
+        move.l  0xFFFB8A, 0xFF8788
+        move.w  #0xBEEF, 0xFFFC00
+        lea     many_colours(%pc), %a1
+        jsr     0x2E4
+        move.l  0xFFFBFC, 0xFF8792
+        move.w  0xFFFC00, 0xFF8796
         | It waits for each picture, and reads the pads
 1:      jsr     0x308
         addq.w  #1, 0xFF8010 + 12
         jsr     0x298
+        lea     0xA10003, %a6
+        jsr     0x29C
+        move.b  %d7, 0xFF8798
+        lea     0xA10005, %a6
+        jsr     0x29C
+        move.b  %d7, 0xFF8799
         bra     1b
 
 | 18 words of the VDP's memory, from the place that D3 says, go on at A2
@@ -165,6 +201,10 @@ colours:
         dbra    %d0, 1b
         rts
 
+some_colours:
+        .word   0x0203, 0x222, 0x444, 0x666, 0x888
+many_colours:
+        .word   0x3E0F, 0xAAA, 0xCCC, 0xEEE, 0x00E
 by_four:
         .word   0x8F04, 0
 by_two: .word   0x8F02, 0

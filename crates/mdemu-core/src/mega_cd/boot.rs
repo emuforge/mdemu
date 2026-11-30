@@ -37,15 +37,19 @@
 //!   | Place | What it does |
 //!   |---|---|
 //!   | $298 | Reads the pads to $FFFE20: for each, what is held, and what was just pressed, which is a guess. In nine games, what reads $FFFE20 is just after this call. Start is bit 7, which six games write, and the order of the others is a guess |
+//!   | $29C | Gives what is held on the pad at A6 in D7, as $298 has it: marks in all of D0 to D7 showed that two games keep D7's low byte. That the rest of D7 stays is a guess, and so is the order of its bits |
 //!   | $2B0 | Sets the VDP's registers from the words at A1, up to a 0. All 34 lists of 20 games are like this |
 //!   | $2B4, $2B8 | Writes D2, or 0, to D1 + 1 words of the VDP's memory. D0 is the command for where. Games have the sizes of planes and all of VSRAM |
 //!   | $2BC, $2C0 | Writes 0, or D2, to D1 + 1 bytes with the VDP's fill. Nostalgia 1907 has the size of one tile |
 //!   | $2C4 | Draws D1 + 1 by D2 + 1 tiles from A1. That rows are as far from each other as the planes are wide is a guess |
+//!   | $2CC | Draws the tile in D3 at D1 + 1 by D2 + 1 places, like $2C4. Koei's games fill planes of 32 by 64 with $8000 |
 //!   | $2D0, $2D4 | Sends D2 words from D1 to D0's place with DMA, and the second one from word RAM. Games have the sizes of all of CRAM and VSRAM |
 //!   | $2D8, $2DC | The picture is shown, or not. Keio Flying Squadron sends data between them |
+//!   | $2E4 | Takes colours from A1 to $FFFB80 on, for $2E8: the first word has how many there are less one, and the colours come after it. Keio Flying Squadron's 64 and 32 colours and Heavy Nova's 2 fit that. That its upper byte is the first colour is a guess, as it is 0 in all that were seen |
 //!   | $2E8 | When $FFFE29 is not 0, sends the 64 colours at $FFFB80 to the VDP, and makes it 0. Games that call it had graphics and no colour at all. Eight of them have colours at $FFFB80, and Burai at $FFFBC0. These nine write 1 to $FFFE29, and Arcus and Burai wait for it to be 0. Whether it does more is not known |
 //!   | $344 | Sends level 2, as $360 does. Before that, the 16 bytes at $FFFDE0 go to the sub CPU ($A12010), and its 16 ($A12020) come to $FFFDF0, with its flag ($A1200F) at $FFFDDF. All 16 games of 250 that call it read $FFFDF4 to $FFFDF7, and write only 0 there. Four Koei games went on with this, and in an experiment without the flag nine games crashed. Games write their own flag ($A1200E) themselves, and Formula One and Sing!! lost what they had when this call did. What comes first is a guess |
 //!   | $308 | Waits until $FFFE26 is 0, and sets it before. 26 games call it up to 2,125 times a picture when it does nothing, and all 28 that call it read $FFFE26, mostly to clear it. That it sets it to 1 is a guess |
+//!   | $35C | Gives the sub CPU a call of $5F22: D0 is its number and D1 a word for it, at $FFFDE0 and $FFFDE2. $344 sends them, and then they are 0. The sub CPU of Final Fight takes them to its own D0 and D1 and calls $5F22, and those of others have the same code. With them left there, it was called in each picture. Calls $0C and $1C do nothing yet |
 //!
 //!   The others from $280 on do nothing, but for these three. $368 makes A1
 //!   the handler of its level 6: with it as a subroutine of ours, 14 of 15 games stop, and with it as
