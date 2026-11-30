@@ -135,7 +135,7 @@ how:
 - **The console's side** has the start, its interrupts, and more of its calls: the pads, waiting for a picture, drawing, colours, and what the two CPUs send each other. 278 of the 566 discs stop in or call the
   BIOS's place in those 300 frames, 144 of them in the security code. The other calls come back at once.
 - **Guesses:** they are named there. A test with programs for both processors has what was seen, and
-  some of the guesses. 140 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
+  some of the guesses. 156 planted faults were found, 21 of them in saves, and one by another test, which looks at where our
   code is.
 
 - **89 releases that showed at most three scenes in the first published results, or stopped,** were
@@ -153,6 +153,16 @@ how:
   to `$344` by itself changed no game. Of 207 discs (a random sample, and the games that the
   changes affect), none became black. The Terminator now stops with an exception, where it was black
   before. **Nobody has played any of these.** What stops the others that show nothing is open.
+- **More of these releases run after five further changes,** which `boot.rs` explains: the state after
+  `$18`, the console's program at $FFFF0000, a sub CPU's program from the start of its sector, $364's time
+  on a Japanese console, and a little time before the game's level 2. In runs of 2,500 frames, Battle
+  Fantasy, both versions of Third World War, Revengers of Vengeance, Cobra (both versions), Daihoushinden,
+  Jangou World Cup and Wakusei Woodstock show many pictures, where they showed one before. Pictures of the
+  last three were looked at: Daihoushinden and Wakusei ask for a name, and Jangou shows its menu. The
+  Terminator does not stop any more, and is still black. Of 220 discs from all regions, none
+  became black. Two of these choices are our own, as `boot.rs` says. Links reads sectors with nothing
+  in them, and why is not known. Muhammad Ali Heavyweight Boxing (Europe), a cartridge, says in its header that
+  it is American, so it needs the region setting.
 
 Where the Mega CD's hardware is not as in the base, or not done:
 

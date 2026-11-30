@@ -75,7 +75,7 @@
 //!   | $19 | Goes to a track as $15 does: all four games that were looked at then call $04. Arcus then has its music. What is different from $15 is not known |
 //!   | $20 | The same as $17, for as many sectors as the next long says |
 //!   | $80 | Sets carry while the drive does not have the last command |
-//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. It is 8 as soon as a call sends the drive somewhere, and not only when the drive says it: Robo Aleste calls $04 when it is 5 after $19, and that came too early for the drive. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. Byte 1 is 1 while the drive looks for data or plays it, as soon as a call asks for that, and 0 for music and when it is paused or stopped. Only 1 of its 256 values starts Ground Zero Texas, and bit 3 keeps it from reading. With 1 at all times, Snatcher and Fresh Cleaner stop. With 1 also when it is paused, Snatcher does, and with 1 only while it plays, Cadillacs and Dinosaurs and Loadstar do not start. $18 leaves it as it is, which is a guess. From 8 on is the time on the disc, and from 12 on the one in the track: minutes, seconds and sectors, with two digits in each byte. Willy Beamish reads the second again and again, and went on when it was there. Lunar: The Silver Star reads bytes 7 and 14 so, and went on too. Byte 7 stays 0. Which of the two times comes first is a guess. So are the first and last track at 16 and 17, the disc's end from 20 on, and the most that the volume can be at 24. The volume is at 26: Wild Woody fades to $200 again and again while that is not there. The rest is not known |
+//!   | $81 | A0 points to the drive's state: 0 is stopped, 1 plays, 5 is paused and 8 looks for a place. It is 8 as soon as a call sends the drive somewhere, and not only when the drive says it: Robo Aleste calls $04 when it is 5 after $19, and that came too early for the drive. Its upper four bits are 2 while the contents are read. Each was found with all 256 values (and others can be right too), but for 0. Byte 1 is 1 while the drive looks for data or plays it, as soon as a call asks for that, and 0 for music and when it is paused or stopped. Only 1 of its 256 values starts Ground Zero Texas, and bit 3 keeps it from reading. After $18 it is 5, also when the drive is paused, until something else is asked for: of all 256 values, only 5 starts Third World War. It, its Japanese version, Battle Fantasy and Revengers of Vengeance wait for it. 5 only when it is paused stops Earnest Evans. With 1 at all times, Snatcher and Fresh Cleaner stop. With 1 also when it is paused, Snatcher does, and with 1 only while it plays, Cadillacs and Dinosaurs and Loadstar do not start. From 8 on is the time on the disc, and from 12 on the one in the track: minutes, seconds and sectors, with two digits in each byte. Willy Beamish reads the second again and again, and went on when it was there. Lunar: The Silver Star reads bytes 7 and 14 so, and went on too. Byte 7 stays 0. Which of the two times comes first is a guess. So are the first and last track at 16 and 17, the disc's end from 20 on, and the most that the volume can be at 24. The volume is at 26: Wild Woody fades to $200 again and again while that is not there. The rest is not known |
 //!   | $83 | Where the track in D1 starts, and whether it has data. When there is none, D0 is 0: Ecco and Mickey Mania ask for one after another until then, and stop one after their last. Carry is set too, which is a guess. **How the rest comes back, in D0 and D1, is a guess** |
 //!   | $85 | D1 is the music's volume, up to $400. With its highest bit, it is the most that the volume can be, which is a guess: Batman Returns has only that one |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
@@ -108,6 +108,22 @@
 //!   do not count until the drive has the command and has read that one more.
 //! - A call of $5F10 waits for the next level 2. **That is a guess** from where 44 discs call it, and
 //!   so is what waits for a sector that there is no room for: the drive goes back to it.
+//! - The console's program starts at $FFFF0000, and not $00FF0000, which is the same place: The Terminator
+//!   clears its memory up to an address that it compares with one of its own. With $00FF0000 that never ends, and
+//!   its table of jumps is cleared. No other disc of 197 changed with it.
+//! - The sub CPU's program is from the start of its sector on. The Space Adventure Cobra's header has $1200,
+//!   and its program (which starts with MAIN) is at $1000. It is the only one of 419 discs whose program is not
+//!   at the start of a sector, and it ran nothing of its own before this.
+//! - **A difference between regions:** on a Japanese console, $364 takes more than 180 pictures. The sub CPU of
+//!   Daihoushinden counts 180 of level 2 before it does anything, while its console's handler only
+//!   returns. So they come during $364, which the security code calls. Jangou World Cup and Wakusei Woodstock go on
+//!   with it too. On American and European discs, a wait stops Robo Aleste and others, so there is none. Of 181, 185, 190
+//!   and more, up to 600, each is enough for Daihoushinden and Wakusei. 185 is our own. **It ends when the sub
+//!   CPU calls $5F22, which is our own too:** our drive is faster than a real one, and Sengoku Denshou and Dungeon
+//!   Master II, which read at once, would be ahead of the console.
+//! - The game's level 2 comes about 200 cycles after ours, which is our own: Earnest Evans' sub CPU
+//!   clears its answer very soon, and its console can miss that while it is still in its handler.
+//!   From 100 to 800 cycles are all right. How long a real one takes is not known.
 //! - **Not known:** what the other places from $280 on are for. All of them come back at once. The
 //!   security code of all 36 games calls $364.
 //!

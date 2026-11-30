@@ -13,6 +13,7 @@
         .equ    SUB_MEMORY, 0x020000    | 128 KB of the sub CPU's memory
         .equ    LOADED, SUB_MEMORY + 0x10000
         .equ    SUB_PROGRAM, SUB_MEMORY + 0x6000
+        .equ    SUB_CALLED, SUB_MEMORY + 0x5400 | Its first variable: whether the game called $5F22
 
         .equ    VDP_DATA, 0xC00000
         .equ    VDP_CONTROL, 0xC00004
@@ -48,6 +49,8 @@
         .rept   (0x400 - 0x280) / 4
         .if     n == 0x344
         bra.w   exchange
+        .elseif n == 0x364
+        bra.w   licence
         .elseif n == 0x360              | Not with "or" above, as that is where a comment starts
         bra.w   tell_sub
         .elseif n == 0x368
@@ -221,6 +224,10 @@ start:
         cmp.l   #0x8000, %d0
         bcc     stop
         move.l  0x44(%a0), %d1
+        move.l  %d0, %d2                | From the start of its sector: Cobra's says $1200, and it is at
+        and.l   #0x7FF, %d2             | $1000. Where it ends stays
+        sub.l   %d2, %d0
+        add.l   %d2, %d1
         move.l  #0x8000, %d2
         sub.l   %d0, %d2
         cmp.l   %d2, %d1
@@ -258,7 +265,7 @@ start:
         move.l  %d0, %a5
         move.l  %d0, %a6
         move.w  #0x2000, %sr            | Some games wait for an interrupt and do not let them in
-        jmp     PROGRAM
+        jmp     0xFFFF0000              | PROGRAM, as games compare their places with others
 
 stop:   bra     stop
 
@@ -596,6 +603,27 @@ tell_sub:
 | A1 is where the picture interrupt goes
 set_picture:
         move.l  %a1, JUMPS + 0x06 + 2
+        rts
+
+| On a Japanese console this takes more than 180 pictures. Three games' sub CPUs wait for as many
+| before they do anything. Those that call the BIOS before do not wait: our drive is faster than a
+| real one, and with the whole time they would be ahead of the console. That is our own
+licence:
+        move.l  %d0, -(%sp)
+        btst    #7, 0xA10001
+        bne     3f
+        move.w  #185 - 1, %d0
+1:      bsr     wait_picture
+        move.b  #3, CONTROL_SUB         | Its memory can be read while it is stopped
+2:      btst    #1, CONTROL_SUB
+        beq     2b
+        tst.b   SUB_CALLED
+        bne     4f
+        move.b  #1, CONTROL_SUB
+        dbra    %d0, 1b
+        bra     3f
+4:      move.b  #1, CONTROL_SUB
+3:      move.l  (%sp)+, %d0
         rts
 
 | The picture interrupt, which the sub CPU gets too

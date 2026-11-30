@@ -332,8 +332,9 @@ impl Disc for Programs {
         if sector < 16 {
             let mut first = vec![0; 16 * 2048];
             first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
-            // The console's program goes on after its size here, up to the sub CPU's, as on four discs
-            for (at, long) in [(0x30, 0x200_u32), (0x34, 0x40), (0x40, 0x800), (0x44, 0x7800)] {
+            // The console's program goes on after its size here, up to the sub CPU's, as on four discs.
+            // The sub CPU's is at the start of a sector, and not where this says, as on one disc
+            for (at, long) in [(0x30, 0x200_u32), (0x34, 0x40), (0x40, 0xA00), (0x44, 0x7600)] {
                 first[at..at + 4].copy_from_slice(&long.to_be_bytes());
             }
             first[0x200..][..PROGRAMS.len()].copy_from_slice(PROGRAMS);
@@ -389,6 +390,8 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     // Two rows of three tiles, with 64 tiles from one to the next
     assert_eq!(part(console, 4)[..4], [0x1001, 0x1002, 0x1003, 0]);
     assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
+    // The game's program starts at $FFFF0000
+    assert_eq!([ram(console, 0xFF87A0), ram(console, 0xFF87A2)], [0xFFFF, 0]);
     // $344 does not exchange anything while the sub CPU is not ready, or is stopped. It sets bit 1
     // of the console's flag, and not that of its copy
     let none = [0xFF8690, 0xFF8692, 0xFF8694, 0xFF8696].map(|at| ram(console, at));
@@ -610,7 +613,9 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert_eq!([prg[0x1401A / 2], prg[0x1401C / 2]], [0x0808, 0x0808]);
     // The second byte of the state: data plays, is paused and is looked for, and music is looked for
     let second = [0x1F000, 0x1F002, 0x1F004].map(|at| prg[at / 2]);
-    assert_eq!([second[0], second[1], second[2] >> 8], [0x0100, 0x0100, 1]);
+    assert_eq!([second[0], second[1], second[2]], [0x0100, 0x0100, 0x0105]);
+    // It is also 5 when the drive is paused after $18
+    assert_eq!(prg[0x1F008 / 2] >> 8, 5);
     // Bit 1 of the console's flag is 0 while $344 waits
     assert_eq!(prg[0x1F006 / 2], 0x40FF);
     assert_eq!(prg[0x1401E / 2] >> 8, 0);
@@ -637,6 +642,108 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert!(pictures > 1000 && pictures.abs_diff(came) < 20, "{pictures} {came}");
     // All but the first 100 went to the handler that it gave to $368
     assert!(pictures - console.ram()[0x4005] < 110);
+}
+
+/// A disc whose console calls $364 and then says so at $FF8000. Its sub CPU counts level 2 at $10000
+/// and in $A12020, and does nothing else, or calls $5F22 first.
+struct Licence {
+    calls: bool,
+}
+
+/// How many NOPs come between sending level 2 and looking at $A12020.
+const NOPS: usize = 60;
+
+impl Disc for Licence {
+    fn tracks(&self) -> Vec<DiscTrack> {
+        made().tracks()
+    }
+
+    fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+        let time = sector + LEAD_IN;
+        let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
+        bytes.fill(0);
+        bytes[12..16].copy_from_slice(&[bcd(time / 4500), bcd(time / 75 % 60), bcd(time % 75), 1]);
+        let mut first = vec![0; 16 * 2048];
+        first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+        for (at, long) in [(0x30, 0x200_u32), (0x34, 0x200), (0x40, 0xA00), (0x44, 0x600)] {
+            first[at..at + 4].copy_from_slice(&long.to_be_bytes());
+        }
+        let mut put = |mut at: usize, words: &[u16]| {
+            for word in words {
+                first[at..at + 2].copy_from_slice(&word.to_be_bytes());
+                at += 2;
+            }
+        };
+        let mut console = vec![
+            0x4EB9, 0x0000, 0x0364, // JSR $364
+            0x33FC, 0x1234, 0x00FF, 0x8000, // MOVE #$1234, $FF8000
+            0x46FC, 0x2700, // MOVE #$2700, SR
+            0x303C, 0x1388, 0x51C8, 0xFFFE, // MOVE #5000, D0 and DBRA D0 to itself
+            0x3239, 0x00A1, 0x2020, // MOVE $A12020, D1
+            0x13FC, 0x0001, 0x00A1, 0x2000, // MOVE.B #1, $A12000
+        ];
+        console.extend([0x4E71; NOPS]);
+        console.extend([
+            0x3439, 0x00A1, 0x2020, // MOVE $A12020, D2
+            0x303C, 0x1388, 0x51C8, 0xFFFE, // As above
+            0x3639, 0x00A1, 0x2020, // MOVE $A12020, D3
+            0x33C1, 0x00FF, 0x8002, // D1 to D3 go to $FF8002
+            0x33C2, 0x00FF, 0x8004, 0x33C3, 0x00FF, 0x8006, 0x60FE, // BRA to itself
+        ]);
+        put(0x200, &console);
+        // The table of entries is at $20: init, main and level 2
+        put(0x818, &[0, 0x20]);
+        put(0x820, &[0x08, 0x0A, 0x16, 0, 0x4E75]);
+        let main = if self.calls {
+            [0x303C, 0x0081, 0x4EB9, 0x0000, 0x5F22, 0x60FE] // MOVE #$81, D0, JSR $5F22, BRA
+        } else {
+            [0x60FE, 0, 0, 0, 0, 0]
+        };
+        put(0x82A, &main);
+        // ADDQ #1 to $10000 and to $FFFF8020, and RTS
+        // The end of the program, which does not move with its start
+        put(0xFFE, &[0xBEEF]);
+        put(0x836, &[0x5279, 0x0001, 0x0000, 0x5278, 0x8020, 0x4E75]);
+        if sector < 16 {
+            bytes[16..2064].copy_from_slice(&first[sector as usize * 2048..][..2048]);
+        }
+        true
+    }
+}
+
+#[test]
+fn the_japanese_licence_takes_three_seconds_unless_the_sub_cpu_calls_the_bios() {
+    // How many times level 2 came before $364 came back
+    let counted = |region, calls| {
+        let settings = Settings { region: Some(region), ..Settings::default() };
+        let mut console =
+            MegaDrive::load_disc(Box::new(Licence { calls }), None, &settings).unwrap();
+        for _ in 0..1000 {
+            console.run_frame([Pad::default(); 2]);
+            if console.ram()[0x4000] == 0x1234 {
+                return (console.prg_ram().unwrap()[0x8000], console);
+            }
+        }
+        panic!("$364 did not come back");
+    };
+    for (region, calls, expected) in [
+        (Region::Japan, false, 185..188),
+        (Region::Japan, true, 0..10),
+        (Region::Americas, false, 0..10),
+        (Region::Europe, false, 0..10),
+        (Region::Americas, true, 0..10),
+    ] {
+        let (count, mut console) = counted(region, calls);
+        assert!(expected.contains(&count), "{region:?} {calls} {count}");
+        assert_eq!(console.prg_ram().unwrap()[0x67FE / 2], 0xBEEF);
+
+        // The sub CPU still runs. The game's level 2 is not at once, and comes
+        for _ in 0..10 {
+            console.run_frame([Pad::default(); 2]);
+        }
+        let [before, soon, then] = [1, 2, 3].map(|n| console.ram()[0x4000 + n]);
+        assert_eq!([soon, then], [before, before + 1], "{region:?} {calls}");
+    }
 }
 
 #[test]

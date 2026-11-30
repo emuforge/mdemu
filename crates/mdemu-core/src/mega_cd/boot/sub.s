@@ -176,6 +176,10 @@ picture:
         move.w  #1, picture_came
         tst.w   running
         beq     1f
+        | The game's own comes a little later. Earnest Evans' clears its answer at once, and its
+        | console can miss that while it is still in its handler. How long this takes is our own
+        move.w  #20, %d0
+2:      dbra    %d0, 2b
         jsr     0x5F34
 1:      movem.l (%sp)+, %d0-%d7/%a0-%a6
         rte
@@ -207,7 +211,9 @@ drive:
         subq.w  #1, seeking
         moveq   #8, %d0
 5:      move.b  %d0, status_block
-        move.b  plays_data + 1, status_block + 1
+        move.b  second_byte + 1, status_block + 1
+        cmp.w   #5, second_byte         | That stays, and the others only while it seeks or plays
+        beq     6f
         cmp.b   #1, %d0
         beq     6f
         cmp.b   #8, %d0
@@ -257,11 +263,11 @@ no_command:
         .byte   0, 0, 0, 0, 0, 0, 0, 0, 0, 0xF
 
 | Games get that the drive looks for a place, until it has its command and then says it itself.
-| The second byte is 1 when that is for data
+| The second byte is 1 when that is for data, and 5 for $18
 says_seeking:
         move.w  #3, seeking
         move.b  #8, status_block
-        move.b  plays_data + 1, status_block + 1
+        move.b  second_byte + 1, status_block + 1
         rts
 
 | What games get of where the drive is: on the disc from 8 on, and in the track from 12 on. Which
@@ -409,7 +415,7 @@ read_from:
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
         clr.w   track_mode
-        move.w  #1, plays_data
+        move.w  #1, second_byte
         add.l   #150, %d1
         move.l  %d1, wanted
         move.l  %d2, left
@@ -781,6 +787,7 @@ status_time:
 
 | ---- $5F22: what games call, with a number in D0 ----
 call:
+        st      called
         cmp.w   #0x08, %d0
         beq     call_pause
         cmp.w   #0x09, %d0
@@ -860,7 +867,7 @@ play:
         beq     8f
         cmp.w   last_track, %d0
         bhi     8f
-        clr.w   plays_data
+        clr.w   second_byte
         bsr     stop_reading
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
@@ -1026,6 +1033,7 @@ call_stop:
 
 | A0 has a sector, and the drive goes there and is paused
 call_seek_sector:
+        move.w  #5, second_byte
         movem.l %d0-%d2/%a0, -(%sp)
         bsr     stop_reading
         move.w  %sr, -(%sp)
@@ -1435,6 +1443,7 @@ delete_file:
         .balign 4
         .struct 0x5400
 variables:
+called:         .space  2               | Whether the game called this. The console reads it
 running:        .space  2               | Whether the game's first entry came back
 picture_came:   .space  2
 command_waits:  .space  2
@@ -1447,7 +1456,7 @@ track:          .space  2               | The one that plays
 track_mode:     .space  2               | 0 for nothing at its end, 1 to stop there, and 2 for again
 track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
-plays_data:     .space  2               | Whether what was last asked for is data, and not music
+second_byte:    .space  2               | 1 when data was last asked for, 0 for music, and 5 for $18
 seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last
 master:         .space  2

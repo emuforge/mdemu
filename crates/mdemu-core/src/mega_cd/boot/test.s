@@ -6,6 +6,8 @@
 | ---- The console's, at $FF0000 ----
 console:
         move.w  %sr, 0xFF8006           | Interrupts are on
+        lea     console(%pc), %a0       | Where this is, with all of its 32 bits
+        move.l  %a0, 0xFF87A0
         move.b  #0x2A, 0xA12002         | The sub CPU cannot write below $5400, as in two games
         move.b  0xA12003, 0xFF8008      | Word RAM is in two banks, and was not given back
         move.w  #0x100, 0xA11100        | The Z80 gives its bus
@@ -742,7 +744,10 @@ near:   lea     first(%pc), %a0
         jsr     0x5F22
         bsr     state
         move.b  %d2, 0x1401B
+        move.b  1(%a0), 0x1F005         | $18 is looked for, and paused
         bsr     keep_place
+        bsr     state
+        move.b  1(%a0), 0x1F008
         lea     sectors(%pc), %a0
         move.w  #0x20, %d0
         jsr     0x5F22
