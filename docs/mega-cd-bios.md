@@ -197,6 +197,11 @@ track. While the drive looks for a place, it gives no time, so ours still had **
 the last read. The whole intro was due at once, and ended in black. Clearing both times when the
 drive starts to look for a place fixed all four versions.
 
+**That was only half of it, as each of these runs pressed buttons.** They skip the intro. Without buttons, it was
+still black, as a player found. The game calls `$19` for the music and `$04` to play it, 19 pictures later in the
+American version. The drive was still on its way, and ignored `$04`. This was a fault in the drive, and
+not in the BIOS: it now plays when it gets there. So a game is also to be run without buttons.
+
 ### Two processors that wait for each other: how a game starts
 
 The sub CPU of Psychic Detective sets its flag to 0, and goes on when the console's flag is 0. Its console clears its own flag until the

@@ -292,14 +292,14 @@ impl CdDrive {
             // Pause
             0x06 if self.disc.is_some() => self.state = State::Paused(time),
             0x06 => self.state = State::NoDisc,
-            0x07 => {
-                // Play
-                if let State::Paused(time) | State::FastForwarding(time) | State::Rewinding(time) =
-                    self.state
-                {
-                    self.state = State::PreparingToPlay { time, clocks: PLAY_DELAY_CLOCKS };
+            // Play. While it looks for a place, it plays when it is there (as in ares)
+            0x07 => match &mut self.state {
+                State::Seeking { play, .. } => *play = true,
+                State::Paused(time) | State::FastForwarding(time) | State::Rewinding(time) => {
+                    self.state = State::PreparingToPlay { time: *time, clocks: PLAY_DELAY_CLOCKS };
                 }
-            }
+                _ => {}
+            },
             0x08 if self.disc.is_some() => self.state = State::FastForwarding(time),
             0x09 if self.disc.is_some() => self.state = State::Rewinding(time),
             0x0A => self.execute_track_skip(command),
@@ -715,6 +715,40 @@ mod tests {
             bytes.fill(0x40);
             true
         }
+    }
+
+    /// Final Fight CD goes to a track, where the drive pauses, and has it go on before it is there.
+    /// Its intro follows the music's time.
+    #[test]
+    fn a_drive_that_goes_on_while_it_seeks_plays_when_it_is_there() {
+        const GO_ON: [u8; 10] = [7, 0, 0, 0, 0, 0, 0, 0, 0, 8];
+        let run = |go_on_at: Option<u32>| {
+            let mut drive = CdDrive::new(Some(Inserted::new(Box::new(Mixed)).unwrap()));
+            let mut rchip = Rchip::new();
+            drive.state = State::Seeking { time: 0, to: 200, play: false, clocks: 10 };
+            let mut arrived = None;
+            for clock in 0..40 {
+                if go_on_at == Some(clock) {
+                    drive.send_command(GO_ON);
+                }
+                drive.clock_75hz(&mut rchip);
+                if arrived.is_none() && !matches!(drive.state, State::Seeking { .. }) {
+                    arrived = Some(clock);
+                }
+            }
+            (arrived, drive.state)
+        };
+        let (paused_at, paused) = run(None);
+        assert!(matches!(paused, State::Paused(200)), "{paused:?}");
+        for during in [0, 4, 8] {
+            // It takes as long to get there, and plays then
+            let (arrived, state) = run(Some(during));
+            assert_eq!(arrived, paused_at);
+            assert!(matches!(state, State::Playing(time) if time > 200), "{state:?}");
+        }
+        // Also once it has been paused there
+        let (_, state) = run(Some(20));
+        assert!(matches!(state, State::Playing(time) if time > 200), "{state:?}");
     }
 
     #[test]

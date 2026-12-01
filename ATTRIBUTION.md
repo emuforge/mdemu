@@ -88,7 +88,9 @@ This one is a second reference:
 
 - **ares,** <https://github.com/ares-emulator/ares>, ISC, at
   `1875ec6ec4942e162b1ac84ed482dc8d960ed69f`. It was read to see how it handles the Mega
-  CD's word RAM and interrupts. It is part of what one rule rests on: an interrupt
+  CD's word RAM and interrupts, what the drive does when it is told to play during a seek, the end of music before data,
+  the 32X's FIFO when a transfer is turned off, and the VDP's window in the second interlaced
+  mode. `docs/status.md` says where mdemu does as ares does. It is part of what one rule rests on: an interrupt
   of the sub CPU that is turned off is dropped (`crates/mdemu-core/src/mega_cd/bus.rs`,
   `docs/mega-cd-bios.md`). What is ported from it is named here first, with its notice in
   `licenses/`.

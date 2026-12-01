@@ -147,7 +147,7 @@ has to ask again.
 | 1 | stops the motor. At the next tick, the drive reads the contents |
 | 2 | asks for what digit 3 says: 0 time on the disc, 1 time in the track, 2 track, 3 the disc's end, 4 first and last track, 5 where the track in digits 4 and 5 starts. For 5, it goes back to the contents, so playing ends |
 | 3, 4 | go to the time in digits 2 to 7. 3 plays from there, and 4 pauses there |
-| 6, 7 | pause, and go on to play |
+| 6, 7 | pause, and go on to play. If 7 comes while the drive seeks, it plays when it is there, also after 4 |
 | 8, 9 | forward and back by 100 sectors each tick, without sound or data |
 | `$A` | skips the number of "tracks" in digits 4 to 7, and pauses. Digit 3 says which way. Each counts as 15 sectors, which is not exact |
 | `$C`, `$D` | closes and opens the tray. The same disc is always in it |
@@ -174,6 +174,9 @@ distance. Here it does, from a supposed 1.5 seconds across a disc of an hour:
 - **When a command ends playing, the drive reads one more sector at the next tick.** The state
   changes at once, but nothing else happens in that tick. *Radical Rex* crashes without it. So after
   a command to seek, one more old sector can reach the decoder.
+
+- **Command 7 during a seek** makes the drive play when it is there, also when the seek was to end in
+  a pause. This is as in ares, and Final Fight CD's intro needs it.
 
 ## The decoder
 

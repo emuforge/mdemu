@@ -199,6 +199,11 @@ Where the Mega CD's hardware is not as in the base, or not done:
   not known, and neither is whether it has only four bits of each digit.
 - **Other commands that stop the base do not stop mdemu:** where track 0 starts, and places
   after 80 minutes. They were read in its code.
+- **When the drive is told to go on while it seeks, it plays when it is there,** as in ares. In the base, the
+  command does nothing, and after a seek that ends in a pause, the drive stays paused. Final Fight CD goes
+  to its intro's music and has it go on before the drive is there. The intro follows the music's
+  time, so it stayed black when no button was pressed. It was not tested on a console. When the drive is told to pause
+  while it seeks, it pauses where it is, as in the base. ares pauses when it is there. Which is right was not looked into.
 - **The last sector of music before data is heard,** as in ares. In the base, it is silent. It was not
   compared with a console. The bit that says that music plays is as in the base.
 - **The music's volume** is the whole value that is written to its register, as in the base. Whether
