@@ -54,7 +54,9 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - There is one
   [standard build](https://github.com/emuforge/harness/blob/main/guides/commandments.md#the-standard-build),
   and its speed is measured automatically. No Cargo feature or environment
-  variable may change what it does or how fast it is.
+  variable may change what it does or how fast it is. **Switches that development
+  or sweeps need are kept.** They are off by default, documented with the tests, and
+  in no build that is published or measured.
 - The core is deterministic. It reads no clock, random source, file or
   environment variable.
 - Savestates use forge's `forge-state`. Each section has a version, and older ones are

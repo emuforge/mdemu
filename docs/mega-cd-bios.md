@@ -454,7 +454,7 @@ Still open:
 ## How to check this, or go on with it
 
 - **Change one thing at a time,** and say what would show that the idea is wrong. Then try other answers.
-- **Use games that you have.** Say which release and region, what was run, and for how long. Never say that a game is playable unless a person played it.
+- **Use games that you have.** Say which release and region, what was run, and for how long. A game is only playable when it was run to its end: by a movie whose ending was seen, or by a person who played it.
 - **Never use a BIOS file, a disassembly of one, or leaked documents for this.** Do not ask for them, offer them or link to them.
 - **Never publish a game's code, or a trace with its instructions.** Places, registers, calls and counts are enough.
 - **Never make an answer depend on which game it is.** It can depend on the region when games show that.

@@ -69,9 +69,9 @@ impl Machine for Console {
     }
 
     fn run_frame(&mut self, held: Buttons) -> Result<(), String> {
-        let Buttons { start, yes, no, right } = held;
+        let Buttons { start, yes, no, right, left, up, down } = held;
         // Some games go on with A, and others with C
-        let pad = Pad { start, a: yes, c: yes, b: no, right, ..Pad::default() };
+        let pad = Pad { start, a: yes, c: yes, b: no, right, left, up, down, ..Pad::default() };
         self.0.run_frame([pad, Pad::default()]);
         self.0.stopped().map_or(Ok(()), |stopped| Err(cause(stopped)))
     }
@@ -83,6 +83,14 @@ impl Machine for Console {
             height: size.height as usize,
             rgb: picture.iter().flat_map(|color| [color.r, color.g, color.b]).collect(),
         }
+    }
+
+    fn save_state(&mut self) -> Vec<u8> {
+        self.0.save_state()
+    }
+
+    fn load_state(&mut self, state: &[u8]) -> Result<(), String> {
+        self.0.load_state(state)
     }
 }
 
@@ -115,6 +123,11 @@ mod tests {
         console.run_frame(Buttons { start: true, ..Buttons::default() }).unwrap();
         let picture = console.picture();
         assert_eq!(picture.rgb.len(), picture.width * picture.height * 3);
+        let state = console.save_state();
+        console.run_frame(Buttons::default()).unwrap();
+        assert!(console.save_state() != state);
+        console.load_state(&state).unwrap();
+        assert!(console.save_state() == state);
         assert!((59.0..61.0).contains(&console.rate()) || (49.0..51.0).contains(&console.rate()));
         assert!(start(&folder.join("none.md")).is_err());
         let _ = std::fs::remove_dir_all(folder);
