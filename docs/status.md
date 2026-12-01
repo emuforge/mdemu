@@ -6,7 +6,10 @@ Mega Drive games run, and can be played in the app. 32X games run too, with our 
 replacement for its boot ROMs. A person played Knuckles' Chaotix, and said that it works.
 The Mega CD's hardware is there, and our own replacement for its BIOS is being made. Many games get into
 their intros, menus or the game with it, and others stop before they show anything (below). The lab runs games
-unattended, and its results are public. They say how far games get, and not that they can be played. The app opens discs
+unattended, and its results are public. In its run of `9c0c0d9` (1,857 releases, 60 seconds each), the controls changed the picture in
+1,378: 1,144 of 1,418 for the Mega Drive, 38 of 50 for the 32X, 193 of 380 for the Mega CD, and 3 of 9 for a Mega CD with a 32X. **In 794 of
+these (667, 20, 105 and 2), the directions did it, and an agent saw in a small picture that it was the game.** Menus, pauses and anything unclear
+were left out, so other games can work too. None was run to its end, so none is called playable. The app opens discs
 (a `.cue` with its files, a `.chd`, or a `.zip` with one of them). A person played Space Ace, and said that controls, savestates and everything else work.
 
 ## What is ported
