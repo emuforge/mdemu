@@ -201,6 +201,7 @@ impl Sh2 {
         let address = self.registers.gpr[n];
 
         // TAS never performs cached reads; read from the bus directly
+        self.look_again = true;
         let value = bus.read_byte(address & crate::EXTERNAL_ADDRESS_MASK);
         self.write_byte(address, value | 0x80, bus);
 

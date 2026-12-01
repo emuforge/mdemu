@@ -311,11 +311,17 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
             0x47 => self.ld_ir_a(Register8::I),
             0x4A | 0x5A | 0x6A | 0x7A => self.adc_hl_ss(opcode2),
             0x4B | 0x5B | 0x6B | 0x7B => self.ld_dd_direct(opcode2),
-            0x4F => self.ld_ir_a(Register8::R),
+            0x4F => {
+                self.cpu.used_r = true;
+                self.ld_ir_a(Register8::R)
+            }
             0x56 | 0x76 => self.im(InterruptMode::Mode1),
             0x57 => self.ld_a_ir(Register8::I),
             0x5E | 0x7E => self.im(InterruptMode::Mode2),
-            0x5F => self.ld_a_ir(Register8::R),
+            0x5F => {
+                self.cpu.used_r = true;
+                self.ld_a_ir(Register8::R)
+            }
             0x67 => self.rrd(),
             0x6F => self.rld(),
             0xA0 => self.block_transfer(BlockMode::Increment, false),

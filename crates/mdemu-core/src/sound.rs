@@ -12,7 +12,6 @@
 use crate::mega_cd;
 use crate::s32x::Sound;
 use crate::video::TimingMode;
-use std::collections::VecDeque;
 
 /// Master clock cycles for each sample.
 pub const CYCLES: u64 = 1008;
@@ -64,14 +63,27 @@ struct Filter {
 
 forge_state::state_struct!(Filter { input, output });
 
-impl Filter {
-    fn next(&mut self, numbers: &Numbers, input: f64) -> f64 {
-        let output =
-            numbers.now * input + numbers.before * self.input - numbers.output * self.output;
+/// What the same filter remembers of the left and right side.
+struct BothSides {
+    input: [f64; 2],
+    output: [f64; 2],
+}
+
+impl BothSides {
+    #[inline]
+    fn next(&mut self, numbers: &Numbers, input: [f64; 2]) -> [f64; 2] {
+        self.output = [0, 1].map(|side| {
+            let output = numbers.now * input[side] + numbers.before * self.input[side]
+                - numbers.output * self.output[side];
+            // Nothing that can be heard, and much slower to work with
+            if output.abs() < 1e-30 { 0.0 } else { output }
+        });
         self.input = input;
-        // Nothing that can be heard, and much slower to work with
-        self.output = if output.abs() < 1e-30 { 0.0 } else { output };
         self.output
+    }
+
+    fn side(&self, side: usize) -> Filter {
+        Filter { input: self.input[side], output: self.output[side] }
     }
 }
 
@@ -79,8 +91,8 @@ impl Filter {
 pub struct Mixer {
     numbers: [Numbers; 2],
     /// Samples that still wait for the other chip.
-    psg: VecDeque<f64>,
-    ym2612: VecDeque<(i32, i32)>,
+    psg: Vec<f64>,
+    ym2612: Vec<(i32, i32)>,
     /// How many parts of the first of the PSG's samples are left.
     psg_parts: u8,
     filters: [[Filter; 2]; 2],
@@ -98,8 +110,8 @@ impl Mixer {
         };
         Self {
             numbers,
-            psg: VecDeque::with_capacity(64),
-            ym2612: VecDeque::with_capacity(16),
+            psg: Vec::with_capacity(4608),
+            ym2612: Vec::with_capacity(1152),
             psg_parts: PSG_PARTS,
             filters: Default::default(),
             output: Vec::with_capacity(2400),
@@ -114,12 +126,12 @@ impl Mixer {
         &self.output
     }
 
-    pub fn push_psg(&mut self, sample: f64) {
-        self.psg.push_back(sample);
+    pub fn push_psg(&mut self, samples: impl IntoIterator<Item = f64>) {
+        self.psg.extend(samples);
     }
 
-    pub fn push_ym2612(&mut self, sample: (i32, i32)) {
-        self.ym2612.push_back(sample);
+    pub fn push_ym2612(&mut self, samples: impl IntoIterator<Item = (i32, i32)>) {
+        self.ym2612.extend(samples);
     }
 
     /// Whether what it holds can be what a machine that runs has.
@@ -134,46 +146,84 @@ impl Mixer {
     /// Makes all the samples that the chips are far enough for. `pwm` is a 32X's, which has its
     /// samples at this rate too.
     pub fn mix(&mut self, mut pwm: Option<&mut Sound>, mut disc: Option<&mut mega_cd::Sound>) {
-        while !self.ym2612.is_empty() {
-            let ready = self.psg.len() * usize::from(PSG_PARTS)
-                - usize::from(if self.psg.is_empty() { 0 } else { PSG_PARTS - self.psg_parts });
-            if ready < usize::from(YM2612_PARTS) {
-                return;
-            }
-            // None is taken before all are there, or one would go ahead of the others
-            if pwm.as_ref().is_some_and(|pwm| !pwm.is_ready())
-                || disc.as_ref().is_some_and(|disc| !disc.is_ready())
-            {
-                return;
-            }
+        // As many as all have. None is taken before all are there, or one would go ahead of the
+        // others
+        let psg_parts = (self.psg.len() * usize::from(PSG_PARTS))
+            .saturating_sub(usize::from(PSG_PARTS - self.psg_parts));
+        let count = [
+            Some(self.ym2612.len()),
+            Some(psg_parts / usize::from(YM2612_PARTS)),
+            pwm.as_ref().map(|pwm| pwm.ready()),
+            disc.as_ref().map(|disc| disc.ready()),
+        ];
+        let count = count.into_iter().flatten().min().unwrap_or(0);
+
+        let mut psg = PsgMeans { samples: &self.psg, at: 0, parts: self.psg_parts };
+        // Both sides at once, each with its own numbers
+        let [mut high, mut low] = self.filters_by_kind();
+        for &(left, right) in &self.ym2612[..count] {
             let pwm = pwm.as_mut().and_then(|pwm| pwm.pop()).unwrap_or_default();
             let disc = disc.as_mut().and_then(|disc| disc.pop()).unwrap_or_default();
-            let psg = self.psg_mean() * PSG_VOLUME;
-            let Some((left, right)) = self.ym2612.pop_front() else { return };
-            for (side, sample) in [left, right].into_iter().enumerate() {
-                let [high, low] = &mut self.filters[side];
-                let mixed = f64::from(sample) / YM2612_MAX + psg + pwm[side] * PWM_VOLUME;
-                // The Mega CD's sound does not go through the console's filters
-                let filtered =
-                    low.next(&self.numbers[1], high.next(&self.numbers[0], mixed)) + disc[side];
-                self.output.push((filtered.clamp(-1.0, 1.0) * 32767.0).round() as i16);
-            }
+            let psg = psg.next() * PSG_VOLUME;
+            let ym2612 = [f64::from(left), f64::from(right)];
+            let mixed = [0, 1].map(|side| ym2612[side] / YM2612_MAX + psg + pwm[side] * PWM_VOLUME);
+            let filtered = low.next(&self.numbers[1], high.next(&self.numbers[0], mixed));
+            // The Mega CD's sound does not go through the console's filters
+            self.output.extend([0, 1].map(|side| to_i16(filtered[side] + disc[side])));
+        }
+        let PsgMeans { at, parts, .. } = psg;
+        self.psg_parts = parts;
+        self.psg.drain(..at);
+        self.ym2612.drain(..count);
+        for (side, filters) in self.filters.iter_mut().enumerate() {
+            *filters = [high.side(side), low.side(side)];
         }
     }
 
-    /// The PSG's mean over the time of one of the YM2612's samples.
-    fn psg_mean(&mut self) -> f64 {
-        let (mut left, mut sum) = (YM2612_PARTS, 0.0);
-        while left > 0 {
-            let Some(&sample) = self.psg.front() else { break };
-            let parts = left.min(self.psg_parts);
-            sum += sample * f64::from(parts);
-            left -= parts;
-            self.psg_parts -= parts;
-            if self.psg_parts == 0 {
-                self.psg_parts = PSG_PARTS;
-                self.psg.pop_front();
-            }
+    /// The high passes of both sides, and their low passes.
+    fn filters_by_kind(&self) -> [BothSides; 2] {
+        [0, 1].map(|kind| BothSides {
+            input: [0, 1].map(|side| self.filters[side][kind].input),
+            output: [0, 1].map(|side| self.filters[side][kind].output),
+        })
+    }
+}
+
+/// From -1 to 1 to 16 bits. Halves are rounded away from zero, as `f64::round` does it. That is a
+/// call where the CPU may not have an instruction for it. Adding the number just below a half
+/// and leaving out the fraction gives the same for these values: a test compares them.
+#[inline]
+fn to_i16(value: f64) -> i16 {
+    const BELOW_HALF: f64 = 0.5_f64.next_down();
+    let value = value.clamp(-1.0, 1.0) * 32767.0;
+    (value + BELOW_HALF.copysign(value)) as i16
+}
+
+/// The PSG's samples, as means for the YM2612's rate.
+struct PsgMeans<'a> {
+    samples: &'a [f64],
+    at: usize,
+    /// How many parts of the first sample are left.
+    parts: u8,
+}
+
+impl PsgMeans<'_> {
+    /// The PSG's mean over the time of one of the YM2612's samples. It always has parts of five
+    /// of the PSG's: 1 to 5 of the first, all of three others, and the rest of the 21 of the
+    /// last.
+    #[inline]
+    fn next(&mut self) -> f64 {
+        const WHOLE: f64 = PSG_PARTS as f64;
+        let Some(&[a, b, c, d, e]) = self.samples.get(self.at..self.at + 5) else { return 0.0 };
+        let first = f64::from(self.parts);
+        // Their order counts
+        let sum = a * first + b * WHOLE + c * WHOLE + d * WHOLE + e * (WHOLE + 1.0 - first);
+        if self.parts == 1 {
+            self.at += 5;
+            self.parts = PSG_PARTS;
+        } else {
+            self.at += 4;
+            self.parts -= 1;
         }
         sum / f64::from(YM2612_PARTS)
     }
@@ -187,10 +237,10 @@ mod tests {
     fn the_psg_has_21_samples_for_each_5_of_the_ym2612() {
         let mut mixer = Mixer::new(TimingMode::Ntsc);
         for _ in 0..5 {
-            mixer.push_ym2612((0, 0));
+            mixer.push_ym2612([(0, 0)]);
         }
         for n in 0..21 {
-            mixer.push_psg(f64::from(n));
+            mixer.push_psg([f64::from(n)]);
             mixer.mix(None, None);
             // The samples end after 4.2, 8.4, 12.6, 16.8 and 21 of the PSG's
             assert_eq!(mixer.output().len() / 2, (n as usize + 1) * 5 / 21, "after {}", n + 1);
@@ -200,10 +250,10 @@ mod tests {
 
     #[test]
     fn a_psg_sample_counts_for_as_long_as_it_lasts() {
-        let mut mixer = Mixer::new(TimingMode::Ntsc);
-        mixer.psg.extend([0.0, 0.0, 0.0, 0.0, 21.0, 0.0, 0.0, 0.0, 0.0]);
+        let samples = [0.0, 0.0, 0.0, 0.0, 21.0, 0.0, 0.0, 0.0, 0.0];
+        let mut means = PsgMeans { samples: &samples, at: 0, parts: PSG_PARTS };
         // One part of the fifth is in the first mean, and the other four are in the second
-        assert_eq!((mixer.psg_mean(), mixer.psg_mean()), (1.0, 4.0));
+        assert_eq!((means.next(), means.next()), (1.0, 4.0));
     }
 
     #[test]
@@ -215,7 +265,7 @@ mod tests {
                 for n in 0..53267 {
                     let wave =
                         if tone == 0.0 || f64::from(n) * tone / rate % 1.0 < 0.5 { 1 } else { -1 };
-                    mixer.push_ym2612((wave * 16384, wave * 16384));
+                    mixer.push_ym2612([(wave * 16384, wave * 16384)]);
                     mixer.psg.extend([0.0; 5]);
                 }
                 mixer.mix(None, None);
@@ -224,6 +274,112 @@ mod tests {
             };
             assert!(loudest(0.0) < 10);
             assert!((10_000..12_000).contains(&loudest(440.0)));
+        }
+    }
+
+    #[test]
+    fn rounding_is_the_same_as_the_standard_one() {
+        let check = |value: f64| {
+            let exact = (value.clamp(-1.0, 1.0) * 32767.0).round() as i16;
+            assert_eq!(to_i16(value), exact, "{value:?}");
+        };
+        let mut seed = 1_u64;
+        for half in 0..=2 * 32768 {
+            // Around each number and each half, and one anywhere
+            let mut value = f64::from(half) / 2.0 / 32767.0;
+            (0..4).for_each(|_| value = value.next_down());
+            for _ in 0..9 {
+                check(value);
+                check(-value);
+                value = value.next_up();
+            }
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            check((seed as i64) as f64 / i64::MAX as f64 * 1.1);
+        }
+        [0.0, -0.0, 1.0, -1.0, 1e-300, f64::MIN_POSITIVE, 1e300].into_iter().for_each(check);
+        [0.5_f64, 0.5_f64.next_down(), 1.5, 32766.5].into_iter().for_each(|exact| {
+            for value in [exact, -exact] {
+                assert_eq!((value + 0.5_f64.next_down().copysign(value)).trunc(), value.round());
+            }
+        });
+    }
+
+    /// One side's filter, a sample at a time.
+    impl Filter {
+        fn next(&mut self, numbers: &Numbers, input: f64) -> f64 {
+            let output =
+                numbers.now * input + numbers.before * self.input - numbers.output * self.output;
+            self.input = input;
+            // Nothing that can be heard, and much slower to work with
+            self.output = if output.abs() < 1e-30 { 0.0 } else { output };
+            self.output
+        }
+    }
+
+    /// Makes a sample at a time, from the first samples of both chips.
+    fn mix_exactly(mixer: &mut Mixer) {
+        while !mixer.ym2612.is_empty() {
+            let ready = mixer.psg.len() * usize::from(PSG_PARTS)
+                - usize::from(if mixer.psg.is_empty() { 0 } else { PSG_PARTS - mixer.psg_parts });
+            if ready < usize::from(YM2612_PARTS) {
+                return;
+            }
+            let (mut left, mut sum) = (YM2612_PARTS, 0.0);
+            while left > 0 {
+                let parts = left.min(mixer.psg_parts);
+                sum += mixer.psg[0] * f64::from(parts);
+                left -= parts;
+                mixer.psg_parts -= parts;
+                if mixer.psg_parts == 0 {
+                    mixer.psg_parts = PSG_PARTS;
+                    mixer.psg.remove(0);
+                }
+            }
+            let psg = sum / f64::from(YM2612_PARTS) * PSG_VOLUME;
+            let (left, right) = mixer.ym2612.remove(0);
+            for (side, sample) in [left, right].into_iter().enumerate() {
+                let [high, low] = &mut mixer.filters[side];
+                let mixed = f64::from(sample) / YM2612_MAX + psg;
+                let filtered = low.next(&mixer.numbers[1], high.next(&mixer.numbers[0], mixed));
+                mixer.output.push((filtered.clamp(-1.0, 1.0) * 32767.0).round() as i16);
+            }
+        }
+    }
+
+    #[test]
+    fn many_samples_at_once_are_mixed_as_one_at_a_time() {
+        let mut seed = 1_u64;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            ((seed >> 33) as u32) % below
+        };
+        for timing in [TimingMode::Ntsc, TimingMode::Pal] {
+            let (mut exact, mut fast) = (Mixer::new(timing), Mixer::new(timing));
+            for round in 0..3_000 {
+                // Loud, quiet and silent at times, and either chip can be ahead
+                let size = [98_304, 1_000, 1, 0][round / 100 % 4];
+                let psg: Vec<f64> = (0..random(90))
+                    .map(|_| if size == 0 { 0.0 } else { f64::from(random(1 << 20)) / 1048576.0 })
+                    .collect();
+                let mut side = || random(size + 1) as i32 - (size / 2) as i32;
+                let ym2612: Vec<_> = (0..round % 21).map(|_| (side(), side())).collect();
+                for mixer in [&mut exact, &mut fast] {
+                    mixer.push_psg(psg.iter().copied());
+                    mixer.push_ym2612(ym2612.iter().copied());
+                }
+                mix_exactly(&mut exact);
+                fast.mix(None, None);
+                if round % 50 == 0 {
+                    assert!(exact.output.len() > 500 || round == 0);
+                    assert_eq!(format!("{exact:?}"), format!("{fast:?}"));
+                    exact.start_frame();
+                    fast.start_frame();
+                    // What is left over grows otherwise
+                    let left = exact.psg.len().min(5);
+                    exact.psg.truncate(left);
+                    fast.psg.truncate(left);
+                }
+            }
         }
     }
 }

@@ -1,6 +1,8 @@
 //! What the processor is connected to. All addresses have only their lowest 29 bits, as the
 //! highest three are for the processor alone.
 
+use crate::Sh2;
+
 /// The size of an access, as a constant.
 pub struct OpSize;
 
@@ -65,6 +67,13 @@ pub trait BusInterface: Sized {
         self.write::<{ OpSize::LONGWORD }>(address, value);
     }
 
+    /// Whether reading this changes nothing and always takes as long. What it reads can be changed
+    /// by others between two runs, but not while this processor runs and only reads such things.
+    fn can_look<const SIZE: u8>(&self, address: u32) -> bool;
+
+    /// Reads what [`Self::can_look`] is true for, without taking any cycles.
+    fn look<const SIZE: u8>(&mut self, address: u32) -> u32;
+
     /// The processor stops while this is true, and is reset when it no longer is.
     fn reset(&self) -> bool;
 
@@ -91,4 +100,25 @@ pub trait BusInterface: Sized {
 
     /// Whether the processor has run for as long as it should.
     fn should_stop_execution(&self) -> bool;
+
+    /// The cycles that were counted.
+    fn cycles(&self) -> u64;
+
+    /// How many more cycles can be counted until the processor should stop, or 0.
+    fn cycles_left(&self) -> u64;
+
+    /// Whether instructions may be passed without running them while a slice runs. It is false
+    /// when each one has to be seen.
+    #[inline(always)]
+    fn can_pass(&self) -> bool {
+        true
+    }
+
+    /// An instruction starts.
+    #[inline(always)]
+    fn instruction_starts(&mut self, _cpu: &mut Sh2) {}
+
+    /// An instruction ended, and its cycles were counted.
+    #[inline(always)]
+    fn instruction_ended(&mut self, _cpu: &mut Sh2, _opcode: u16) {}
 }

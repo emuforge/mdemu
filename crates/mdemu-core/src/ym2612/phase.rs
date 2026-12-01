@@ -30,7 +30,7 @@ pub(super) struct PhaseGenerator {
     pub(super) multiple: u8,
     pub(super) detune: u8,
     // Internal state
-    counter: u32,
+    pub(super) counter: u32,
     current_output: u16,
 }
 
@@ -64,13 +64,19 @@ impl PhaseGenerator {
     #[inline]
     pub(super) fn clock(&mut self, lfo_counter: u8, fm_sensitivity: u8) {
         let phase_increment = self.compute_phase_increment(lfo_counter, fm_sensitivity);
-        self.counter = (self.counter + phase_increment) & PHASE_COUNTER_MASK;
+        self.set_counter(self.counter + phase_increment);
+    }
+
+    /// What the counter is after a sample. Its lowest 20 bits count.
+    #[inline]
+    pub(super) fn set_counter(&mut self, counter: u32) {
+        self.counter = counter & PHASE_COUNTER_MASK;
 
         // Phase generator output is the highest 10 bits of the 20-bit phase counter
         self.current_output = (self.counter >> 10) as u16;
     }
 
-    fn compute_phase_increment(&self, lfo_counter: u8, fm_sensitivity: u8) -> u32 {
+    pub(super) fn compute_phase_increment(&self, lfo_counter: u8, fm_sensitivity: u8) -> u32 {
         // Vibrato / LFO FM; 12-bit result
         let modulated_f_num = lfo::frequency_modulation(lfo_counter, fm_sensitivity, self.f_number);
 

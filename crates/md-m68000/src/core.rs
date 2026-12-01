@@ -9,7 +9,7 @@ use md_bits::GetBit;
 use forge_state::{StateIo, Stateful};
 pub use instructions::cycles_if_move_btst_cmp;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ConditionCodes {
     carry: bool,
     overflow: bool,
@@ -40,7 +40,7 @@ impl From<ConditionCodes> for u8 {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 struct Registers {
     data: [u32; 8],
     address: [u32; 7],
@@ -963,7 +963,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
 const RESET_CYCLES: u32 = 132;
 
 /// A 68000.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct M68000 {
     registers: Registers,
     halted: bool,
@@ -1091,6 +1091,21 @@ impl M68000 {
         self.registers.prefetch
     }
 
+    /// Whether the next step is one of an interrupt, when the bus has this level.
+    #[inline]
+    #[must_use]
+    pub fn takes_interrupt(&self, level: u8) -> bool {
+        self.registers.pending_interrupt_level.is_some()
+            || level & 7 > self.registers.interrupt_priority_mask
+    }
+
+    /// Whether it runs instructions: it does not after STOP, or when it is halted for good.
+    #[inline]
+    #[must_use]
+    pub fn is_running(&self) -> bool {
+        !self.registers.stopped && !self.registers.frozen
+    }
+
     /// Runs one instruction, or one step of an interrupt or a reset, and gives its cycles.
     #[inline]
     pub fn execute_instruction<B: BusInterface>(&mut self, bus: &mut B) -> u32 {
@@ -1104,6 +1119,37 @@ impl M68000 {
         }
 
         InstructionExecutor::new(self, bus).execute()
+    }
+
+    /// Whether both have the same in all that a state has, and so do the same from now on when
+    /// they read the same.
+    #[must_use]
+    pub fn is_same(&self, other: &Self) -> bool {
+        let all = |cpu: &Self| {
+            let Registers {
+                data,
+                address,
+                usp,
+                ssp,
+                pc,
+                prefetch,
+                ccr,
+                interrupt_priority_mask,
+                pending_interrupt_level,
+                supervisor_mode,
+                trace_enabled,
+                address_error,
+                last_instruction_was_muldiv,
+                stopped,
+                frozen,
+            } = cpu.registers;
+            let words = (data, address, usp, ssp, pc, prefetch, u8::from(ccr));
+            let interrupts = (interrupt_priority_mask, pending_interrupt_level);
+            let modes = (supervisor_mode, trace_enabled, address_error);
+            let others = (last_instruction_was_muldiv, stopped, frozen, cpu.halted);
+            (words, interrupts, modes, others)
+        };
+        all(self) == all(other)
     }
 }
 

@@ -82,11 +82,14 @@ impl WatchdogTimer {
             && self.system_clock_counter < 1 << self.system_clock_shift
     }
 
+    #[inline]
     pub fn tick(&mut self, system_cycles: u64) {
-        if !self.enabled {
-            return;
+        if self.enabled {
+            self.count(system_cycles);
         }
+    }
 
+    fn count(&mut self, system_cycles: u64) {
         self.system_clock_counter += system_cycles;
         let elapsed = self.system_clock_counter >> self.system_clock_shift;
         self.system_clock_counter &= (1 << self.system_clock_shift) - 1;

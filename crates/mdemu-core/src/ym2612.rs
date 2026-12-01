@@ -3,6 +3,7 @@
 //! This implementation is mostly based on community research documented here:
 //! <http://gendev.spritesmind.net/forum/viewtopic.php?f=24&t=386>
 
+mod block;
 mod envelope;
 mod lfo;
 mod phase;
@@ -12,6 +13,7 @@ use crate::ym2612::envelope::EnvelopeGenerator;
 use crate::ym2612::lfo::LowFrequencyOscillator;
 use crate::ym2612::phase::PhaseGenerator;
 use crate::ym2612::timer::{TimerA, TimerB, TimerControl, TimerTickEffect};
+use forge_state::{StateIo, Stateful};
 use md_bits::GetBit;
 use std::sync::LazyLock;
 use std::{array, mem};
@@ -25,6 +27,9 @@ const HALF_PHASE_MASK: u16 = PHASE_MASK >> 1;
 // Operator output is signed 14-bit
 const OPERATOR_OUTPUT_MIN: i16 = -0x2000;
 const OPERATOR_OUTPUT_MAX: i16 = 0x1FFF;
+
+// The DAC has 9 bits, so the lowest 5 bits of the 14-bit channel outputs are masked out
+const QUANTIZATION_MASK: i16 = !((1 << 5) - 1);
 
 // Group 1 is channels 1-3 (idx 0-2), group 2 is channels 4-6 (idx 3-5)
 const GROUP_1_BASE_CHANNEL: usize = 0;
@@ -119,13 +124,26 @@ impl FmOperator {
     }
 }
 
+/// Both tables that an operator's output needs.
 // Logic based on http://gendev.spritesmind.net/forum/viewtopic.php?p=6114#p6114
-#[inline]
-fn phase_to_attenuation(phase: u16) -> u16 {
+struct Tables {
     // Actual hardware has a 256-entry quarter-sine table. This is emulated using a half-sine table
     // for simplicity, but the values are calculated the same way
-    static LOG_SINE_TABLE: LazyLock<[u16; 512]> = LazyLock::new(|| {
-        array::from_fn(|mut i| {
+    log_sine: [u16; 512],
+    // This is a lookup table for 2^(-n), where n is a value between 0 and 1
+    pow2: [u16; 256],
+}
+
+impl Tables {
+    /// To be asked for once and not for each sample, as it looks each time whether they are made.
+    #[inline]
+    fn get() -> &'static Self {
+        static TABLES: LazyLock<Tables> = LazyLock::new(Tables::new);
+        &TABLES
+    }
+
+    fn new() -> Self {
+        let log_sine = array::from_fn(|mut i| {
             use std::f64::consts::PI;
 
             if i.bit(8) {
@@ -143,27 +161,26 @@ fn phase_to_attenuation(phase: u16) -> u16 {
 
             // Table contains 12-bit values that represent 4.8 fixed-point
             (attenuation * f64::from(1 << 8)).round() as u16
-        })
-    });
-
-    LOG_SINE_TABLE[(phase & HALF_PHASE_MASK) as usize]
-}
-
-// Logic based on http://gendev.spritesmind.net/forum/viewtopic.php?p=6114#p6114
-#[inline]
-fn attenuation_to_amplitude(attenuation: u16) -> u16 {
-    static POW2_TABLE: LazyLock<[u16; 256]> = LazyLock::new(|| {
-        array::from_fn(|i| {
-            // This is a lookup table for 2^(-n), where n is a value between 0 and 1
+        });
+        let pow2 = array::from_fn(|i| {
             // Index i represents the number (i + 1)/256
             let n = ((i + 1) as f64) / 256.0;
             let inverse_pow2 = 2.0_f64.powf(-n);
 
             // Table contains 11-bit values that represent 0.11 fixed-point
             (inverse_pow2 * f64::from(1 << 11)).round() as u16
-        })
-    });
+        });
+        Self { log_sine, pow2 }
+    }
+}
 
+#[inline]
+fn phase_to_attenuation(phase: u16) -> u16 {
+    Tables::get().log_sine[(phase & HALF_PHASE_MASK) as usize]
+}
+
+#[inline]
+fn attenuation_to_amplitude(attenuation: u16) -> u16 {
     // Attenuation is interpreted as a 5.8 fixed-point number on a log2 scale
     let int_part = (attenuation >> 8) & 0x1F;
     if int_part >= 13 {
@@ -173,7 +190,7 @@ fn attenuation_to_amplitude(attenuation: u16) -> u16 {
     }
 
     let fract_part = attenuation & 0xFF;
-    let fract_pow2 = POW2_TABLE[fract_part as usize];
+    let fract_pow2 = Tables::get().pow2[fract_part as usize];
     (fract_pow2 << 2) >> int_part
 }
 
@@ -469,6 +486,30 @@ pub enum RegisterGroup {
 
 forge_state::state_enum!(RegisterGroup { One, Two });
 
+/// What a sample needs that can change without the channels.
+#[derive(Debug, Clone, Copy)]
+struct Moment {
+    lfo: u8,
+    /// What channel 6 puts out instead of its own sound, when the DAC is on.
+    dac: Option<i16>,
+}
+
+/// How many samples a channel makes at once, at most.
+const BLOCK: usize = 128;
+
+/// Samples are due at once, and made when they are taken, when something is written that can
+/// change them, or when a state is saved. A channel's sound depends on no other channel. So a write
+/// to one leaves the others waiting, and one to the DAC, the LFO or the timers leaves all of them.
+#[derive(Debug, Clone, Default)]
+struct Waiting {
+    moments: Vec<Moment>,
+    /// Of the channels that have made theirs.
+    left: Vec<i32>,
+    right: Vec<i32>,
+    /// How many samples each of the channels has made.
+    made: [usize; 6],
+}
+
 #[derive(Debug, Clone)]
 pub struct Ym2612 {
     channels: [FmChannel; 6],
@@ -483,22 +524,42 @@ pub struct Ym2612 {
     timer_b: TimerB,
     csm_enabled: bool,
     output_samples: Vec<(i32, i32)>,
+    waiting: Waiting,
 }
 
-forge_state::state_struct!(Ym2612 {
-    channels,
-    dac_channel_enabled,
-    dac_channel_sample,
-    lfo,
-    selected_register,
-    selected_register_group,
-    sample_divider,
-    busy_cycles_remaining,
-    timer_a,
-    timer_b,
-    csm_enabled,
-    output_samples
-});
+impl Stateful for Ym2612 {
+    fn state(&mut self, io: &mut StateIo) {
+        // Nothing waits after this, also when another state is loaded now
+        self.make_samples();
+        let Self {
+            channels,
+            dac_channel_enabled,
+            dac_channel_sample,
+            lfo,
+            selected_register,
+            selected_register_group,
+            sample_divider,
+            busy_cycles_remaining,
+            timer_a,
+            timer_b,
+            csm_enabled,
+            output_samples,
+            waiting: _,
+        } = self;
+        channels.state(io);
+        dac_channel_enabled.state(io);
+        dac_channel_sample.state(io);
+        lfo.state(io);
+        selected_register.state(io);
+        selected_register_group.state(io);
+        sample_divider.state(io);
+        busy_cycles_remaining.state(io);
+        timer_a.state(io);
+        timer_b.state(io);
+        csm_enabled.state(io);
+        output_samples.state(io);
+    }
+}
 
 impl Ym2612 {
     pub fn new() -> Self {
@@ -519,6 +580,7 @@ impl Ym2612 {
             timer_b: TimerB::new(),
             csm_enabled: false,
             output_samples,
+            waiting: Waiting::default(),
         }
     }
 
@@ -533,6 +595,7 @@ impl Ym2612 {
     }
 
     pub fn reset(&mut self) {
+        self.make_samples();
         *self = Self::new_internal(self.sample_divider, mem::take(&mut self.output_samples));
     }
 
@@ -590,9 +653,11 @@ impl Ym2612 {
                 self.csm_enabled = value & 0xC0 == 0x80;
 
                 // Mode applies only to channel 3
-                let channel = &mut self.channels[2];
-                channel.mode = mode;
-                channel.update_phase_generators();
+                if self.channels[2].mode != mode {
+                    let channel = self.channel_for_write(2);
+                    channel.mode = mode;
+                    channel.update_phase_generators();
+                }
 
                 self.timer_a.write_control(TimerControl {
                     enabled: value.bit(0),
@@ -612,7 +677,7 @@ impl Ym2612 {
                 let offset = value & 0x03;
                 if offset < 3 {
                     let channel_idx = base_channel + (value & 0x03) as usize;
-                    let channel = &mut self.channels[channel_idx];
+                    let channel = self.channel_for_write(channel_idx);
                     channel.operators[0].key_on_or_off(value.bit(4));
                     channel.operators[1].key_on_or_off(value.bit(5));
                     channel.operators[2].key_on_or_off(value.bit(6));
@@ -661,60 +726,91 @@ impl Ym2612 {
     }
 
     #[inline]
-    pub fn tick(&mut self, ticks: u32) {
-        for _ in 0..ticks {
-            self.busy_cycles_remaining = self.busy_cycles_remaining.saturating_sub(1);
+    pub fn tick(&mut self, mut ticks: u32) {
+        self.busy_cycles_remaining =
+            u32::from(self.busy_cycles_remaining).saturating_sub(ticks) as u8;
 
-            self.sample_divider -= 1;
-            if self.sample_divider == 0 {
-                self.sample_divider = FM_SAMPLE_DIVIDER;
+        while ticks >= u32::from(self.sample_divider) {
+            ticks -= u32::from(self.sample_divider);
+            self.sample_divider = FM_SAMPLE_DIVIDER;
+            self.sample_clock();
+        }
+        self.sample_divider -= ticks as u8;
+    }
 
-                self.lfo.tick();
+    /// A sample is due. The LFO and the timers are clocked now, and the channels later.
+    fn sample_clock(&mut self) {
+        self.lfo.tick();
 
-                self.timer_b.tick();
-                let timer_a_effect = self.timer_a.tick();
+        self.timer_b.tick();
+        let timer_a_effect = self.timer_a.tick();
 
-                if self.csm_enabled && timer_a_effect == TimerTickEffect::Overflowed {
-                    // CSM: Whenever Timer A overflows, instantaneously key on & off all operators in
-                    // channel 3 that are not already keyed on
-                    for operator in &mut self.channels[2].operators {
-                        if !operator.envelope.is_key_on() {
-                            operator.key_on_or_off(true);
-                            operator.key_on_or_off(false);
-                        }
-                    }
+        if self.csm_enabled && timer_a_effect == TimerTickEffect::Overflowed {
+            // CSM: Whenever Timer A overflows, instantaneously key on & off all operators in
+            // channel 3 that are not already keyed on
+            for operator in &mut self.channel_for_write(2).operators {
+                if !operator.envelope.is_key_on() {
+                    operator.key_on_or_off(true);
+                    operator.key_on_or_off(false);
                 }
+            }
+        }
 
-                self.clock();
-                self.output_samples.push(self.sample());
+        // With its DAC on, channel 6 plays the PCM sample instead of its FM output
+        // The unsigned 8-bit sample becomes a signed 14-bit sample
+        let dac = self.dac_channel_enabled.then(|| (i16::from(self.dac_channel_sample) - 128) << 6);
+        self.waiting.moments.push(Moment { lfo: self.lfo.counter(), dac });
+    }
+
+    /// A channel that has made all samples that are due. It is needed before anything in the
+    /// channel changes that its samples depend on.
+    fn channel_for_write(&mut self, idx: usize) -> &mut FmChannel {
+        self.make_channel_samples(idx);
+        &mut self.channels[idx]
+    }
+
+    fn make_channel_samples(&mut self, idx: usize) {
+        let channel = &mut self.channels[idx];
+        let Waiting { moments, left, right, made } = &mut self.waiting;
+        let from = mem::replace(&mut made[idx], moments.len());
+        if from == moments.len() {
+            return;
+        }
+        left.resize(moments.len(), 0);
+        right.resize(moments.len(), 0);
+
+        let sums = left[from..].chunks_mut(BLOCK).zip(right[from..].chunks_mut(BLOCK));
+        for (moments, (left, right)) in moments[from..].chunks(BLOCK).zip(sums) {
+            let mut samples = [0; BLOCK];
+            let samples = &mut samples[..moments.len()];
+            let has_dac = idx == 5;
+            let heard = !has_dac || moments.iter().any(|moment| moment.dac.is_none());
+            channel.run(moments, heard, samples);
+            if has_dac {
+                for (sample, moment) in samples.iter_mut().zip(moments) {
+                    *sample = moment.dac.unwrap_or(*sample);
+                }
+            }
+            for (sums, pan_enabled) in [(left, channel.l_output), (right, channel.r_output)] {
+                for (sum, &sample) in sums.iter_mut().zip(&*samples) {
+                    *sum += i32::from(Self::apply_panning(sample, pan_enabled));
+                }
             }
         }
     }
 
-    pub fn sample(&self) -> (i32, i32) {
-        let mut sum_l = 0;
-        let mut sum_r = 0;
-        for (i, channel) in self.channels.iter().enumerate() {
-            let sample = if i == 5 && self.dac_channel_enabled {
-                // Channel 6 is in DAC mode; play PCM sample instead of FM output
-                // Convert unsigned 8-bit sample to a signed 14-bit sample
-                (i16::from(self.dac_channel_sample) - 128) << 6
-            } else {
-                channel.current_output
-            };
-
-            let sample_l = Self::apply_panning(sample, channel.l_output);
-            let sample_r = Self::apply_panning(sample, channel.r_output);
-
-            sum_l += i32::from(sample_l);
-            sum_r += i32::from(sample_r);
-        }
-
+    /// Makes all samples that are due.
+    fn make_samples(&mut self) {
+        (0..6).for_each(|idx| self.make_channel_samples(idx));
+        let Waiting { moments, left, right, made } = &mut self.waiting;
         // Each channel has a range of [-8192, 8191], and then the ladder effect's
-        (sum_l, sum_r)
+        self.output_samples.extend(left.drain(..).zip(right.drain(..)));
+        moments.clear();
+        *made = [0; 6];
     }
 
     pub fn drain_output_samples(&mut self) -> impl Iterator<Item = (i32, i32)> {
+        self.make_samples();
         self.output_samples.drain(..)
     }
 
@@ -743,7 +839,7 @@ impl Ym2612 {
         // Operator comes from bits 2 and 3 of register, except swapped (01=Operator 3, 10=Operator 2)
         let operator_idx = (((register & 0x08) >> 3) | ((register & 0x04) >> 1)) as usize;
 
-        let operator = &mut self.channels[channel_idx].operators[operator_idx];
+        let operator = &mut self.channel_for_write(channel_idx).operators[operator_idx];
         match register >> 4 {
             0x03 => {
                 operator.phase.multiple = value & 0x0F;
@@ -781,7 +877,7 @@ impl Ym2612 {
             0xA0..=0xA2 => {
                 // F-number low bits
                 let channel_idx = base_channel_idx + (register & 0x03) as usize;
-                let channel = &mut self.channels[channel_idx];
+                let channel = self.channel_for_write(channel_idx);
 
                 channel.channel_f_number =
                     u16::from_le_bytes([value, channel.pending_ch_f_number_high]);
@@ -806,7 +902,7 @@ impl Ym2612 {
                     0xAA => 1,
                     _ => unreachable!("nested match expressions"),
                 };
-                let channel = &mut self.channels[channel_idx];
+                let channel = self.channel_for_write(channel_idx);
 
                 let f_num_high = channel.pending_op_f_numbers_high[operator_idx];
                 channel.operator_f_numbers[operator_idx] = u16::from_le_bytes([value, f_num_high]);
@@ -832,31 +928,20 @@ impl Ym2612 {
             0xB0..=0xB2 => {
                 // Algorithm and operator 1 feedback level
                 let channel_idx = base_channel_idx + (register & 0x03) as usize;
-                let channel = &mut self.channels[channel_idx];
+                let channel = self.channel_for_write(channel_idx);
                 channel.algorithm = value & 0x07;
                 channel.feedback_level = (value >> 3) & 0x07;
             }
             0xB4..=0xB6 => {
                 // Stereo control and LFO sensitivity
                 let channel_idx = base_channel_idx + (register & 0x03) as usize;
-                let channel = &mut self.channels[channel_idx];
+                let channel = self.channel_for_write(channel_idx);
                 channel.l_output = value.bit(7);
                 channel.r_output = value.bit(6);
                 channel.am_sensitivity = (value >> 4) & 0x03;
                 channel.fm_sensitivity = value & 0x07;
             }
             _ => {}
-        }
-    }
-
-    #[inline]
-    fn clock(&mut self) {
-        let lfo_counter = self.lfo.counter();
-        // Simulate a 9-bit DAC by masking out the lowest 5 bits of the 14-bit channel outputs
-        let quantization_mask = !((1 << 5) - 1);
-
-        for channel in &mut self.channels {
-            channel.clock(lfo_counter, quantization_mask);
         }
     }
 }
@@ -895,5 +980,107 @@ mod tests {
         };
         assert_eq!(hash(&mut (0..512).map(phase_to_attenuation)), 323504688639208925);
         assert_eq!(hash(&mut (0..0x400).map(attenuation_to_amplitude)), 8681895550828762171);
+    }
+
+    /// Clocks the chip cycle by cycle, with each channel's exact sample.
+    fn tick_exactly(chip: &mut Ym2612, ticks: u32) {
+        for _ in 0..ticks {
+            chip.busy_cycles_remaining = chip.busy_cycles_remaining.saturating_sub(1);
+            chip.sample_divider -= 1;
+            if chip.sample_divider != 0 {
+                continue;
+            }
+            chip.sample_divider = FM_SAMPLE_DIVIDER;
+            chip.lfo.tick();
+            chip.timer_b.tick();
+            let effect = chip.timer_a.tick();
+            if chip.csm_enabled && effect == TimerTickEffect::Overflowed {
+                for operator in &mut chip.channels[2].operators {
+                    if !operator.envelope.is_key_on() {
+                        operator.key_on_or_off(true);
+                        operator.key_on_or_off(false);
+                    }
+                }
+            }
+            let mut sums = (0, 0);
+            for (i, channel) in chip.channels.iter_mut().enumerate() {
+                channel.clock(chip.lfo.counter(), QUANTIZATION_MASK);
+                let sample = if i == 5 && chip.dac_channel_enabled {
+                    (i16::from(chip.dac_channel_sample) - 128) << 6
+                } else {
+                    channel.current_output
+                };
+                sums.0 += i32::from(Ym2612::apply_panning(sample, channel.l_output));
+                sums.1 += i32::from(Ym2612::apply_panning(sample, channel.r_output));
+            }
+            chip.output_samples.push(sums);
+        }
+    }
+
+    fn state(chip: &mut Ym2612) -> Vec<u8> {
+        let mut io = StateIo::save();
+        chip.state(&mut io);
+        io.into_bytes()
+    }
+
+    #[test]
+    fn many_samples_at_once_are_the_same_as_each_cycle() {
+        let mut seed = 1_u64;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            ((seed >> 33) as u32) % below
+        };
+        // Writes are rare in some rounds, so that long blocks and envelopes to their end are there
+        for round in 0..150 {
+            let (mut exact, mut fast) = (Ym2612::new(), Ym2612::new());
+            let ssg = round % 5 == 0;
+            let longest = [60, 600, 6_000, 60_000][round % 4];
+            let mut samples = 0;
+            while samples < 12_000 {
+                for _ in 0..random(12) {
+                    let register = match random(12) {
+                        0..=3 => 0x28,
+                        4 => [0x22, 0x24, 0x25, 0x26, 0x27, 0x2A, 0x2B][random(7) as usize],
+                        5..=6 => 0xA0 + random(0x18),
+                        _ => 0x30 + random(0x60),
+                    } as u8;
+                    let value = match (register, random(4)) {
+                        // Key on for most, and slow rates, quiet operators and no SSG-EG at times
+                        (0x28, 1..) => 0xF0 | random(8) as u8,
+                        (0x50..=0x8F, 0) => random(8) as u8,
+                        (0x90..=0x9F, _) if !ssg => random(8) as u8,
+                        _ => random(256) as u8,
+                    };
+                    let second = random(2) == 1 && register >= 0x30;
+                    for chip in [&mut exact, &mut fast] {
+                        if second {
+                            chip.write_address_2(register);
+                        } else {
+                            chip.write_address_1(register);
+                        }
+                        chip.write_data(value);
+                    }
+                }
+                let ticks = random(longest);
+                samples += ticks / u32::from(FM_SAMPLE_DIVIDER);
+                tick_exactly(&mut exact, ticks);
+                fast.tick(ticks);
+                assert_eq!(exact.read_register(), fast.read_register());
+                match random(40) {
+                    0 => assert!(state(&mut exact) == state(&mut fast), "round {round}"),
+                    1 => {
+                        exact.reset();
+                        fast.reset();
+                    }
+                    2..=8 => {
+                        let exact = mem::take(&mut exact.output_samples);
+                        let fast: Vec<_> = fast.drain_output_samples().collect();
+                        assert!(exact == fast, "round {round}");
+                    }
+                    _ => {}
+                }
+            }
+            assert!(state(&mut exact) == state(&mut fast), "round {round}");
+        }
     }
 }

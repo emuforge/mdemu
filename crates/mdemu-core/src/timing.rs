@@ -1,6 +1,5 @@
 //! Cycle counting and wait state tracking for the Genesis hardware
 
-use crate::vdp;
 use std::mem;
 
 pub const M68K_DIVIDER: u64 = 7;
@@ -11,9 +10,6 @@ pub const Z80_DIVIDER: u64 = 15;
 pub const MAX_WAIT_CPU_CYCLES: u32 = 1225 / M68K_DIVIDER as u32;
 pub const YM2612_DIVIDER: u64 = 7 * 6;
 pub const PSG_DIVIDER: u64 = 15;
-
-// Sync the YM2612 at least once per scanline
-pub const MAX_YM2612_LAG_MCLK: u64 = vdp::MCLK_CYCLES_PER_SCANLINE;
 
 pub const REFRESH_INTERVAL: u32 = 128;
 
@@ -29,6 +25,8 @@ pub struct CycleCounters {
     pub m68k_refresh_counter: u32,
     pub vdp_owns_bus: bool,
     pub z80_halt: bool,
+    /// The Z80 waits ([`crate::waits::Z80Waits`]), and `z80_mclk_cycles` can be behind.
+    pub z80_parked: bool,
 }
 
 forge_state::state_struct!(CycleCounters {
@@ -42,7 +40,7 @@ forge_state::state_struct!(CycleCounters {
     m68k_refresh_counter,
     vdp_owns_bus,
     z80_halt
-});
+} skip { z80_parked });
 
 impl CycleCounters {
     #[inline]
@@ -58,6 +56,7 @@ impl CycleCounters {
             m68k_refresh_counter: 0,
             vdp_owns_bus: false,
             z80_halt: false,
+            z80_parked: false,
         }
     }
 
@@ -174,6 +173,14 @@ impl CycleCounters {
         (self.m68k_mclk_cycles.saturating_sub(self.z80_mclk_cycles) / Z80_DIVIDER) as u32
     }
 
+    /// While the Z80 is parked, brings its time up to now.
+    #[inline]
+    pub fn pass_parked_z80(&mut self) {
+        if self.z80_parked {
+            self.pass_z80_cycles(self.z80_cycles_due());
+        }
+    }
+
     /// The Z80 passed these cycles.
     #[inline]
     pub fn pass_z80_cycles(&mut self, cycles: u32) {
@@ -192,25 +199,21 @@ impl CycleCounters {
         ticks as u32
     }
 
-    /// How many of the PSG's cycles have passed since this was last asked.
+    /// How many of the PSG's cycles have passed until this time since this was last asked.
     #[inline]
-    pub fn take_psg_cycles(&mut self) -> u32 {
+    pub fn take_psg_cycles(&mut self, until: u64) -> u32 {
         // It can be ahead in a savestate
-        let cycles = self.m68k_mclk_cycles.saturating_sub(self.psg_mclk_cycles) / PSG_DIVIDER;
+        let cycles = until.saturating_sub(self.psg_mclk_cycles) / PSG_DIVIDER;
         self.psg_mclk_cycles += cycles * PSG_DIVIDER;
         cycles as u32
     }
 
-    /// The YM2612's samples were taken. The base never notes when, and so takes them after each
-    /// instruction. That makes the same ones, as each access catches up with the YM2612 first.
+    /// The YM2612's samples were taken, at the end of a frame. The base never notes when, and so
+    /// takes them after each instruction. That makes the same ones, as each access catches up with
+    /// the YM2612 first.
     #[inline]
     pub fn ym2612_drained(&mut self) {
         self.last_ym2612_drain_mclk = self.z80_mclk_cycles;
-    }
-
-    #[inline]
-    pub fn ym2612_sync_needed(&self) -> bool {
-        self.last_ym2612_drain_mclk + MAX_YM2612_LAG_MCLK <= self.z80_mclk_cycles
     }
 }
 

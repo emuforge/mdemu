@@ -361,6 +361,13 @@ impl Ports {
     }
 
     #[inline]
+    /// Whether time changes something.
+    pub fn is_counting(&self) -> bool {
+        self.0[..2].iter().any(|port| {
+            port.controller.flip_reset_counter != 0 || port.pins.cycles_until_th_high != 0
+        })
+    }
+
     pub fn tick(&mut self, m68k_cycles: u32) {
         for port in &mut self.0[..2] {
             port.controller.tick(m68k_cycles, &mut port.pins);

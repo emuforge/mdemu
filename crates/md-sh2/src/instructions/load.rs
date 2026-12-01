@@ -371,6 +371,7 @@ impl Sh2 {
     // Loads the status register from a general-purpose register
     pub(crate) fn ldc_rm_sr(&mut self, opcode: u16) {
         let n = rn(opcode);
+        self.look_again = true;
         self.registers.sr = self.registers.gpr[n].into();
     }
 
@@ -395,6 +396,7 @@ impl Sh2 {
         let address = self.registers.gpr[m];
         self.registers.gpr[m] = address.wrapping_add(4);
 
+        self.look_again = true;
         self.registers.sr = self.read_longword(address, bus).into();
 
         bus.increment_cycle_counter(2);

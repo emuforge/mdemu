@@ -316,6 +316,23 @@ impl DmaController {
         }
     }
 
+    /// Whether [`Self::channel_ready`] would find no channel and change nothing.
+    pub fn is_idle<B: BusInterface>(&self, bus: &B) -> bool {
+        if !self.operation.dma_master_enabled || self.operation.address_error {
+            return true;
+        }
+        self.channels.iter().enumerate().all(|(idx, channel)| {
+            let control = &channel.control;
+            !control.dma_enabled
+                || control.dma_complete
+                || control.transfer_address_mode == DmaTransferAddressMode::Single
+                || !(control.auto_request
+                    || (idx == 0 && bus.dma_request_0())
+                    || (idx == 1 && bus.dma_request_1())
+                    || (control.bus_mode == DmaBusMode::CycleStealing && channel.just_ran))
+        })
+    }
+
     pub fn channel_ready<B: BusInterface>(&mut self, bus: &mut B) -> Option<usize> {
         if !self.operation.dma_master_enabled || self.operation.address_error {
             return None;

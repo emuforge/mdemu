@@ -61,6 +61,14 @@ impl SerialInterface {
         self.clock_select < 4 && self.transfer_clocks <= estimate_tx_clocks(3, u8::MAX)
     }
 
+    /// Whether [`Self::process`] does nothing, as nothing is sent, and no byte is waited for.
+    #[inline]
+    pub fn is_idle(&self) -> bool {
+        (!self.rx_enabled || self.rx_data_full)
+            && self.transfer_clocks == 0
+            && (!self.tx_enabled || self.tx_data_empty)
+    }
+
     pub fn process<B: BusInterface>(&mut self, sh2_clocks_elapsed: u64, bus: &mut B) {
         if self.rx_enabled
             && !self.rx_data_full

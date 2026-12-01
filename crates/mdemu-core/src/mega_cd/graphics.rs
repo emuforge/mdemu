@@ -381,6 +381,20 @@ impl GraphicsCoprocessor {
         }
     }
 
+    /// Whether it works on an operation.
+    pub fn is_working(&self) -> bool {
+        self.state != State::Idle
+    }
+
+    /// How many cycles there are until it may do something, and not only be nearer to it.
+    pub fn cycles_until_due(&self) -> u64 {
+        match self.state {
+            State::Idle => u64::MAX,
+            State::Processing { operation_performed: false, .. } => 0,
+            State::Processing { mclk_cycles_remaining, .. } => mclk_cycles_remaining,
+        }
+    }
+
     pub fn interrupt_pending(&self) -> bool {
         self.interrupt_pending
     }

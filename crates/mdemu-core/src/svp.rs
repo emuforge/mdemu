@@ -6,7 +6,7 @@
 mod ssp1601;
 
 use md_bits::{GetBit, U16Ext};
-use std::array;
+use std::{array, mem};
 
 const SVP_ENTRY_POINT: u16 = 0x400;
 
@@ -24,7 +24,7 @@ type Iram = [u16; IRAM_LEN_WORDS];
 type InternalRam = [u16; INTERNAL_RAM_LEN_WORDS];
 
 // ST register, control and status bits
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct StatusRegister {
     // Control bits
     loop_size: u8,
@@ -69,7 +69,7 @@ impl From<StatusRegister> for u16 {
 }
 
 // STACK register, port to a 6-level hardware stack
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct StackRegister {
     stack: [u16; STACK_LEN as usize],
     pointer: u8,
@@ -92,7 +92,7 @@ impl StackRegister {
 // PM0-4 registers, which are ports used by the DSP to access external memory.
 // Each PM register can be individually configured with an external memory address, auto-increment
 // settings, and an overwrite mode for writes
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct ProgrammableMemoryRegister {
     address: u32,
     auto_increment: u32,
@@ -176,7 +176,7 @@ impl PmcWaitingFor {
 }
 
 // PMC register, used to program the PM registers
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct ProgrammableMemoryControlRegister {
     waiting_for: PmcWaitingFor,
     address: u16,
@@ -225,7 +225,7 @@ impl ProgrammableMemoryControlRegister {
 }
 
 // XST register, an R/W register used for communication between the DSP and the 68000
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq)]
 struct ExternalStatusRegister {
     value: u16,
     m68k_written: bool,
@@ -262,7 +262,7 @@ impl ExternalStatusRegister {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 struct Registers {
     // General registers (0-7)
     x: u16,
@@ -329,9 +329,19 @@ pub struct Svp {
     ram0: Box<InternalRam>,
     ram1: Box<InternalRam>,
     halted: bool,
+    /// How many of the 68000's cycles it still has to run for. Nothing can be seen of it until the
+    /// 68000 reaches its memory or registers, so it runs then. It is 0 in a state.
+    owed: u32,
+    /// Something was written to its memory since it was last asked whether it only waits. It is
+    /// only used while it runs.
+    memory_written: bool,
 }
 
-forge_state::state_struct!(Svp { registers, dram, iram, ram0, ram1, halted });
+forge_state::state_struct!(Svp { registers, dram, iram, ram0, ram1, halted } skip { owed, memory_written });
+
+/// It runs after this many of the 68000's cycles at the latest, so that no frame has much more to
+/// do than others.
+const MOST_OWED: u32 = 16 * 1024;
 
 impl Svp {
     pub fn new() -> Self {
@@ -342,6 +352,8 @@ impl Svp {
             ram0: vec![0; INTERNAL_RAM_LEN_WORDS].into_boxed_slice().try_into().unwrap(),
             ram1: vec![0; INTERNAL_RAM_LEN_WORDS].into_boxed_slice().try_into().unwrap(),
             halted: false,
+            owed: 0,
+            memory_written: false,
         }
     }
 
@@ -357,26 +369,38 @@ impl Svp {
                 .all(|r| r.address <= EXTERNAL_MEMORY_MASK)
     }
 
+    /// Lets it run for as long as the 68000 just did.
+    #[inline]
     pub fn tick(&mut self, rom: &[u16], m68k_cycles: u32) {
-        if self.halted {
+        self.owed += m68k_cycles;
+        if self.owed >= MOST_OWED {
+            self.catch_up(rom);
+        }
+    }
+
+    /// Runs it up to now. It has to be done before anything of it is read, written or saved from
+    /// outside. Whether it is halted cannot change before that.
+    pub fn catch_up(&mut self, rom: &[u16]) {
+        let m68k_cycles = mem::take(&mut self.owed);
+        if m68k_cycles == 0 || self.halted {
             return;
         }
 
         // Somewhat arbitrarily execute 3 instructions for every 68k cycle; this is close enough to
         // the chip's actual speed of somewhere in the 20-25 MHz range, and Virtua Racing's code is
         // not timing-sensitive
-        for _ in 0..3 * m68k_cycles {
-            // At startup, the SVP spins until the 68000 writes to the XST; don't execute until that
-            // happens
-            if self.registers.pc == SVP_ENTRY_POINT && !self.registers.xst.m68k_written {
-                return;
-            }
+        ssp1601::run(self, rom, 3 * m68k_cycles);
+    }
 
-            ssp1601::execute_instruction(self, rom);
-        }
+    /// What was loaded is as it was when it was saved, without anything that it still has to do.
+    pub fn loaded(&mut self) {
+        self.owed = 0;
     }
 
     pub fn m68k_read(&mut self, address: u32, rom: &[u16]) -> u16 {
+        if address > 0x1FFFFF {
+            self.catch_up(rom);
+        }
         match address {
             0xA15004 => {
                 // XST status; reads clear the SSP1601 written flag
@@ -389,7 +413,7 @@ impl Svp {
         }
     }
 
-    pub fn m68k_peek(&self, address: u32, rom: &[u16]) -> u16 {
+    fn m68k_peek(&self, address: u32, rom: &[u16]) -> u16 {
         match address {
             0x000000..=0x1FFFFF => {
                 // ROM
@@ -414,7 +438,8 @@ impl Svp {
         }
     }
 
-    pub fn m68k_write_byte(&mut self, address: u32, value: u8) {
+    pub fn m68k_write_byte(&mut self, address: u32, value: u8, rom: &[u16]) {
+        self.catch_up(rom);
         match address {
             0x300000..=0x37FFFF => {
                 // DRAM, mirrored every 128KB / $1FFFF
@@ -428,15 +453,16 @@ impl Svp {
             _ => {
                 // Treat other writes as word-size
                 if address.bit(0) {
-                    self.m68k_write_word(address & !1, value.into());
+                    self.m68k_write_word(address & !1, value.into(), rom);
                 } else {
-                    self.m68k_write_word(address, u16::from(value) << 8);
+                    self.m68k_write_word(address, u16::from(value) << 8, rom);
                 }
             }
         }
     }
 
-    pub fn m68k_write_word(&mut self, address: u32, value: u16) {
+    pub fn m68k_write_word(&mut self, address: u32, value: u16, rom: &[u16]) {
+        self.catch_up(rom);
         match address {
             0x300000..=0x37FFFF => {
                 // DRAM, mirrored every 128KB / $1FFFF
@@ -492,6 +518,7 @@ impl Svp {
     }
 
     fn write_external_memory(&mut self, address: u32, value: u16) {
+        self.memory_written = true;
         match address {
             0x180000..=0x18FFFF => {
                 // DRAM
@@ -507,3 +534,6 @@ impl Svp {
         }
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -70,6 +70,22 @@ impl BusInterface for Memory<'_> {
     fn should_stop_execution(&self) -> bool {
         self.cycles >= self.limit
     }
+
+    fn can_look<const SIZE: u8>(&self, _address: u32) -> bool {
+        true
+    }
+
+    fn look<const SIZE: u8>(&mut self, address: u32) -> u32 {
+        self.read::<SIZE>(address)
+    }
+
+    fn cycles(&self) -> u64 {
+        self.cycles
+    }
+
+    fn cycles_left(&self) -> u64 {
+        self.limit.saturating_sub(self.cycles)
+    }
 }
 
 /// Memory with a program at 0x100, and a stack at its end.

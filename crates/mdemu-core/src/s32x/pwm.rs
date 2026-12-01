@@ -161,7 +161,19 @@ impl Sound {
     const CYCLES: u64 = crate::sound::CYCLES * 3 / 7;
 
     /// The level stays for as long as this.
-    fn pass(&mut self, mut cycles: u64) {
+    #[inline]
+    fn pass(&mut self, cycles: u64) {
+        if (1..Self::CYCLES - self.cycles).contains(&cycles) {
+            for (sum, level) in self.sum.iter_mut().zip(self.level) {
+                *sum += level * cycles as f64;
+            }
+            self.cycles += cycles;
+        } else {
+            self.pass_samples(cycles);
+        }
+    }
+
+    fn pass_samples(&mut self, mut cycles: u64) {
         while cycles != 0 {
             let part = cycles.min(Self::CYCLES - self.cycles);
             for (sum, level) in self.sum.iter_mut().zip(self.level) {
@@ -177,9 +189,9 @@ impl Sound {
         }
     }
 
-    /// Whether the next sample is there.
-    pub fn is_ready(&self) -> bool {
-        !self.ready.is_empty()
+    /// How many samples are there.
+    pub fn ready(&self) -> usize {
+        self.ready.len()
     }
 
     /// The next sample, when it is there.
@@ -227,7 +239,8 @@ impl PwmChip {
             && self.sound.is_sane()
     }
 
-    pub fn tick(&mut self, mut sh2_cycles: u64, system_registers: &mut SystemRegisters) {
+    #[inline]
+    pub fn tick(&mut self, sh2_cycles: u64, system_registers: &mut SystemRegisters) {
         if (self.control.l_out.is_off() && self.control.r_out.is_off()) || self.cycle_register == 1
         {
             // PWM counters are stopped when both channels are off
@@ -236,6 +249,15 @@ impl PwmChip {
             return;
         }
 
+        if sh2_cycles < self.cycle_counter {
+            self.cycle_counter -= sh2_cycles;
+            self.sound.pass(sh2_cycles);
+        } else {
+            self.tick_samples(sh2_cycles, system_registers);
+        }
+    }
+
+    fn tick_samples(&mut self, mut sh2_cycles: u64, system_registers: &mut SystemRegisters) {
         while sh2_cycles != 0 {
             let prev_cycle_counter = self.cycle_counter;
             self.cycle_counter = self.cycle_counter.saturating_sub(sh2_cycles);
@@ -402,5 +424,55 @@ mod tests {
         assert_eq!(sound.pop(), Some([0.25, 0.25]));
         assert_eq!(sound.pop(), Some([0.0, 0.5]));
         assert_eq!(sound.pop(), None);
+    }
+
+    #[test]
+    fn time_without_a_sample_passes_as_it_does_with_one() {
+        let bytes = |chip: &mut PwmChip, registers: &mut SystemRegisters| {
+            let mut io = forge_state::StateIo::save();
+            io.io(chip);
+            io.io(registers);
+            io.into_bytes()
+        };
+        let mut random = 0x1234_5678_u32;
+        let mut next = |end: u32| {
+            random ^= random << 13;
+            random ^= random >> 17;
+            random ^= random << 5;
+            (random >> 8) % end
+        };
+        let mut fast = (PwmChip::new(), SystemRegisters::new(true));
+        fast.1.master_interrupts.pwm_enabled = true;
+        fast.0.sh2_write_register(0x4030, 0x0385);
+        fast.0.sh2_write_register(0x4032, 1047);
+        let mut exact = fast.clone();
+        for step in 0..40_000 {
+            let (cycles, value) = (next([60, 60, 2000][step % 3]), next(1100));
+            let event = next(60);
+            for (chip, registers) in [&mut fast, &mut exact] {
+                match event {
+                    0..=3 => chip.sh2_write_register(0x4034, value as u16),
+                    4 => chip.sh2_write_register(0x4036, value as u16),
+                    5 => chip.sh2_write_register(0x4032, 2 + value as u16),
+                    6 => registers.master_interrupts.pwm_pending = false,
+                    _ => {}
+                }
+            }
+            fast.0.tick(cycles.into(), &mut fast.1);
+            exact.0.tick_samples(cycles.into(), &mut exact.1);
+            let (a, b) = (&mut fast, &mut exact);
+            assert_eq!(bytes(&mut a.0, &mut a.1), bytes(&mut b.0, &mut b.1));
+            for chip in [&mut a.0, &mut b.0] {
+                while chip.sound.pop().is_some() {}
+            }
+
+            // The same for the sound alone
+            let mut parts = fast.0.sound.clone();
+            let mut whole = parts.clone();
+            parts.pass(cycles.into());
+            whole.pass_samples(cycles.into());
+            assert_eq!(parts.sum.map(f64::to_bits), whole.sum.map(f64::to_bits));
+            assert_eq!((parts.cycles, parts.ready), (whole.cycles, whole.ready));
+        }
     }
 }

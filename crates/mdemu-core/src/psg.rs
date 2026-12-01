@@ -2,7 +2,7 @@
 
 use forge_state::{StateIo, Stateful};
 use md_bits::GetBit;
-use std::{array, cmp};
+use std::{array, cmp, iter, mem};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WaveOutput {
@@ -74,6 +74,22 @@ impl SquareWaveGenerator {
         self.tone = (self.tone & 0x000F) | (u16::from(data & 0x3F) << 4);
     }
 
+    /// The same as this many clocks.
+    fn pass(&mut self, clocks: usize) {
+        // 0 is 1 here, as both change the output with the next clock
+        let first = usize::from(cmp::max(self.counter, 1));
+        if clocks < first {
+            self.counter -= clocks as u16;
+            return;
+        }
+        let period = usize::from(cmp::max(self.tone, 1));
+        let after = clocks - first;
+        self.counter = (period - after % period) as u16;
+        if (after / period).is_multiple_of(2) {
+            self.current_output = self.current_output.invert();
+        }
+    }
+
     fn clock(&mut self) {
         self.counter = self.counter.saturating_sub(1);
         if self.counter == 0 {
@@ -83,8 +99,8 @@ impl SquareWaveGenerator {
         }
     }
 
-    fn sample(self, volume_table: &[f64; 16]) -> f64 {
-        f64::from(self.current_output) * volume_table[self.attenuation as usize]
+    fn volume(self) -> f64 {
+        ATTENUATION_TO_VOLUME[self.attenuation as usize]
     }
 }
 
@@ -205,8 +221,21 @@ impl NoiseGenerator {
         }
     }
 
-    fn sample(&self, volume_table: &[f64; 16]) -> f64 {
-        f64::from(self.current_lfsr_output) * volume_table[self.attenuation as usize]
+    /// The same as this many clocks.
+    fn pass(&mut self, mut clocks: usize, tone2: u16) {
+        while clocks != 0 {
+            let quiet = usize::from(self.counter.saturating_sub(1)).min(clocks);
+            self.counter -= quiet as u16;
+            clocks -= quiet;
+            if clocks != 0 {
+                self.clock(tone2);
+                clocks -= 1;
+            }
+        }
+    }
+
+    fn volume(&self) -> f64 {
+        ATTENUATION_TO_VOLUME[self.attenuation as usize]
     }
 }
 
@@ -249,26 +278,43 @@ impl Register {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Sn76489TickEffect {
-    None,
-    Clocked,
-}
-
 #[derive(Debug, Clone)]
 pub struct Sn76489 {
     square_wave_channels: [SquareWaveGenerator; 3],
     noise_channel: NoiseGenerator,
     latched_register: Register,
     divider: u8,
+    /// Cycles that have passed, and for which nothing was done yet. Only a write can change what
+    /// happens in them.
+    waiting_cycles: u32,
+    /// The samples that nobody took yet.
+    samples: Vec<f64>,
 }
 
-forge_state::state_struct!(Sn76489 {
-    square_wave_channels,
-    noise_channel,
-    latched_register,
-    divider
-});
+impl Stateful for Sn76489 {
+    fn state(&mut self, io: &mut StateIo) {
+        self.make_samples();
+        let Self {
+            square_wave_channels,
+            noise_channel,
+            latched_register,
+            divider,
+            waiting_cycles: _,
+            // They are taken at the end of each frame, and states are from there
+            samples,
+        } = self;
+        square_wave_channels.state(io);
+        noise_channel.state(io);
+        latched_register.state(io);
+        divider.state(io);
+        if io.loading() {
+            samples.clear();
+        }
+    }
+}
+
+/// The volume that stands for silence.
+const SILENT: u8 = 0x0F;
 
 const SN76489_DIVIDER: u8 = 16;
 
@@ -279,6 +325,8 @@ impl Sn76489 {
             noise_channel: NoiseGenerator::new(),
             latched_register: Register::Tone0,
             divider: SN76489_DIVIDER,
+            waiting_cycles: 0,
+            samples: Vec::with_capacity(4096),
         }
     }
 
@@ -329,6 +377,7 @@ impl Sn76489 {
     }
 
     pub fn write(&mut self, value: u8) {
+        self.make_samples();
         if value.bit(7) {
             // LATCH/DATA byte
             self.latched_register = Register::from_latch_byte(value);
@@ -339,36 +388,79 @@ impl Sn76489 {
         }
     }
 
+    /// These cycles have passed. Their samples are made later, many at once.
     #[inline]
-    pub fn tick(&mut self) -> Sn76489TickEffect {
-        self.divider -= 1;
-        if self.divider == 0 {
-            self.divider = SN76489_DIVIDER;
-
-            for channel in &mut self.square_wave_channels {
-                channel.clock();
-            }
-            self.noise_channel.clock(self.square_wave_channels[2].tone);
-
-            Sn76489TickEffect::Clocked
-        } else {
-            Sn76489TickEffect::None
-        }
+    pub fn pass(&mut self, cycles: u32) {
+        self.waiting_cycles += cycles;
     }
 
-    /// Runs for these cycles, and stops after one that makes a sample. Says whether it did. What is
-    /// left of the cycles stays. Nothing happens in the cycles between two samples.
-    #[inline]
-    pub fn run_to_sample(&mut self, cycles: &mut u32) -> bool {
-        let before = u32::from(self.divider) - 1;
-        if *cycles <= before {
-            self.divider -= *cycles as u8;
-            *cycles = 0;
-            return false;
+    /// Takes the samples of all cycles that have passed.
+    pub fn drain_samples(&mut self) -> impl Iterator<Item = f64> {
+        self.make_samples();
+        self.samples.drain(..)
+    }
+
+    /// Makes a sample for each 16 cycles that have passed.
+    fn make_samples(&mut self) {
+        let cycles = mem::take(&mut self.waiting_cycles);
+        let first = u32::from(self.divider);
+        if cycles < first {
+            self.divider -= cycles as u8;
+            return;
         }
-        *cycles -= before + 1;
-        self.divider = 1;
-        self.tick() == Sn76489TickEffect::Clocked
+        let divider = u32::from(SN76489_DIVIDER);
+        self.divider = (divider - (cycles - first) % divider) as u8;
+        self.make((1 + (cycles - first) / divider) as usize);
+    }
+
+    /// Makes this many samples. It goes from one change of a channel that can be heard to the next,
+    /// as all samples between them are the same. The volumes stay, so there are only 16 different
+    /// samples. A channel that cannot be heard adds 0 to each.
+    fn make(&mut self, mut left: usize) {
+        let values: [f64; 16] = array::from_fn(|outputs| {
+            let wave = |i: u8| f64::from(u8::from(outputs.bit(i)));
+            self.sample_of([0, 1, 2, 3].map(wave))
+        });
+        let tone2 = self.square_wave_channels[2].tone;
+        let heard = self.square_wave_channels.map(|channel| channel.attenuation != SILENT);
+        let noise_heard = self.noise_channel.attenuation != SILENT;
+        for (channel, heard) in self.square_wave_channels.iter_mut().zip(heard) {
+            if !heard {
+                channel.pass(left);
+            }
+        }
+        if !noise_heard {
+            self.noise_channel.pass(left, tone2);
+        }
+
+        while left != 0 {
+            let mut same = left;
+            let mut outputs = 0;
+            for (i, channel) in self.square_wave_channels.iter_mut().enumerate() {
+                if heard[i] {
+                    channel.clock();
+                    same = same.min(channel.counter.into());
+                    outputs |= (channel.current_output as usize) << i;
+                }
+            }
+            if noise_heard {
+                self.noise_channel.clock(tone2);
+                // 0 is 1 here, as both end with the next clock
+                same = same.min(cmp::max(self.noise_channel.counter, 1).into());
+                outputs |= (self.noise_channel.current_lfsr_output as usize) << 3;
+            }
+            self.samples.extend(iter::repeat_n(values[outputs], same));
+            // One of them was clocked already
+            for (channel, heard) in self.square_wave_channels.iter_mut().zip(heard) {
+                if heard {
+                    channel.counter -= same as u16 - 1;
+                }
+            }
+            if noise_heard {
+                self.noise_channel.counter -= same as u16 - 1;
+            }
+            left -= same;
+        }
     }
 
     /// Whether its values fit the chip's registers.
@@ -378,11 +470,10 @@ impl Sn76489 {
             && self.square_wave_channels.iter().all(|c| c.tone < 0x400 && c.attenuation < 16)
     }
 
-    /// All four channels together, from 0 to 1.
-    pub fn sample(&self) -> f64 {
-        let volumes = &ATTENUATION_TO_VOLUME;
-        let [a, b, c] = self.square_wave_channels.map(|channel| channel.sample(volumes));
-        (a + b + c + self.noise_channel.sample(volumes)) / 4.0
+    /// All four channels together, from 0 to 1, when their waves are these, each 0 or 1.
+    fn sample_of(&self, [a, b, c, noise]: [f64; 4]) -> f64 {
+        let [x, y, z] = self.square_wave_channels.map(|channel| channel.volume());
+        (a * x + b * y + c * z + noise * self.noise_channel.volume()) / 4.0
     }
 }
 
@@ -390,27 +481,70 @@ impl Sn76489 {
 mod tests {
     use super::*;
 
-    #[test]
-    fn running_to_each_sample_is_the_same_as_each_cycle() {
-        let mut each = Sn76489::new();
-        for value in [0x81, 0x00, 0x90, 0xA5, 0x03, 0xB3, 0xCF, 0x3F, 0xD6, 0xE7, 0xF1] {
-            each.write(value);
+    /// Clocks the chip cycle by cycle, with a sample for each clock.
+    fn tick_exactly(chip: &mut Sn76489, cycles: u32) {
+        for _ in 0..cycles {
+            chip.divider -= 1;
+            if chip.divider != 0 {
+                continue;
+            }
+            chip.divider = SN76489_DIVIDER;
+            for channel in &mut chip.square_wave_channels {
+                channel.clock();
+            }
+            chip.noise_channel.clock(chip.square_wave_channels[2].tone);
+            let [a, b, c] = chip.square_wave_channels.map(|channel| {
+                f64::from(channel.current_output)
+                    * ATTENUATION_TO_VOLUME[channel.attenuation as usize]
+            });
+            let noise = f64::from(chip.noise_channel.current_lfsr_output)
+                * ATTENUATION_TO_VOLUME[chip.noise_channel.attenuation as usize];
+            chip.samples.push((a + b + c + noise) / 4.0);
         }
-        let mut all = each.clone();
-        for n in 0..20_000_u32 {
-            let mut cycles = n * 7 % 83;
-            let mut samples = Vec::new();
-            for _ in 0..cycles {
-                if each.tick() == Sn76489TickEffect::Clocked {
-                    samples.push(each.sample());
-                }
+    }
+
+    #[test]
+    fn many_samples_at_once_are_the_same_as_each_cycle() {
+        let mut seed = 1_u64;
+        let mut random = |below: u32| {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            ((seed >> 33) as u32) % below
+        };
+        let (mut exact, mut fast) = (Sn76489::new(), Sn76489::new());
+        for round in 0..6_000 {
+            for _ in 0..random(6) {
+                // Often a volume, and often silence. The tones include 0, 1 and other short ones
+                let value = match random(8) {
+                    0..=1 => 0x90 | random(4) << 5 | random(16),
+                    2 => 0x9F | random(4) << 5,
+                    3 => 0x80 | random(3) << 5 | random(2),
+                    4 => random(2),
+                    5 => 0xE0 | random(8),
+                    _ => random(256),
+                };
+                exact.write(value as u8);
+                fast.write(value as u8);
             }
-            let mut other = Vec::new();
-            while all.run_to_sample(&mut cycles) {
-                other.push(all.sample());
+            let cycles = random([17, 400, 60_000][round % 3]);
+            tick_exactly(&mut exact, cycles);
+            for part in [cycles / 3, cycles - cycles / 3] {
+                fast.pass(part);
             }
-            assert_eq!((samples, cycles), (other, 0));
-            assert_eq!(format!("{each:?}"), format!("{all:?}"));
+            if random(3) == 0 {
+                let exact = mem::take(&mut exact.samples);
+                let fast: Vec<_> = fast.drain_samples().collect();
+                assert_eq!(exact.len(), fast.len());
+                assert!(exact.iter().zip(&fast).all(|(a, b)| a.to_bits() == b.to_bits()));
+            }
+            // All but the samples
+            let state = |chip: &mut Sn76489| {
+                let mut io = StateIo::save();
+                chip.state(&mut io);
+                io.into_bytes()
+            };
+            if random(3) == 0 {
+                assert!(state(&mut exact) == state(&mut fast), "round {round}");
+            }
         }
     }
 }

@@ -1,8 +1,9 @@
 //! Samsung SSP1601 DSP, the primary component of the SVP
 
-use crate::svp::{PmcWaitingFor, StatusRegister, Svp};
+use crate::svp::{PmcWaitingFor, Registers, SVP_ENTRY_POINT, StatusRegister, Svp};
 use md_bits::GetBit;
 use std::fmt::{Display, Formatter};
+use std::mem;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AluOp {
@@ -146,7 +147,45 @@ impl Display for AddressingMode {
     }
 }
 
-pub fn execute_instruction(svp: &mut Svp, rom: &[u16]) {
+/// Executes this many instructions, while nothing outside of the chip changes any of it.
+///
+/// So once it is as it was before, it does the same again until the end. It mostly waits like
+/// that for the 68000, and only what is left of the last time around has to be executed then.
+/// This is looked for where it jumps back: its memory has to be as it was, which it is when
+/// nothing was written, and so does all else that it has, which is its registers.
+pub fn run(svp: &mut Svp, rom: &[u16], instructions: u32) {
+    let mut left = instructions;
+    // Where the last jump back went to, and what there was when that had already happened before
+    // without anything being written. Copying only then makes the other jumps quicker
+    let mut target = None;
+    let mut earlier: Option<(Registers, u32)> = None;
+    while left != 0 {
+        // At startup, the SVP spins until the 68000 writes to the XST; don't execute until that
+        // happens
+        let pc = svp.registers.pc;
+        if pc == SVP_ENTRY_POINT && !svp.registers.xst.m68k_written {
+            return;
+        }
+        execute_instruction(svp, rom);
+        left -= 1;
+
+        if svp.registers.pc > pc {
+            continue;
+        }
+        if mem::take(&mut svp.memory_written) || target != Some(svp.registers.pc) {
+            target = Some(svp.registers.pc);
+            earlier = None;
+        } else if let Some((registers, left_then)) = &earlier
+            && *registers == svp.registers
+        {
+            left %= left_then - left;
+        } else {
+            earlier = Some((svp.registers.clone(), left));
+        }
+    }
+}
+
+pub(super) fn execute_instruction(svp: &mut Svp, rom: &[u16]) {
     let opcode = fetch_operand(svp, rom);
 
     // The first 8 bits are enough to distinguish between all opcodes
@@ -598,6 +637,7 @@ fn read_addressing_mode(svp: &mut Svp, rom: &[u16], source: AddressingMode) -> u
 
             let indirect_addr = ram[ram_addr as usize];
             ram[ram_addr as usize] = indirect_addr.wrapping_add(1);
+            svp.memory_written = true;
 
             svp.read_program_memory(indirect_addr, rom)
         }
@@ -641,6 +681,7 @@ fn write_addressing_mode(svp: &mut Svp, dest: AddressingMode, value: u16) {
             }
         }
         AddressingMode::Indirect { bank, pointer, modifier } => {
+            svp.memory_written = true;
             // Write a value to internal RAM using a pointer register
             let ram_addr = read_pointer(svp, bank, pointer, modifier);
             match bank {
@@ -652,15 +693,18 @@ fn write_addressing_mode(svp: &mut Svp, dest: AddressingMode, value: u16) {
                 }
             }
         }
-        AddressingMode::Direct { bank, address } => match bank {
-            // Write a value to internal RAM using a direct address
-            RamBank::Zero => {
-                svp.ram0[address as usize] = value;
+        AddressingMode::Direct { bank, address } => {
+            svp.memory_written = true;
+            match bank {
+                // Write a value to internal RAM using a direct address
+                RamBank::Zero => {
+                    svp.ram0[address as usize] = value;
+                }
+                RamBank::One => {
+                    svp.ram1[address as usize] = value;
+                }
             }
-            RamBank::One => {
-                svp.ram1[address as usize] = value;
-            }
-        },
+        }
         AddressingMode::DoubleIndirect { .. }
         | AddressingMode::Immediate
         | AddressingMode::ShortImmediate(..)

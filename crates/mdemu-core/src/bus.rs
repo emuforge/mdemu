@@ -94,6 +94,27 @@ impl VdpBusView for DmaView<'_> {
     }
 }
 
+/// A switch for tests, which is always off in a build that is not one.
+#[derive(Debug, Default)]
+pub struct Exact {
+    #[cfg(test)]
+    pub on: bool,
+}
+
+impl Exact {
+    #[cfg(test)]
+    fn is_on(&self) -> bool {
+        self.on
+    }
+
+    #[cfg(not(test))]
+    #[inline(always)]
+    #[allow(clippy::unused_self)]
+    const fn is_on(&self) -> bool {
+        false
+    }
+}
+
 #[derive(Debug)]
 pub struct Bus {
     pub cartridge: Cartridge,
@@ -115,12 +136,31 @@ pub struct Bus {
     pub m68k_reset: bool,
     pub mixer: Mixer,
     pub region: Region,
+    /// How many master clock cycles the VDP is behind. It is 0 between two frames.
+    behind: u64,
+    /// Until it is so far behind, nothing can be seen that it would do ([`Vdp::quiet_mclk`]).
+    /// At 0, it does not get behind.
+    quiet: u64,
+    /// How long the 68000's instruction takes that the Z80 now runs beside. Its time has not
+    /// passed yet for the others.
+    pub running_mclk: u64,
+    /// Something happened that a program can wait for, or that happens again each time that it
+    /// does: anything but reading memory that only a write changes.
+    pub stirred: bool,
+    /// The same for the Z80. Its bus and reset lines and its interrupt count too.
+    pub z80_stirred: bool,
+    /// Its interrupt line after the last access or event of the VDP.
+    z80_interrupt: md_z80::InterruptLine,
+    /// Before this address, there is only the cartridge's program ([`Cartridge::plain_end`]).
+    plain_end: u32,
+    /// Only tests can change this.
+    pub exact: Exact,
 }
 
 forge_state::state_struct!(Bus {
     cartridge, memory, vdp, psg, ym2612, ports, z80_bank, z80_signals, pending_writes, cycles,
     open_bus, m68k_opcode, m68k_reset, mixer,
-} skip { s32x, mega_cd, region });
+} skip { s32x, mega_cd, region, behind, quiet, running_mclk, stirred, z80_stirred, z80_interrupt, plain_end, exact });
 
 impl Bus {
     pub fn new(
@@ -134,6 +174,7 @@ impl Bus {
         // With a disc, there is no cartridge in it
         let in_slot = mega_cd.is_none();
         let s32x = cartridge.needs_32x().then(|| Box::new(Sega32X::new(timing, in_slot)));
+        let plain_end = if s32x.is_none() && in_slot { cartridge.plain_end() } else { 0 };
         Self {
             vdp: Vdp::new(timing, s32x.is_some()),
             cartridge,
@@ -152,6 +193,14 @@ impl Bus {
             m68k_reset: true,
             mixer: Mixer::new(timing),
             region,
+            behind: 0,
+            quiet: 0,
+            running_mclk: 0,
+            stirred: false,
+            z80_stirred: false,
+            z80_interrupt: InterruptLine::High,
+            plain_end,
+            exact: Exact::default(),
         }
     }
 
@@ -196,10 +245,18 @@ impl Bus {
         self.cartridge.tick(m68k_cycles);
         self.ports.tick(m68k_cycles);
 
-        let mut psg_cycles = self.cycles.take_psg_cycles();
-        while self.psg.run_to_sample(&mut psg_cycles) {
-            self.mixer.push_psg(self.psg.sample());
+        self.behind += mclk_cycles;
+        if self.behind < self.quiet {
+            self.tick_slot(mclk_cycles);
+            if !m68k_wait {
+                self.vdp.update_interrupt_latches();
+            }
+            self.apply_pending_writes();
+            return VdpTickEffect::None;
         }
+        // All but this instruction's time was quiet, and this is as if it was never behind
+        self.vdp.pass_quiet(self.behind - mclk_cycles);
+        self.behind = 0;
 
         let effect = self.vdp.tick(
             mclk_cycles,
@@ -212,26 +269,12 @@ impl Bus {
             },
         );
 
-        if self.cycles.ym2612_sync_needed() || effect == VdpTickEffect::FrameComplete {
-            self.sync_ym2612();
-            self.cycles.ym2612_drained();
-
-            for sample in self.ym2612.drain_output_samples() {
-                self.mixer.push_ym2612(sample);
-            }
-            self.mixer.mix(
-                self.s32x.as_mut().map(|s32x| s32x.sound()),
-                self.mega_cd.as_mut().map(|mega_cd| mega_cd.sound()),
-            );
+        // Nothing needs the samples before, and many at once take less time
+        if effect == VdpTickEffect::FrameComplete {
+            self.mix_sound();
         }
 
-        if let Some(mega_cd) = &mut self.mega_cd {
-            mega_cd.tick(mclk_cycles);
-        }
-
-        if let Some(s32x) = &mut self.s32x {
-            s32x.tick(mclk_cycles, self.vdp.scanlines_in_current_frame(), &mut self.cartridge);
-        }
+        self.tick_slot(mclk_cycles);
 
         check_for_long_dma_skip(&self.vdp, &mut self.cycles);
 
@@ -247,7 +290,81 @@ impl Bus {
             s32x.composite_frame(&mut self.vdp);
         }
 
+        self.quiet = if self.is_exact() { 0 } else { self.vdp.quiet_mclk() };
+        let z80_interrupt = self.vdp.z80_interrupt_line();
+        self.z80_stirred |= z80_interrupt != self.z80_interrupt;
+        self.z80_interrupt = z80_interrupt;
         effect
+    }
+
+    /// What is in the cartridge slot or beside the console. The 68000 sees it at each instruction.
+    #[inline]
+    fn tick_slot(&mut self, mclk_cycles: u64) {
+        if let Some(mega_cd) = &mut self.mega_cd {
+            mega_cd.tick(mclk_cycles);
+        }
+
+        if let Some(s32x) = &mut self.s32x {
+            s32x.tick(mclk_cycles, self.vdp.scanlines_in_current_frame(), &mut self.cartridge);
+        }
+    }
+
+    /// Brings the VDP up to date before an access, which can change when something can be seen. The instruction that is running goes on without getting behind.
+    fn catch_up(&mut self) {
+        self.vdp.pass_quiet(mem::take(&mut self.behind));
+        self.quiet = 0;
+    }
+
+    /// A frame begins. Between two, states can be loaded, and other things can change.
+    pub fn start_frame(&mut self) {
+        debug_assert_eq!(self.behind, 0);
+        (self.quiet, self.stirred, self.z80_stirred) = (0, true, true);
+        self.mixer.start_frame();
+    }
+
+    /// Whether nothing gets behind, and no wait is passed, as in a test that compares both.
+    #[inline(always)]
+    pub fn is_exact(&self) -> bool {
+        self.exact.is_on()
+    }
+
+    /// Whether only the 68000 runs, and time changes nothing else that can be seen while it is
+    /// quiet, when the Z80 is parked.
+    pub fn is_still(&self) -> bool {
+        self.mega_cd.is_none()
+            && self.s32x.is_none()
+            && self.cartridge.is_steady()
+            && !self.z80_stirred
+            && !self.ports.is_counting()
+            && self.vdp.interrupt_latches_are_set()
+    }
+
+    /// When [`Bus::is_still`] is true, passes a step of the 68000. Says whether it did: not
+    /// when something could be seen at its end.
+    #[inline]
+    pub fn pass_still(&mut self, pc: u32, m68k_cycles: u32, wait: bool) -> bool {
+        let mclk = u64::from(m68k_cycles) * timing::M68K_DIVIDER;
+        if self.behind + mclk >= self.quiet {
+            return false;
+        }
+        self.behind += self.cycles.record_68k_instruction(pc, m68k_cycles, wait, false);
+        true
+    }
+
+    /// Whether the VDP has the bus, so that the 68000 waits. It does not while it can be behind.
+    #[inline]
+    pub fn vdp_has_bus(&self) -> bool {
+        self.quiet == 0 && self.vdp.should_halt_cpu()
+    }
+
+    /// The 68000 writes to this address at the end of its instruction. When that is the VDP, all
+    /// of the instruction's time has to pass exactly before that.
+    #[inline]
+    fn before_write(&mut self, address: u32) {
+        self.stirred = true;
+        if (0xC00000..0xE00000).contains(&(address & 0xFFFFFF)) && !is_psg(address) {
+            self.catch_up();
+        }
     }
 
     fn apply_pending_writes(&mut self) {
@@ -341,6 +458,37 @@ impl Bus {
     fn m68k_read<const WORD: bool>(&mut self, address: u32) -> u16 {
         let address = address & 0xFFFFFF;
 
+        // Nearly all reads are of these two
+        let word = if address >= 0xE00000 {
+            Some(self.memory.read_main::<true>(address))
+        } else if address < self.plain_end {
+            self.cartridge.program(address)
+        } else {
+            None
+        };
+        let Some(word) = word else { return self.m68k_read_other::<WORD>(address) };
+        if WORD {
+            self.open_bus = word;
+            word
+        } else {
+            let byte = word.be_byte(address & 1);
+            self.open_bus.set_msb(byte);
+            byte.into()
+        }
+    }
+
+    #[inline(never)]
+    fn m68k_read_other<const WORD: bool>(&mut self, address: u32) -> u16 {
+        // Only the 68000's and the Z80's writes change what is read here, and which part of it is
+        let only_writes_change_it = match address {
+            0x000000..=0x01FFFF if self.mega_cd.is_some() => true,
+            0x000000..=0x3FFFFF => self.mega_cd.is_none() && self.cartridge.is_steady(),
+            0x880000..=0x9FFFFF => self.s32x.is_some(),
+            0xE00000..=0xFFFFFF => true,
+            _ => false,
+        };
+        self.stirred |= !only_writes_change_it;
+
         let value = match address {
             0x000000..=0x9FFFFF
             | 0xA12000..=0xA12FFF
@@ -418,7 +566,11 @@ impl Bus {
             }
             // I/O ports, even addresses mirror odd addresses
             0xA10000..=0xA1001F => self.ports.write(address | 1, value as u8),
-            0xA11100 => self.z80_signals.busreq = value.bit(if WORD { 8 } else { 0 }),
+            0xA11100 => {
+                let busreq = value.bit(if WORD { 8 } else { 0 });
+                self.z80_stirred |= busreq != self.z80_signals.busreq;
+                self.z80_signals.busreq = busreq;
+            }
             0xA11200 => self.set_z80_reset(!value.bit(if WORD { 8 } else { 0 })),
             0xC00000..=0xC0001F => self.write_vdp_psg::<WORD>(address, value),
             0xE00000..=0xFFFFFF => self.memory.write_main::<WORD>(address, value),
@@ -427,6 +579,7 @@ impl Bus {
     }
 
     fn read_vdp<const WORD: bool>(&mut self, address: u32) -> u16 {
+        self.catch_up();
         let word = match address & 0x1F {
             0x00..=0x03 => self.vdp.read_data(),
             0x04..=0x07 => {
@@ -447,13 +600,19 @@ impl Bus {
     }
 
     fn write_vdp_psg<const WORD: bool>(&mut self, address: u32, value: u16) {
+        if !is_psg(address) {
+            self.catch_up();
+        }
         // Byte-size VDP writes duplicate the byte into a word
         let vdp_word = if WORD { value } else { (value & 0xFF) | (value << 8) };
 
         match address & 0x1F {
             0x00..=0x03 => self.vdp.write_data(vdp_word),
             0x04..=0x07 => self.vdp.write_control(vdp_word),
-            0x10..=0x17 if WORD || address.bit(0) => self.psg.write(value as u8),
+            0x10..=0x17 if WORD || address.bit(0) => {
+                self.sync_psg();
+                self.psg.write(value as u8);
+            }
             0x1C..=0x1D => self.vdp.write_debug_register(vdp_word),
             _ => {}
         }
@@ -467,15 +626,45 @@ impl Bus {
             self.ym2612.reset();
         }
 
+        self.z80_stirred |= z80_reset != self.z80_signals.reset;
         self.z80_signals.reset = z80_reset;
     }
 
+    /// Mixes all the sound that there is until now. How often that is done changes nothing in what
+    /// comes out, and in what is left at the end.
+    pub fn mix_sound(&mut self) {
+        self.sync_ym2612();
+        self.cycles.ym2612_drained();
+        self.sync_psg();
+
+        self.mixer.push_psg(self.psg.drain_samples());
+        self.mixer.push_ym2612(self.ym2612.drain_output_samples());
+        self.mixer.mix(
+            self.s32x.as_mut().map(|s32x| s32x.sound()),
+            self.mega_cd.as_mut().map(|mega_cd| mega_cd.sound()),
+        );
+    }
+
+    /// Brings the PSG up to date, for a write or a frame's end. Where the Z80 writes, the 68000's
+    /// instruction has not passed yet for it.
+    fn sync_psg(&mut self) {
+        let until = self.cycles.m68k_mclk_cycles - self.running_mclk;
+        self.psg.pass(self.cycles.take_psg_cycles(until));
+    }
+
     fn sync_ym2612(&mut self) {
+        self.cycles.pass_parked_z80();
         if self.cycles.has_ym2612_ticks() {
             let ticks = self.cycles.take_ym2612_ticks();
             self.ym2612.tick(ticks);
         }
     }
+}
+
+/// Whether this address of the VDP's is the PSG, which keeps its own time.
+#[inline]
+fn is_psg(address: u32) -> bool {
+    matches!(address & 0x1F, 0x10..=0x17)
 }
 
 // If a long DMA is in progress (i.e. the DMA will not finish on this line), preemptively skip the
@@ -519,11 +708,13 @@ impl md_m68000::BusInterface for Bus {
 
     #[inline]
     fn write_byte(&mut self, address: u32, value: u8) {
+        self.before_write(address);
         self.pending_writes.byte.push((address, value));
     }
 
     #[inline]
     fn write_word(&mut self, address: u32, value: u16) {
+        self.before_write(address);
         self.pending_writes.word.push((address, value));
     }
 
@@ -544,12 +735,14 @@ impl md_m68000::BusInterface for Bus {
         //   3. Before the acknowledge, VBlank begins and the VDP sets IPL2+IPL1 for level 6 interrupt (VINT)
         //   4. The 68000 sets its VPA signal to acknowledge the interrupt, and the VDP acknowledges VINT instead of HINT
         //   5. After the 68000 returns from its HINT handler, it immediately handles the HINT a second time (having missed VINT)
+        self.catch_up();
+        self.stirred = true;
         self.vdp.acknowledge_m68k_interrupt();
     }
 
     #[inline]
     fn halt(&self) -> bool {
-        self.vdp.should_halt_cpu()
+        self.vdp_has_bus()
     }
 
     #[inline]
@@ -562,6 +755,8 @@ impl md_z80::BusInterface for Bus {
     #[inline]
     #[allow(clippy::match_same_arms)]
     fn read_memory(&mut self, address: u16) -> u8 {
+        // Only writes change its memory
+        self.z80_stirred |= address >= 0x4000;
         match address {
             0x0000..=0x3FFF => {
                 // Z80 RAM (mirrored at $2000-$3FFF)
@@ -612,6 +807,7 @@ impl md_z80::BusInterface for Bus {
 
     #[inline]
     fn write_memory(&mut self, address: u16, value: u8) {
+        self.z80_stirred = true;
         match address {
             0x0000..=0x3FFF => {
                 // Z80 RAM (mirrored at $2000-$3FFF)
@@ -642,6 +838,7 @@ impl md_z80::BusInterface for Bus {
             0x8000..=0xFFFF => {
                 self.cycles.record_z80_68k_bus_access();
 
+                self.stirred = true;
                 let m68k_addr = self.z80_bank.map_to_68k_address(address);
                 if !(0xA00000..=0xA0FFFF).contains(&m68k_addr) {
                     self.apply_write::<false>(m68k_addr, value.into());

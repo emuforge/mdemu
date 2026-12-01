@@ -1,5 +1,22 @@
 use super::*;
 
+/// Numbers that look random, and are the same each time.
+pub struct Random(pub u64);
+
+impl Random {
+    pub fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mixed = (self.0 ^ self.0 >> 30).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        let mixed = (mixed ^ mixed >> 27).wrapping_mul(0x94D0_49BB_1331_11EB);
+        mixed ^ mixed >> 31
+    }
+
+    /// A number that is less than this.
+    pub fn below(&mut self, end: u64) -> u64 {
+        self.next() % end
+    }
+}
+
 fn new_vdp() -> Vdp {
     Vdp::new(TimingMode::Ntsc, false)
 }
@@ -1447,4 +1464,77 @@ fn h_counter_h40() {
         scanline_mclk_to_pixel_h40,
         pixel_to_internal_h_h40,
     );
+}
+
+struct NoMemory;
+
+impl VdpBusView for NoMemory {
+    fn read_word_for_dma(&mut self, _: u32) -> u16 {
+        0
+    }
+}
+
+/// With random registers and at random times, what can be seen without an access stays the same for
+/// as long as the VDP says, and passing that time at once is the same as in small parts.
+#[test]
+fn nothing_can_be_seen_while_the_vdp_is_quiet() {
+    let mut random = 0x9E37_79B9_7F4A_7C15_u64;
+    let mut next = |below: u64| {
+        random ^= random << 13;
+        random ^= random >> 7;
+        random ^= random << 17;
+        random % below
+    };
+    let state = |vdp: &mut Vdp| {
+        let mut io = StateIo::save();
+        vdp.state(&mut io);
+        io.into_bytes()
+    };
+    let (mut long, mut interrupts) = (0, 0);
+    for n in 0..60 {
+        let timing = if n % 2 == 0 { TimingMode::Ntsc } else { TimingMode::Pal };
+        let mut vdp = Vdp::new(timing, false);
+        for (register, value) in [
+            (0, next(2) << 4 | 4),
+            (1, 0x44 | next(2) << 5 | next(2) << 3),
+            (10, [0, 1, next(8), next(256)][next(4) as usize]),
+            (12, [0x00, 0x81, 0x81, 0x83, 0x87][next(5) as usize]),
+        ] {
+            vdp.write_control((0x8000 | register << 8 | value) as u16);
+        }
+        if next(2) == 0 {
+            vdp.update_interrupt_latches();
+        }
+        for _ in 0..next(700) {
+            vdp.tick(1200, &mut NoMemory);
+        }
+        for _ in 0..12 {
+            if next(3) == 0 {
+                vdp.acknowledge_m68k_interrupt();
+            }
+            let quiet = vdp.quiet_mclk();
+            if quiet > 1 {
+                let seen = |vdp: &Vdp| {
+                    let line = vdp.z80_interrupt_line();
+                    (vdp.m68k_interrupt_level(), line, vdp.scanlines_in_current_frame())
+                };
+                let (before, mut exact) = (seen(&vdp), vdp.clone());
+                let mut left = quiet - 1;
+                while left > 0 {
+                    let part = (1 + next(160)).min(left);
+                    left -= part;
+                    assert_eq!(exact.tick(part, &mut NoMemory), VdpTickEffect::None);
+                    assert_eq!(seen(&exact), before);
+                }
+                vdp.pass_quiet(quiet - 1);
+                assert!(state(&mut vdp) == state(&mut exact));
+                long += u32::from(quiet > 10 * MCLK_CYCLES_PER_SCANLINE);
+            }
+            let level = vdp.m68k_interrupt_level();
+            vdp.tick(1 + next(60), &mut NoMemory);
+            vdp.update_interrupt_latches();
+            interrupts += u32::from(vdp.m68k_interrupt_level() > level);
+        }
+    }
+    assert!(long > 50 && interrupts > 50, "{long} {interrupts}");
 }

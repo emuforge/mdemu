@@ -20,7 +20,6 @@ use crate::s32x::registers::Access;
 use crate::video::{Color, FrameSize, TimingMode};
 use md_bits::{GetBit, U16Ext};
 use md_sh2::Sh2;
-use std::cmp;
 
 const M68K_DIVIDER: u64 = crate::timing::M68K_DIVIDER;
 /// The SH-2s' cycles for each one of the 68000's.
@@ -110,8 +109,7 @@ impl Sega32X {
             hardware.stalled_on_cartridge_access &= hardware.registers.dma.rom_to_vram;
 
             let h_interrupt = hardware.registers.either_h_interrupt_enabled();
-            let mclk =
-                cmp::min(hardware.vdp.mclk_cycles_until_next_event(h_interrupt), mclk_cycles);
+            let mclk = hardware.vdp.mclk_cycles_to_event(mclk_cycles, h_interrupt);
             mclk_cycles -= mclk;
 
             // The SH-2s' cycles come three at a time, with each of the 68000's

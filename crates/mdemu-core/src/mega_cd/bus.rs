@@ -11,7 +11,7 @@ use crate::mega_cd::memory::{
 use crate::mega_cd::rf5c164::Rf5c164;
 use crate::mega_cd::sound::Sound;
 use crate::mega_cd::wordram::WordRam;
-use crate::mega_cd::{MASTER_CLOCK, ScdCpu, backup, boot};
+use crate::mega_cd::{MASTER_CLOCK, SUB_CPU_DIVIDER, ScdCpu, backup, boot};
 use crate::video::TimingMode;
 use md_bits::{GetBit, U16Ext};
 use std::mem;
@@ -25,6 +25,9 @@ const CD_SAMPLES: u64 = 44_100;
 const RAM_CARTRIDGE_SIZE_BYTE: u8 = 0x04;
 
 const TIMER_DIVIDER: u64 = 1536;
+
+/// The PCM chip has a sample for each of this many of the sub CPU's cycles.
+const PCM_DIVIDER: u64 = 384;
 
 const SUB_REGISTER_ADDRESS_MASK: u32 = 0x1FF;
 
@@ -48,6 +51,16 @@ pub struct Bus {
     /// What was written to the control of word RAM: where, what, and whether it is a word.
     control_writes: Vec<(u32, u16, bool)>,
     pub sound: Sound,
+    /// How many of the sub CPU's cycles there are until the PCM chip's next sample. It is only
+    /// known after its first one.
+    pcm_left: Option<u64>,
+    /// The sub CPU did something else than to read what only the console, its own writes and DMA
+    /// change. These three are only used while it runs.
+    pub sub_did_more: bool,
+    /// It started the graphics chip.
+    pub graphics_started: bool,
+    /// It cannot see interrupts now, as it is at a time before they were there.
+    pub interrupts_held: bool,
 }
 
 forge_state::state_struct!(Bus {
@@ -66,7 +79,7 @@ forge_state::state_struct!(Bus {
     timer_divider,
     control_writes,
     sound,
-});
+} skip { pcm_left, sub_did_more, graphics_started, interrupts_held });
 
 impl Bus {
     pub fn new(disc: Option<Inserted>, timing: TimingMode) -> Self {
@@ -86,6 +99,10 @@ impl Bus {
             timer_divider: TIMER_DIVIDER,
             control_writes: Vec::with_capacity(5),
             sound: Sound::new(timing),
+            pcm_left: None,
+            sub_did_more: false,
+            graphics_started: false,
+            interrupts_held: false,
         }
     }
 
@@ -130,6 +147,28 @@ impl Bus {
     /// Everything but the processor, for as long as `cycles` of the Mega CD's clock. `sub_cycles`
     /// is how many of those the sub CPU has.
     pub fn tick(&mut self, cycles: u64, sub_cycles: u64) {
+        self.tick_drive(cycles);
+        self.tick_timers(cycles);
+
+        if !self.word_ram.is_sub_access_blocked() {
+            self.graphics.tick(
+                cycles,
+                &mut self.word_ram,
+                self.registers.graphics_interrupt_enabled,
+            );
+        }
+
+        self.tick_pcm(sub_cycles);
+    }
+
+    /// The same without the graphics chip.
+    pub fn tick_others(&mut self, cycles: u64, sub_cycles: u64) {
+        self.tick_drive(cycles);
+        self.tick_timers(cycles);
+        self.tick_pcm(sub_cycles);
+    }
+
+    fn tick_drive(&mut self, cycles: u64) {
         self.sample_cycles += cycles * CD_SAMPLES;
         while self.sample_cycles >= MASTER_CLOCK {
             self.sample_cycles -= MASTER_CLOCK;
@@ -146,19 +185,39 @@ impl Bus {
             );
             self.sound.push_cd(sample);
         }
+    }
 
-        self.tick_timers(cycles);
-
-        if !self.word_ram.is_sub_access_blocked() {
-            self.graphics.tick(
-                cycles,
-                &mut self.word_ram,
-                self.registers.graphics_interrupt_enabled,
-            );
-        }
-
+    fn tick_pcm(&mut self, mut cycles: u64) {
         let sound = &mut self.sound;
-        self.pcm.tick(sub_cycles, |(left, right)| sound.push_pcm([left, right]));
+        // To know when its samples are, it goes cycle by cycle up to the first one
+        while self.pcm_left.is_none() && cycles != 0 {
+            self.pcm.tick(1, |(left, right)| {
+                sound.push_pcm([left, right]);
+                self.pcm_left = Some(PCM_DIVIDER);
+            });
+            cycles -= 1;
+        }
+        self.pcm.tick(cycles, |(left, right)| sound.push_pcm([left, right]));
+        self.pcm_left = self.pcm_left.map(|left| {
+            if cycles < left { left - cycles } else { PCM_DIVIDER - (cycles - left) % PCM_DIVIDER }
+        });
+    }
+
+    /// Nothing that is not in a state is known after one was loaded.
+    pub fn loaded(&mut self) {
+        self.pcm_left = None;
+        self.sub_did_more = true;
+        self.graphics_started = false;
+    }
+
+    /// How many cycles there are until something may happen in [`Bus::tick`], and not only less
+    /// is left until then. `now` is how many there were in all. What the processors do cannot
+    /// bring it forward, except that the sub CPU can start the graphics chip.
+    pub fn cycles_until_due(&self, now: u64) -> u64 {
+        let sample = (MASTER_CLOCK - self.sample_cycles).div_ceil(CD_SAMPLES);
+        let pcm =
+            self.pcm_left.map_or(0, |left| (now / SUB_CPU_DIVIDER + left) * SUB_CPU_DIVIDER - now);
+        sample.min(pcm).min(self.timer_divider).min(self.graphics.cycles_until_due())
     }
 
     fn tick_timers(&mut self, mut cycles: u64) {
@@ -396,6 +455,13 @@ impl Bus {
 
     #[allow(clippy::match_same_arms)]
     fn sub_read_register<const WORD: bool>(&mut self, address: u32) -> u16 {
+        // All others have what a device does, or reading them does something
+        let simple = matches!(
+            address & SUB_REGISTER_ADDRESS_MASK,
+            0x000..=0x003 | 0x00E..=0x033 | 0x042..=0x057
+        );
+        self.sub_did_more |= !simple;
+
         let word = match address & SUB_REGISTER_ADDRESS_MASK {
             0x000 | 0x001 => {
                 // LED / reset
@@ -641,6 +707,8 @@ impl Bus {
             }
             0x058..=0x067 => {
                 // Graphics coprocessor
+                let register = address & SUB_REGISTER_ADDRESS_MASK;
+                self.graphics_started |= matches!(register, 0x066 | 0x067);
                 if WORD {
                     self.graphics.write_register_word(address, value);
                 } else {
@@ -663,6 +731,7 @@ impl Bus {
             }
             0x80000..=0xDFFFF => {
                 // Word RAM
+                self.sub_did_more = true;
                 if WORD {
                     let msb = self.word_ram.sub_cpu_read_ram(address);
                     let lsb = self.word_ram.sub_cpu_read_ram(address + 1);
@@ -684,6 +753,7 @@ impl Bus {
             0xF0000..=0xF7FFF => {
                 // PCM sound chip (odd addresses)
                 // Canonically located at $F0000-$F3FFF, mirrored at $F4000-$F7FFF
+                self.sub_did_more = true;
                 if WORD || address.bit(0) {
                     self.pcm.read((address & 0x3FFF) >> 1).into()
                 } else {
@@ -700,6 +770,7 @@ impl Bus {
     }
 
     fn sub_write<const WORD: bool>(&mut self, address: u32, value: u16) {
+        self.sub_did_more = true;
         // Only A0-A19 are connected for the sub CPU:
         //   https://gendev.spritesmind.net/forum/viewtopic.php?p=18935#p18935
         let address = address & 0xFFFFF;
@@ -749,12 +820,13 @@ impl Bus {
         }
     }
 
+    /// Whether there is something for [`Bus::flush_control_writes`].
+    pub fn has_control_writes(&self) -> bool {
+        !self.control_writes.is_empty()
+    }
+
     /// What was written to the control of word RAM is there from the next instruction on.
     pub fn flush_control_writes(&mut self) {
-        if self.control_writes.is_empty() {
-            return;
-        }
-
         let mut writes = mem::take(&mut self.control_writes);
         for (address, value, word) in writes.drain(..) {
             if word {
@@ -790,7 +862,9 @@ impl md_m68000::BusInterface for Bus {
     }
 
     fn interrupt_level(&self) -> u8 {
-        if self.registers.cdc_interrupt_enabled && self.cdc.interrupt_pending() {
+        if self.interrupts_held {
+            0
+        } else if self.registers.cdc_interrupt_enabled && self.cdc.interrupt_pending() {
             // INT5: CDC interrupt
             5
         } else if self.registers.cdd_interrupt_enabled && self.drive.interrupt_pending() {
@@ -816,6 +890,7 @@ impl md_m68000::BusInterface for Bus {
         // Unlike the Genesis VDP, the Sega CD does appear to acknowledge the correct interrupt
         // when the sub CPU acknowledges an interrupt. Not doing this causes some mcd-verificator
         // tests to fail
+        self.sub_did_more = true;
         match interrupt_level {
             5 => {
                 self.cdc.acknowledge_interrupt();

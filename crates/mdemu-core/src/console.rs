@@ -5,8 +5,10 @@ use crate::cartridge::Cartridge;
 use crate::input::{ControllerKind, Pad, Ports};
 use crate::mega_cd::{BOOT_ID, Disc, Inserted, MegaCd, SECTOR, exception_at, security_region};
 use crate::sound;
+use crate::timing::MAX_WAIT_CPU_CYCLES;
 use crate::vdp::{self, VdpTickEffect};
 use crate::video::{Color, FrameSize, TimingMode};
+use crate::waits::{Step, Waits, Z80Waits};
 use forge_state::{StateIo, Stateful};
 use md_m68000::M68000;
 use md_z80::Z80;
@@ -85,6 +87,11 @@ pub struct MegaDrive {
     z80: Z80,
     bus: Bus,
     ram_fill: u8,
+    waits: Waits,
+    z80_waits: Z80Waits,
+    /// How often waits of the 68000 and of the Z80 were passed.
+    #[cfg(test)]
+    waits_passed: (u32, u32),
 }
 
 impl MegaDrive {
@@ -140,8 +147,16 @@ impl MegaDrive {
         let ports = Ports::new(settings.controllers);
         let bus = Bus::new(cartridge, mega_cd, region, ports, settings.ram_fill);
         // The console does not let TAS lock the bus, so it cannot write
-        let mut console =
-            Self { m68k: M68000::new(false), z80: Z80::new(), bus, ram_fill: settings.ram_fill };
+        let mut console = Self {
+            m68k: M68000::new(false),
+            z80: Z80::new(),
+            bus,
+            ram_fill: settings.ram_fill,
+            waits: Waits::new(),
+            z80_waits: Z80Waits::new(),
+            #[cfg(test)]
+            waits_passed: (0, 0),
+        };
         console.reset_m68k();
         console
     }
@@ -176,9 +191,104 @@ impl MegaDrive {
 
     /// Runs until the next picture is complete.
     pub fn run_frame(&mut self, pads: [Pad; 2]) {
-        self.bus.mixer.start_frame();
+        self.bus.start_frame();
+        self.waits.forget();
+        self.z80_waits.forget();
         self.bus.ports.set_pads(pads);
-        while self.step() != VdpTickEffect::FrameComplete {}
+        while self.wait() != VdpTickEffect::FrameComplete
+            && self.step() != VdpTickEffect::FrameComplete
+        {}
+        self.leave_z80_wait();
+    }
+
+    /// Passes a loop in which the 68000 only waits ([`crate::waits`]), if it is in one.
+    #[inline]
+    fn wait(&mut self) -> VdpTickEffect {
+        let Some(steps) = self.waits.take() else { return VdpTickEffect::None };
+        if self.bus.is_exact() {
+            return VdpTickEffect::None;
+        }
+        #[cfg(test)]
+        (self.waits_passed.0 += 1);
+        let mut at = 0;
+        let mut effect = VdpTickEffect::None;
+        while effect == VdpTickEffect::None {
+            if self.bus.cycles.z80_parked && self.bus.is_still() {
+                at = self.wait_alone(&steps, at);
+            }
+            let step = &steps[at];
+            let stall = self.bus.cycles.m68k_wait_cpu_cycles != 0;
+            if !stall
+                && (self.bus.stirred
+                    || self.bus.vdp_has_bus()
+                    || step.cpu.takes_interrupt(self.bus.vdp.m68k_interrupt_level()))
+            {
+                break;
+            }
+            self.bus.m68k_opcode = step.cpu.next_opcode();
+            let cycles = if stall {
+                self.bus.cycles.take_m68k_wait_cpu_cycles()
+            } else {
+                if let Some(open_bus) = step.open_bus {
+                    self.bus.open_bus = open_bus;
+                }
+                at = if at + 1 == steps.len() { 0 } else { at + 1 };
+                step.cycles
+            };
+            effect = self.pass(step.cpu.pc(), cycles, stall);
+        }
+        self.m68k.clone_from(&steps[at].cpu);
+        self.waits.end(steps);
+        effect
+    }
+
+    /// Passes steps of the loop until something could be seen, while nothing else runs. Gives the
+    /// step that is next.
+    fn wait_alone(&mut self, steps: &[Step], mut at: usize) -> usize {
+        let bus = &mut self.bus;
+        let level = bus.vdp.m68k_interrupt_level();
+        if bus.stirred
+            || bus.vdp_has_bus()
+            || steps.iter().any(|step| step.cpu.takes_interrupt(level))
+        {
+            return at;
+        }
+        loop {
+            let step = &steps[at];
+            let stall = bus.cycles.m68k_wait_cpu_cycles != 0;
+            // How long it stalls is only taken when it does
+            let stall_cycles = bus.cycles.m68k_wait_cpu_cycles.min(MAX_WAIT_CPU_CYCLES);
+            let cycles = if stall { stall_cycles } else { step.cycles };
+            let pc = step.cpu.pc();
+            if stall {
+                bus.cycles.m68k_wait_cpu_cycles -= stall_cycles;
+            }
+            if !bus.pass_still(pc, cycles, stall) {
+                if stall {
+                    bus.cycles.m68k_wait_cpu_cycles += stall_cycles;
+                }
+                return at;
+            }
+            bus.m68k_opcode = step.cpu.next_opcode();
+            if !stall {
+                if let Some(open_bus) = step.open_bus {
+                    bus.open_bus = open_bus;
+                }
+                at = if at + 1 == steps.len() { 0 } else { at + 1 };
+            }
+        }
+    }
+
+    /// Puts a parked Z80 where it is by now. What runs now has not passed yet.
+    fn leave_z80_wait(&mut self) {
+        let cycles = &mut self.bus.cycles;
+        if cycles.z80_parked {
+            cycles.z80_parked = false;
+            #[cfg(test)]
+            (self.waits_passed.1 += 1);
+            let now = cycles.m68k_mclk_cycles - self.bus.running_mclk;
+            (self.z80, cycles.z80_mclk_cycles) = self.z80_waits.leave(now);
+        }
     }
 
     /// Runs an instruction of the 68000, and everything else for as long.
@@ -192,15 +302,41 @@ impl MegaDrive {
         let m68k_cycles = if wait {
             bus.cycles.take_m68k_wait_cpu_cycles()
         } else {
-            self.m68k.execute_instruction(bus)
+            // While the VDP has the bus, nothing is run
+            bus.stirred |= bus.vdp_has_bus();
+            self.waits.before(&self.m68k);
+            let cycles = self.m68k.execute_instruction(bus);
+            self.waits.after(pc, &self.m68k, cycles, bus.open_bus, &mut bus.stirred);
+            cycles
         };
+        self.pass(pc, m68k_cycles, wait)
+    }
 
-        let halted = bus.vdp.should_halt_cpu();
+    /// Everything else runs for as long as the 68000's step took, which began at `pc`. `wait` says
+    /// that it only stalled.
+    #[inline]
+    fn pass(&mut self, pc: u32, m68k_cycles: u32, wait: bool) -> VdpTickEffect {
+        let bus = &mut self.bus;
+        let halted = bus.vdp_has_bus();
         let mclk_cycles = bus.cycles.record_68k_instruction(pc, m68k_cycles, wait, halted);
 
-        while bus.cycles.should_tick_z80() {
+        bus.running_mclk = mclk_cycles;
+        if bus.cycles.z80_parked && bus.z80_stirred {
+            self.leave_z80_wait();
+        }
+        let bus = &mut self.bus;
+        while !bus.cycles.z80_parked && bus.cycles.should_tick_z80() {
             if !bus.cycles.z80_halt {
-                self.z80.tick(bus);
+                if self.z80.t_cycles_left() == 0 {
+                    let (pc, at) = (self.z80.pc(), bus.cycles.z80_mclk_cycles);
+                    self.z80_waits.before(&self.z80);
+                    self.z80.tick(bus);
+                    bus.z80_stirred |= bus.is_exact();
+                    let stirred = &mut bus.z80_stirred;
+                    bus.cycles.z80_parked = self.z80_waits.after(pc, at, &mut self.z80, stirred);
+                } else {
+                    self.z80.tick(bus);
+                }
             }
             bus.cycles.z80_cycle();
             // Nothing happens in the rest of its instruction
@@ -209,6 +345,8 @@ impl MegaDrive {
                 bus.cycles.pass_z80_cycles(passed);
             }
         }
+
+        bus.running_mclk = 0;
 
         bus.tick_components(m68k_cycles, mclk_cycles, wait)
     }

@@ -7,7 +7,7 @@ use crate::wdt::WatchdogTimer;
 use crate::{RESET_INTERRUPT_MASK, Sh2};
 use md_bits::{GetBit, U16Ext};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatusRegister {
     // Interrupt levels <= this value are masked
     pub interrupt_mask: u8,
@@ -50,7 +50,7 @@ impl From<StatusRegister> for u32 {
     }
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Sh2Registers {
     // General-purpose registers
     pub gpr: [u32; 16],
@@ -322,6 +322,12 @@ impl Sh7604Registers {
         serial: &SerialInterface,
     ) {
         self.internal_interrupt = InternalInterrupt::default();
+
+        // Nothing is an interrupt with a priority of 0
+        let Self { interrupts, .. } = self;
+        if interrupts.dmac_priority | interrupts.sci_priority | interrupts.wdt_priority == 0 {
+            return;
+        }
 
         if self.interrupts.dmac_priority != 0 {
             if dma_controller.channels[0].control.interrupt_pending() {

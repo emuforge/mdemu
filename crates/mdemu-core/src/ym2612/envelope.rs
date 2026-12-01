@@ -1,11 +1,14 @@
 //! YM2612 envelope generator
 
-use crate::ym2612::phase::PhaseGenerator;
+use crate::ym2612::{lfo, phase::PhaseGenerator};
 use md_bits::GetBit;
 use std::cmp;
 
 // Envelope updates every third cycle at 53627 Hz
 const ENVELOPE_DIVIDER: u8 = 3;
+
+// The envelope cycle counter has 12 bits
+const CYCLE_COUNT_MAX: usize = 0xFFF;
 
 const SSG_ATTENUATION_THRESHOLD: u16 = 0x200;
 
@@ -143,12 +146,7 @@ impl EnvelopeGenerator {
         self.cycle_count += 1;
         self.cycle_count = (self.cycle_count & 0xFFF) + (self.cycle_count >> 12);
 
-        // Sustain level applies in increments of 32, with max level special cased to be
-        // the max multiple of 32
-        let sustain_level = match self.sustain_level {
-            15 => (MAX_ATTENUATION >> 5) << 5,
-            sl => u16::from(sl) << 5,
-        };
+        let sustain_level = self.sustain_attenuation();
 
         // Progress past attack phase if attenuation is at 0
         if self.phase == EnvelopePhase::Attack && self.attenuation == 0 {
@@ -160,15 +158,7 @@ impl EnvelopeGenerator {
             self.phase = EnvelopePhase::Sustain;
         }
 
-        let r = match self.phase {
-            EnvelopePhase::Attack => self.attack_rate,
-            EnvelopePhase::Decay => self.decay_rate,
-            EnvelopePhase::Sustain => self.sustain_rate,
-            EnvelopePhase::Release => (self.release_rate << 1) | 1,
-        };
-
-        let rate = if r == 0 { 0 } else { cmp::min(63, 2 * r + self.key_scale_rate) };
-
+        let rate = self.rate();
         let update_frequency_shift = 11_u8.saturating_sub(rate >> 2);
         if self.cycle_count & ((1 << update_frequency_shift) - 1) == 0 {
             let increment_idx = (self.cycle_count >> update_frequency_shift) & 7;
@@ -201,6 +191,78 @@ impl EnvelopeGenerator {
                 }
             }
         }
+    }
+
+    fn sustain_attenuation(&self) -> u16 {
+        // Sustain level applies in increments of 32, with max level special cased to be
+        // the max multiple of 32
+        match self.sustain_level {
+            15 => (MAX_ATTENUATION >> 5) << 5,
+            sl => u16::from(sl) << 5,
+        }
+    }
+
+    fn rate(&self) -> u8 {
+        let r = match self.phase {
+            EnvelopePhase::Attack => self.attack_rate,
+            EnvelopePhase::Decay => self.decay_rate,
+            EnvelopePhase::Sustain => self.sustain_rate,
+            EnvelopePhase::Release => (self.release_rate << 1) | 1,
+        };
+
+        if r == 0 { 0 } else { cmp::min(63, 2 * r + self.key_scale_rate) }
+    }
+
+    /// For how many samples nothing but the two counters changes, without SSG-EG and without
+    /// writes. It can be less than that, and never more.
+    pub(super) fn quiet_samples(&self) -> usize {
+        // The sample with the next update is the one where the divider gets to 0
+        self.quiet_updates() * usize::from(ENVELOPE_DIVIDER) + usize::from(self.divider) - 1
+    }
+
+    /// The same for how many updates, which come with every third sample.
+    fn quiet_updates(&self) -> usize {
+        const FOREVER: usize = 1 << 24;
+
+        // An update can go on to the next phase, whatever its rate is
+        match self.phase {
+            EnvelopePhase::Attack if self.attenuation == 0 => return 0,
+            EnvelopePhase::Decay if self.attenuation >= self.sustain_attenuation() => return 0,
+            EnvelopePhase::Attack => {}
+            _ if self.attenuation == MAX_ATTENUATION => return FOREVER,
+            _ => {}
+        }
+        let rate = self.rate();
+        if rate < 2 || (self.phase == EnvelopePhase::Attack && rate > 61) {
+            return FOREVER;
+        }
+        // Only an update changes it whose count is a multiple of this. 1 follows after the largest
+        // count, which is one less than a multiple.
+        let multiple = 1 << 11_u8.saturating_sub(rate >> 2);
+        let count = usize::from(self.cycle_count);
+        let next = (count | (multiple - 1)) + 1;
+        if next <= CYCLE_COUNT_MAX { next - count - 1 } else { CYCLE_COUNT_MAX - count }
+    }
+
+    /// Passes as many samples as `quiet_samples` said, or fewer.
+    pub(super) fn pass_quiet_samples(&mut self, samples: usize) {
+        let first = usize::from(self.divider);
+        if samples < first {
+            self.divider -= samples as u8;
+            return;
+        }
+        let divider = usize::from(ENVELOPE_DIVIDER);
+        let updates = 1 + (samples - first) / divider;
+        self.divider = (divider - (samples - first) % divider) as u8;
+        // It goes from 1 to the largest, and then from 1 again
+        let count = usize::from(self.cycle_count) + updates - 1;
+        self.cycle_count = (count % CYCLE_COUNT_MAX) as u16 + 1;
+    }
+
+    /// With the total level, and with the LFO's part for this sensitivity.
+    pub(super) fn attenuation_with_lfo(&self, lfo_counter: u8, am_sensitivity: u8) -> u16 {
+        let am_attenuation = lfo::amplitude_modulation(lfo_counter, am_sensitivity);
+        cmp::min(MAX_ATTENUATION, self.current_attenuation() + am_attenuation)
     }
 
     #[inline]
@@ -316,5 +378,58 @@ impl EnvelopeGenerator {
 impl Default for EnvelopeGenerator {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nothing_but_the_counters_changes_in_quiet_samples() {
+        let mut seed = 1_u64;
+        let mut random = |below: u16| {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            ((seed >> 33) as u32 % u32::from(below)) as u16
+        };
+        let mut quiet = [0; 2];
+        for n in 0..20_000 {
+            let attenuation = match random(4) {
+                0 => [0, 0x3FF][usize::from(random(2))],
+                1 => random(32) << 5,
+                _ => random(0x400),
+            };
+            let mut exact = EnvelopeGenerator {
+                attack_rate: random(32) as u8,
+                decay_rate: random(32) as u8,
+                sustain_rate: random(32) as u8,
+                release_rate: random(16) as u8,
+                sustain_level: random(16) as u8,
+                key_scale_rate: random(32) as u8,
+                phase: [
+                    EnvelopePhase::Attack,
+                    EnvelopePhase::Decay,
+                    EnvelopePhase::Sustain,
+                    EnvelopePhase::Release,
+                ][usize::from(random(4))],
+                attenuation,
+                cycle_count: if n % 2 == 0 { random(0x1000) } else { 0xFFF - random(16) },
+                divider: 1 + random(3) as u8,
+                ..EnvelopeGenerator::new()
+            };
+            let start = exact.clone();
+            let samples = start.quiet_samples().min(13_000);
+            quiet[usize::from(samples > 100)] += 1;
+            let some = usize::from(random(u16::MAX)) % (samples + 1);
+            for passed in 0..=samples {
+                if [0, 1, 2, 3, some, samples].contains(&passed) {
+                    let mut at_once = start.clone();
+                    at_once.pass_quiet_samples(passed);
+                    assert_eq!(format!("{at_once:?}"), format!("{exact:?}"), "{passed}: {start:?}");
+                }
+                exact.clock(&mut PhaseGenerator::new());
+            }
+        }
+        assert!(quiet.iter().all(|&count| count > 1_000), "{quiet:?}");
     }
 }

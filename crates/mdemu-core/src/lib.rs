@@ -22,6 +22,7 @@ mod svp;
 mod timing;
 mod vdp;
 mod video;
+mod waits;
 mod ym2612;
 
 pub use cartridge::cartridge_data;

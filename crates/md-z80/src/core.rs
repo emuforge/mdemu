@@ -68,7 +68,7 @@ pub enum InterruptMode {
 }
 
 /// All that the processor holds. `ap` is A', and so on.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Registers {
     /// A.
     pub a: u8,
@@ -359,6 +359,8 @@ pub struct Z80 {
     registers: Registers,
     stalled: bool,
     t_cycles_wait: u32,
+    // It is not saved, as it is only for who asks
+    used_r: bool,
 }
 
 impl Z80 {
@@ -367,7 +369,7 @@ impl Z80 {
     /// A processor that was just turned on.
     #[must_use]
     pub fn new() -> Self {
-        Self { registers: Registers::new(), stalled: false, t_cycles_wait: 0 }
+        Self { registers: Registers::new(), stalled: false, t_cycles_wait: 0, used_r: false }
     }
 
     /// The program counter.
@@ -421,6 +423,36 @@ impl Z80 {
         self.stalled = false;
 
         instructions::execute(self, bus)
+    }
+
+    /// How many T-cycles of the instruction that has run are left. At 0, [`Z80::tick`] runs the next.
+    #[inline]
+    #[must_use]
+    pub fn t_cycles_left(&self) -> u32 {
+        self.t_cycles_wait
+    }
+
+    /// The same processor with this many T-cycles of its instruction left, and R moved on by this.
+    #[must_use]
+    pub fn moved_on(&self, t_cycles_left: u32, r: u64) -> Self {
+        let mut moved = self.clone();
+        moved.t_cycles_wait = t_cycles_left;
+        let old = self.registers.r;
+        moved.registers.r = (old & 0x80) | (u64::from(old).wrapping_add(r) & 0x7F) as u8;
+        moved
+    }
+
+    /// Whether it goes on as this one does, but for R and for what is left of its instruction.
+    #[must_use]
+    pub fn goes_on_as(&self, other: &Self) -> bool {
+        let registers = Registers { r: self.registers.r, ..other.registers.clone() };
+        self.registers == registers && self.stalled == other.stalled
+    }
+
+    /// Whether an instruction read or wrote R itself since this was last asked.
+    #[inline]
+    pub fn take_used_r(&mut self) -> bool {
+        std::mem::take(&mut self.used_r)
     }
 
     /// Passes the rest of the instruction that has run, or this many T-cycles of it when that is

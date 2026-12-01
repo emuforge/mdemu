@@ -133,10 +133,26 @@ pub struct Vdp {
     latched: Registers,
     state: State,
     timing_mode: TimingMode,
+    /// A part of a line in which nothing happens. It depends on no state, so it stays true.
+    quiet: Range<u64>,
 }
 
 // The wide picture is drawn again with each frame
-forge_state::state_struct!(Vdp { frame_buffer_0, frame_buffer_1, rendered_frame,  cram, registers, latched, state } skip { timing_mode, expanded_frame_buffer });
+forge_state::state_struct!(Vdp { frame_buffer_0, frame_buffer_1, rendered_frame,  cram, registers, latched, state } skip { timing_mode, expanded_frame_buffer, quiet });
+
+/// The part of a line around this time in which nothing happens. An event is at its end.
+fn quiet_part(scanline_mclk: u64) -> Range<u64> {
+    const EVENTS: [u64; 5] = [
+        LATCH_REGISTERS_MCLK_CYCLES,
+        RENDER_LINE_MCLK_CYCLES,
+        HBLANK_START_MCLK_CYCLES,
+        VBLANK_START_MCLK_CYCLES,
+        MCLK_CYCLES_PER_SCANLINE,
+    ];
+    let start = EVENTS.into_iter().filter(|&event| event <= scanline_mclk).max();
+    let end = EVENTS.into_iter().filter(|&event| event > scanline_mclk).min();
+    start.unwrap_or(0)..end.unwrap_or(0)
+}
 
 macro_rules! front_frame_buffer {
     ($self:expr) => {
@@ -177,10 +193,35 @@ impl Vdp {
             latched: Registers::default(),
             state: State::new(),
             timing_mode,
+            quiet: 0..0,
         }
     }
 
+    /// Whether nothing happens in this time but that it passes. It may be wrong only when it says
+    /// that something happens.
+    #[inline]
+    fn is_quiet(&self, mclk_cycles: u64) -> bool {
+        self.state.scanline_mclk >= self.quiet.start
+            && self.state.scanline_mclk + mclk_cycles < self.quiet.end
+            && self.state.auto_fill_mclk_remaining == 0
+    }
+
+    #[inline]
     pub fn tick(
+        &mut self,
+        mclk_cycles: u64,
+        registers: &mut SystemRegisters,
+        scanlines_in_current_frame: u16,
+    ) {
+        if self.is_quiet(mclk_cycles) {
+            self.state.scanline_mclk += mclk_cycles;
+        } else {
+            self.tick_events(mclk_cycles, registers, scanlines_in_current_frame);
+            self.quiet = quiet_part(self.state.scanline_mclk);
+        }
+    }
+
+    fn tick_events(
         &mut self,
         mclk_cycles: u64,
         registers: &mut SystemRegisters,
@@ -316,7 +357,18 @@ impl Vdp {
         self.state.vblank_flag = true;
     }
 
-    pub fn mclk_cycles_until_next_event(&self, h_interrupt_enabled: bool) -> u64 {
+    /// How much of this time there is until the next event.
+    #[inline]
+    pub fn mclk_cycles_to_event(&self, mclk_cycles: u64, h_interrupt_enabled: bool) -> u64 {
+        // Each event is at the end of a quiet part, except this one and the end of an auto fill
+        if self.is_quiet(mclk_cycles) && mclk_cycles <= self.state.cycles_till_next_render {
+            mclk_cycles
+        } else {
+            cmp::min(self.mclk_cycles_until_next_event(h_interrupt_enabled), mclk_cycles)
+        }
+    }
+
+    fn mclk_cycles_until_next_event(&self, h_interrupt_enabled: bool) -> u64 {
         // Sync at every line render and register latch
         let mut cycles_till_next = self.state.cycles_till_next_render;
 
@@ -538,12 +590,15 @@ impl Vdp {
             return 1;
         }
 
-        // Progress times in FIFO
+        // Progress times in FIFO, one entry after the other
         let cycle_diff = cycles - self.state.last_fb_write_cycles;
-        for _ in 0..cycle_diff {
-            let Some(front) = self.state.fb_write_timing_fifo.front_mut() else { break };
-
-            *front -= 1;
+        let mut cycles_left = cycle_diff;
+        while cycles_left != 0
+            && let Some(front) = self.state.fb_write_timing_fifo.front_mut()
+        {
+            let passed = cmp::min(*front, cycles_left);
+            *front -= passed;
+            cycles_left -= passed;
             if *front == 0 {
                 self.state.fb_write_timing_fifo.pop_front();
             }
@@ -765,4 +820,89 @@ const RGB_5_TO_8: &[u8; 32] = &[
 fn u16_to_rgb(pixel: u16) -> Color {
     let part = |shift: u32| RGB_5_TO_8[usize::from((pixel >> shift) & 0x1F)];
     Color::rgba(part(0), part(5), part(10), 255)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use forge_state::{StateIo, Stateful};
+
+    fn random(seed: &mut u32, end: u64) -> u64 {
+        *seed ^= *seed << 13;
+        *seed ^= *seed >> 17;
+        *seed ^= *seed << 5;
+        u64::from(*seed >> 8) % end
+    }
+
+    fn bytes(value: &mut impl Stateful) -> Vec<u8> {
+        let mut io = StateIo::save();
+        io.io(value);
+        io.into_bytes()
+    }
+
+    #[test]
+    fn nothing_happens_in_a_quiet_part_of_a_line() {
+        let seed = &mut 0x1234_5678;
+        for longest in [8, 60, 5000] {
+            let mut fast = (Vdp::new(TimingMode::Ntsc), SystemRegisters::new(true));
+            let mut exact = fast.clone();
+            for _ in 0..40_000 {
+                let (event, value) = (random(seed, 400), random(seed, 900));
+                for (vdp, registers) in [&mut fast, &mut exact] {
+                    match event {
+                        0 => vdp.state.auto_fill_mclk_remaining = value,
+                        1 => vdp.registers.h_interrupt_in_vblank = value & 1 != 0,
+                        2 => vdp.write_h_interrupt_interval(value as u16 & 3),
+                        3 => registers.master_interrupts.h_enabled = value & 1 != 0,
+                        4 => registers.master_interrupts.h_pending = false,
+                        _ => {}
+                    }
+                }
+                let cycles = 1 + random(seed, longest);
+                let enabled = exact.1.either_h_interrupt_enabled();
+                let part = cmp::min(exact.0.mclk_cycles_until_next_event(enabled), cycles);
+                assert_eq!(fast.0.mclk_cycles_to_event(cycles, enabled), part);
+
+                fast.0.tick(part, &mut fast.1, 262);
+                exact.0.tick_events(part, &mut exact.1, 262);
+                assert_eq!(bytes(&mut fast.0.state), bytes(&mut exact.0.state));
+                assert_eq!(bytes(&mut fast.1), bytes(&mut exact.1));
+            }
+        }
+    }
+
+    #[test]
+    fn writes_to_the_frame_buffer_wait_for_as_long_as_when_each_cycle_passes_by_itself() {
+        let seed = &mut 0x1234_5678;
+        let mut vdp = Vdp::new(TimingMode::Ntsc);
+        let (mut fifo, mut last) = (VecDeque::<u64>::new(), 0);
+        let mut now = 0;
+        for _ in 0..100_000 {
+            now += [random(seed, 4), random(seed, 30)][random(seed, 2) as usize];
+            let cycles = now.saturating_sub(3 * u64::from(random(seed, 20) == 0));
+
+            let expected = if cycles <= last {
+                1
+            } else {
+                for _ in last..cycles {
+                    if let Some(front) = fifo.front_mut() {
+                        *front -= 1;
+                        if *front == 0 {
+                            fifo.pop_front();
+                        }
+                    }
+                }
+                let passed = cycles - last;
+                let first = if passed < 3 { 4 - passed } else { 1 };
+                let full = if fifo.len() == 4 { 1 + fifo.pop_front().unwrap() } else { 0 };
+                fifo.push_back(5);
+                last = cycles + first.max(full) - 1;
+                first.max(full)
+            };
+            assert_eq!(vdp.frame_buffer_write_latency(cycles), expected);
+            assert_eq!(vdp.state.fb_write_timing_fifo, fifo);
+            assert_eq!(vdp.state.last_fb_write_cycles, last);
+            now += expected;
+        }
+    }
 }

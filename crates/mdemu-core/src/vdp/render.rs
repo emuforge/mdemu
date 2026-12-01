@@ -1,15 +1,14 @@
 //! Drawing a line: planes, the window and how they are put together.
 
 use crate::vdp;
-use crate::vdp::colors::{ColorModifier, ColorTables};
+use crate::vdp::colors::{ColorModifier, ColorTables, to_rgba};
+use crate::vdp::dots::PRIORITY;
 use crate::vdp::registers::{
     DebugRegister, HorizontalDisplaySize, InterlacingMode, Plane, Registers, ScrollSize,
     VerticalDisplaySize, VerticalScrollMode,
 };
 use crate::vdp::{TilePixel, TimingModeExt, Vdp, Vram, Vsram, colors};
 use crate::video::{Color, TimingMode};
-use md_bits::GetBit;
-use std::array;
 use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,9 +158,9 @@ impl Vdp {
 
             // Clear sprite pixel buffer in case display is enabled during active display
             if interlaced_odd_line {
-                self.interlaced_sprite_buffers.pixels.fill(TilePixel::default());
+                self.interlaced_sprite_buffers.pixels.0.fill(0);
             } else {
-                self.sprite_buffers.pixels.fill(TilePixel::default());
+                self.sprite_buffers.pixels.0.fill(0);
             }
 
             return;
@@ -189,16 +188,15 @@ impl Vdp {
 
         let active_display_pixels =
             self.latched_registers.horizontal_display_size.active_display_pixels();
-        let (fb_start_col, fb_end_col) = (starting_pixel as i16, active_display_pixels as i16);
+        let (fb_start_col, fb_end_col) = (starting_pixel, active_display_pixels);
 
-        self.render_bgs_to_buffer(raster_line.line, fb_start_col, fb_end_col);
-        self.render_window_to_buffer(raster_line.line, fb_start_col, fb_end_col);
+        self.render_planes(raster_line.line, &(fb_start_col.into()..fb_end_col.into()));
 
         self.merge_layers(
             raster_line,
             frame_buffer_row,
-            fb_start_col as u32,
-            fb_end_col as u32,
+            fb_start_col.into(),
+            fb_end_col.into(),
             interlaced_odd_line,
         );
     }
@@ -237,11 +235,47 @@ impl Vdp {
         }
     }
 
+    /// Draws both planes and the window, and not what is behind the window.
+    fn render_planes(&mut self, raster_line: u16, columns: &Range<usize>) {
+        let window = self.window_columns(raster_line, columns);
+
+        // The window is at one end of the line, so it leaves only one part
+        let plane_a = if window.start > columns.start {
+            columns.start..window.start
+        } else {
+            window.end..columns.end
+        };
+        if !plane_a.is_empty() {
+            self.render_plane(BgPlane::A, raster_line, &plane_a);
+        }
+        self.render_plane(BgPlane::B, raster_line, columns);
+
+        if !window.is_empty() {
+            self.render_window(raster_line, &window);
+        }
+    }
+
+    /// Which of these columns the window covers. When there are none, it starts and ends where the
+    /// columns start.
+    fn window_columns(&self, raster_line: u16, columns: &Range<usize>) -> Range<usize> {
+        let registers = &self.latched_registers;
+        let active_display_pixels = registers.horizontal_display_size.active_display_pixels();
+        let (start, end) = if registers.is_line_in_v_window(raster_line) {
+            (0, active_display_pixels)
+        } else {
+            registers.window_h_range(active_display_pixels)
+        };
+        let start = usize::from(start).max(columns.start);
+        let end = usize::from(end).min(columns.end);
+        if start < end { start..end } else { columns.start..columns.start }
+    }
+
     #[allow(clippy::identity_op)]
-    fn render_bgs_to_buffer(&mut self, raster_line: u16, fb_start_col: i16, fb_end_col: i16) {
-        let cell_height_shift = self.latched_registers.interlacing_mode.cell_height_shift();
-        let v_scroll_size = self.latched_registers.vertical_scroll_size;
-        let h_scroll_size = self.latched_registers.horizontal_scroll_size;
+    fn render_plane(&mut self, plane: BgPlane, raster_line: u16, columns: &Range<usize>) {
+        let registers = &self.latched_registers;
+        let cell_height_shift = registers.interlacing_mode.cell_height_shift();
+        let v_scroll_size = registers.vertical_scroll_size;
+        let h_scroll_size = registers.horizontal_scroll_size;
 
         let (h_scroll_size_pixels, v_scroll_size_pixels) = match (h_scroll_size, v_scroll_size) {
             // An invalid H scroll size always produces 32x1 scroll planes
@@ -250,167 +284,109 @@ impl Vdp {
             (_, ScrollSize::Invalid) => (h_scroll_size.to_pixels(), 32 * 8),
             _ => (h_scroll_size.to_pixels(), v_scroll_size.to_pixels()),
         };
-        let h_scroll_size_cells = h_scroll_size_pixels / 8;
 
-        let scroll_line_bit_mask = match self.latched_registers.interlacing_mode {
+        let scroll_line_bit_mask = match registers.interlacing_mode {
             InterlacingMode::Progressive | InterlacingMode::Interlaced => v_scroll_size_pixels - 1,
             InterlacingMode::InterlacedDouble => (v_scroll_size_pixels << 1) - 1,
         };
 
-        let (h_scroll_a, h_scroll_b) = self.latched_h_scroll;
+        let (pixel_buffer, base_addr, h_scroll) = match plane {
+            BgPlane::A => (
+                &mut self.bg_buffers.plane_a_pixels,
+                registers.scroll_a_base_nt_addr,
+                self.latched_h_scroll.0,
+            ),
+            BgPlane::B => (
+                &mut self.bg_buffers.plane_b_pixels,
+                registers.scroll_b_base_nt_addr,
+                self.latched_h_scroll.1,
+            ),
+        };
 
-        let active_display_pixels =
-            self.latched_registers.horizontal_display_size.active_display_pixels();
-        let active_display_cells = active_display_pixels / 8;
-
-        for plane in [BgPlane::A, BgPlane::B] {
-            let (pixel_buffer, nametable_base_addr, h_scroll) = match plane {
-                BgPlane::A => (
-                    &mut self.bg_buffers.plane_a_pixels,
-                    self.latched_registers.scroll_a_base_nt_addr,
-                    h_scroll_a,
+        // The cells of a column of 16 pixels have the same V scroll
+        let row_at = |h_column: i16| {
+            let v_scroll = read_v_scroll(
+                &self.vsram,
+                plane,
+                h_column,
+                registers,
+                self.latched_full_screen_v_scroll,
+            );
+            let scrolled_scanline = raster_line.wrapping_add(v_scroll) & scroll_line_bit_mask;
+            let row = scrolled_scanline >> cell_height_shift;
+            CellRow {
+                words: name_table_row(
+                    &self.vram,
+                    base_addr,
+                    row * u16::from(h_scroll_size),
+                    h_scroll_size_pixels / 8,
                 ),
-                BgPlane::B => (
-                    &mut self.bg_buffers.plane_b_pixels,
-                    self.latched_registers.scroll_b_base_nt_addr,
-                    h_scroll_b,
-                ),
-            };
+                line: scrolled_scanline & ((1 << cell_height_shift) - 1),
+            }
+        };
 
-            // The VDP renders in columns of 16 pixels
-            // If H scroll is not a multiple of 16, consider the remainder "fine H scroll"
-            let coarse_h_scroll = h_scroll & !15;
-            let fine_h_scroll = (h_scroll & 15) as i16;
+        // The VDP renders in columns of 16 pixels, and starts with column -1.
+        // If H scroll is not a multiple of 16, the first 1 to 15 pixels in active display come from
+        // this column, as all columns are moved by this "fine H scroll".
+        // Here, cells count from the start of column -1. Those that are drawn are at least partly
+        // within the columns
+        let fine_h_scroll = usize::from(h_scroll & 15);
+        let left = 16 - fine_h_scroll;
+        let cells = (columns.start + left) / 8..(columns.end + left).div_ceil(8);
+        let first_h_cell = (0_u16.wrapping_sub(h_scroll & !15) / 8).wrapping_sub(2);
+        let h_cell = |cell: usize| {
+            usize::from(first_h_cell.wrapping_add(cell as u16) & (h_scroll_size_pixels / 8 - 1))
+        };
 
-            // The VDP always renders one column partially or fully to the left of active display,
-            // column -1.
-            // If fine H scrolling is used, the leftmost 1 to 15 pixels in active display come from
-            // this column
-            let start_h_column = if fine_h_scroll != 0 { -1 } else { 0 };
-            let end_h_column = (active_display_cells / 2) as i16;
-
-            for h_column in start_h_column..end_h_column {
-                let v_scroll = read_v_scroll(
-                    &self.vsram,
-                    plane,
-                    h_column,
-                    &self.latched_registers,
-                    self.latched_full_screen_v_scroll,
-                );
-
-                let scrolled_scanline = raster_line.wrapping_add(v_scroll) & scroll_line_bit_mask;
-                let scrolled_v_cell = scrolled_scanline >> cell_height_shift;
-
-                let column_scrolled_pixel = ((16 * h_column) as u16).wrapping_sub(coarse_h_scroll);
-                let column_scrolled_h_cell = column_scrolled_pixel / 8;
-
-                // Each 16-pixel column consists of two 8-pixel cells
-                for h_cell_offset in 0..2 {
-                    let cell_fb_col = 16 * h_column + 8 * h_cell_offset + fine_h_scroll;
-                    if cell_fb_col + 8 <= fb_start_col || cell_fb_col >= fb_end_col {
-                        continue;
-                    }
-
-                    let scrolled_h_cell = column_scrolled_h_cell.wrapping_add(h_cell_offset as u16)
-                        & (h_scroll_size_cells - 1);
-
-                    let nametable_word = read_name_table_word(
-                        &self.vram,
-                        nametable_base_addr,
-                        h_scroll_size.into(),
-                        scrolled_v_cell,
-                        scrolled_h_cell,
-                    );
-
-                    if plane == BgPlane::B {
-                        self.state.last_scroll_b_palettes[0] = self.state.last_scroll_b_palettes[1];
-                        self.state.last_scroll_b_palettes[1] = nametable_word.palette;
-                    }
-
-                    let colors = read_pattern_generator_row(
-                        &self.vram,
-                        PatternGeneratorRowArgs {
-                            vertical_flip: nametable_word.vertical_flip,
-                            horizontal_flip: nametable_word.horizontal_flip,
-                            pattern_generator: nametable_word.pattern_generator,
-                            row: scrolled_scanline,
-                            cell_height_shift,
-                        },
-                    );
-
-                    draw_cell(
-                        pixel_buffer,
-                        cell_fb_col,
-                        fb_start_col..fb_end_col,
-                        colors.map(|color| TilePixel {
-                            color,
-                            palette: nametable_word.palette,
-                            priority: nametable_word.priority,
-                        }),
-                    );
+        let mut words = [[0; 2]; LINE_CELLS];
+        let mut lines = [0; LINE_CELLS];
+        match registers.vertical_scroll_mode {
+            VerticalScrollMode::FullScreen => {
+                let row = row_at(0);
+                copy_around(&mut words[cells.clone()], row.words, h_cell(cells.start));
+                lines.fill(row.line);
+            }
+            VerticalScrollMode::TwoCell => {
+                for cell in cells.clone() {
+                    let row = row_at((cell / 2) as i16 - 1);
+                    words[cell] = row.words[h_cell(cell)];
+                    lines[cell] = row.line;
                 }
+            }
+        }
+        let dots = draw_cells(&self.vram, &words, &lines, cell_height_shift, cells.clone());
+
+        let start = columns.start + left;
+        pixel_buffer.0[columns.clone()]
+            .copy_from_slice(&dots.as_flattened()[start..start + columns.len()]);
+
+        if plane == BgPlane::B {
+            let palettes = &mut self.state.last_scroll_b_palettes;
+            for cell in &dots[cells.end.saturating_sub(2).max(cells.start)..cells.end] {
+                palettes[0] = palettes[1];
+                palettes[1] = cell[0] >> 4 & 3;
             }
         }
     }
 
-    fn render_window_to_buffer(&mut self, raster_line: u16, fb_start_col: i16, fb_end_col: i16) {
-        let active_display_pixels =
-            self.latched_registers.horizontal_display_size.active_display_pixels();
-        let (window_start, window_end) = if self.latched_registers.is_line_in_v_window(raster_line)
-        {
-            (0, active_display_pixels)
-        } else {
-            self.latched_registers.window_h_range(active_display_pixels)
-        };
-
-        if window_start >= window_end {
-            // Window is empty on this line
-            return;
-        }
-
-        let window_start_cell = window_start / 8;
-        let window_end_cell = window_end / 8;
-        for h_cell in window_start_cell..window_end_cell {
-            let pixel = 8 * h_cell;
-            let cell_fb_col = pixel as i16;
-            if cell_fb_col + 8 <= fb_start_col || cell_fb_col >= fb_end_col {
-                continue;
-            }
-
-            let cell_height_shift = self.latched_registers.interlacing_mode.cell_height_shift();
-            let v_cell = raster_line >> cell_height_shift;
-
-            let nametable_word = read_name_table_word(
-                &self.vram,
-                self.latched_registers.masked_window_nametable_addr(),
-                self.latched_registers.horizontal_display_size.window_width_cells(),
-                v_cell,
-                h_cell,
-            );
-
-            let colors = read_pattern_generator_row(
-                &self.vram,
-                PatternGeneratorRowArgs {
-                    vertical_flip: nametable_word.vertical_flip,
-                    horizontal_flip: nametable_word.horizontal_flip,
-                    pattern_generator: nametable_word.pattern_generator,
-                    row: raster_line,
-                    cell_height_shift,
-                },
-            );
-
-            // Window replaces Plane A when enabled
-            draw_cell(
-                &mut self.bg_buffers.plane_a_pixels,
-                cell_fb_col,
-                fb_start_col..fb_end_col,
-                colors.map(|color| TilePixel {
-                    color,
-                    palette: nametable_word.palette,
-                    priority: nametable_word.priority,
-                }),
-            );
-        }
+    /// Draws the window to these columns, which are all within it. It replaces plane A.
+    fn render_window(&mut self, raster_line: u16, columns: &Range<usize>) {
+        let registers = &self.latched_registers;
+        let cell_height_shift = registers.interlacing_mode.cell_height_shift();
+        let width = registers.horizontal_display_size.window_width_cells();
+        let row = name_table_row(
+            &self.vram,
+            registers.masked_window_nametable_addr(),
+            (raster_line >> cell_height_shift) * width,
+            width,
+        );
+        let cells = columns.start / 8..columns.end.div_ceil(8);
+        let mut words = [[0; 2]; LINE_CELLS];
+        words[cells.clone()].copy_from_slice(&row[cells.clone()]);
+        let lines = [raster_line & ((1 << cell_height_shift) - 1); LINE_CELLS];
+        let dots = draw_cells(&self.vram, &words, &lines, cell_height_shift, cells);
+        self.bg_buffers.plane_a_pixels.0[columns.clone()]
+            .copy_from_slice(&dots.as_flattened()[columns.clone()]);
     }
 
     fn merge_layers(
@@ -428,49 +404,51 @@ impl Vdp {
         };
 
         let bg_cram_idx = self.backdrop_cram_idx();
+        let screen_width = self.screen_width();
 
         if !self.debug_register.display_disabled
             && self.debug_register.forced_plane == Plane::Background
             && (!raster_line.in_v_border || self.state.v_border_forgotten)
         {
             let shadow_highlight = self.latched_registers.shadow_highlight_flag;
-            let mut line_colors = [Color::default(); 256];
-            let modifiers = [ColorModifier::None, ColorModifier::Shadow, ColorModifier::Highlight];
-            let modifiers = &modifiers[..if shadow_highlight { 3 } else { 1 }];
-            for (part, &modifier) in line_colors.as_chunks_mut::<64>().0.iter_mut().zip(modifiers) {
-                for (i, out) in part.iter_mut().enumerate() {
-                    let color = colors::lookup(&self.cram, i as u8);
-                    *out = to_rgba(color, modifier, self.color_tables);
-                }
-            }
+            let colors = self.line_colors.get(&self.cram, shadow_highlight, self.color_tables);
             let columns = fb_start_col as usize..fb_end_col as usize;
-            let row = (frame_buffer_row * self.screen_width()) as usize;
+            let row = (frame_buffer_row * screen_width) as usize;
             let out = &mut self.frame_buffer[row + columns.start..row + columns.end];
             let layers = [
-                &sprite_buffers.pixels[columns.clone()],
-                &self.bg_buffers.plane_a_pixels[columns.clone()],
-                &self.bg_buffers.plane_b_pixels[columns],
+                &sprite_buffers.pixels.0[columns.clone()],
+                &self.bg_buffers.plane_a_pixels.0[columns.clone()],
+                &self.bg_buffers.plane_b_pixels.0[columns.clone()],
             ];
+            let mut numbers = [0; LINE_CELLS * 8];
+            let numbers = &mut numbers[..columns.len()];
             if shadow_highlight {
-                merge::<true>(out, layers, bg_cram_idx, &line_colors);
+                merge::<true>(numbers, layers, bg_cram_idx);
             } else {
-                merge::<false>(out, layers, bg_cram_idx, &line_colors);
+                merge::<false>(numbers, layers, bg_cram_idx);
+            }
+            for (out, &number) in out.iter_mut().zip(&*numbers) {
+                *out = colors[usize::from(number)];
             }
             return;
         }
 
-        let screen_width = self.screen_width();
         let active_display_pixels =
             self.latched_registers.horizontal_display_size.active_display_pixels();
 
         for frame_buffer_col in fb_start_col..fb_end_col {
             let pixel = frame_buffer_col as i16;
 
-            let sprite_pixel =
-                sprite_buffers.pixels.get(pixel as usize).copied().unwrap_or(TilePixel::default());
+            let sprite_pixel = sprite_buffers
+                .pixels
+                .0
+                .get(pixel as usize)
+                .map_or(TilePixel::default(), |&dot| TilePixel::from_dot(dot));
 
-            let scroll_a_pixel = self.bg_buffers.plane_a_pixels[frame_buffer_col as usize];
-            let scroll_b_pixel = self.bg_buffers.plane_b_pixels[frame_buffer_col as usize];
+            let scroll_a_pixel =
+                TilePixel::from_dot(self.bg_buffers.plane_a_pixels.0[frame_buffer_col as usize]);
+            let scroll_b_pixel =
+                TilePixel::from_dot(self.bg_buffers.plane_b_pixels.0[frame_buffer_col as usize]);
 
             let pixel_color_args = PixelColorArgs {
                 sprite_pixel,
@@ -611,29 +589,6 @@ pub(super) fn set_in_frame_buffer(
     frame_buffer[(row * screen_width + col) as usize] = to_rgba(color, modifier, tables);
 }
 
-#[inline]
-fn to_rgba(color: u16, modifier: ColorModifier, tables: &ColorTables) -> Color {
-    let r = ((color >> 1) & 0x07) as u8;
-    let g = ((color >> 5) & 0x07) as u8;
-    let b = ((color >> 9) & 0x07) as u8;
-    let a = (color >> 15) as u8;
-    colors::gen_to_rgba(r, g, b, a, modifier, tables)
-}
-
-/// Draws the dots of a cell that are within these columns.
-#[inline]
-fn draw_cell(line: &mut [TilePixel], cell: i16, columns: Range<i16>, pixels: [TilePixel; 8]) {
-    if cell >= columns.start && cell + 8 <= columns.end {
-        line[cell as usize..][..8].copy_from_slice(&pixels);
-        return;
-    }
-    for (column, pixel) in (cell..).zip(pixels) {
-        if columns.contains(&column) {
-            line[column as usize] = pixel;
-        }
-    }
-}
-
 fn read_v_scroll(
     vsram: &Vsram,
     plane: BgPlane,
@@ -683,135 +638,156 @@ fn read_two_cell_v_scroll(
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-struct NameTableWord {
-    priority: bool,
-    palette: u8,
-    vertical_flip: bool,
-    horizontal_flip: bool,
-    pattern_generator: u16,
+/// At least how many cells are drawn at once: 40 for a line, and 2 to its left, as it does not have
+/// to start with one. It is a multiple of 16, for SIMD.
+const LINE_CELLS: usize = 48;
+
+/// A row of a name table, and which line of its cells is drawn.
+struct CellRow<'a> {
+    words: &'a [[u8; 2]],
+    line: u16,
 }
 
-fn read_name_table_word(
-    vram: &Vram,
-    base_addr: u16,
-    name_table_width: u16,
-    row: u16,
-    col: u16,
-) -> NameTableWord {
+/// The row of a name table that starts with this cell, with its power of two of cells.
+#[inline]
+fn name_table_row(vram: &Vram, base_addr: u16, first_cell: u16, width: u16) -> &[[u8; 2]] {
     // Nametable size is limited to 8KB
     // If dimensions are 64x128, 128x64, or 128x128 then addresses will wrap at the 8KB boundary
-    let relative_addr = (2 * (row * name_table_width + col)) & 0x1FFF;
-    let addr = base_addr.wrapping_add(relative_addr);
-    let word = u16::from_be_bytes([vram[addr as usize], vram[addr.wrapping_add(1) as usize]]);
+    let addr = base_addr.wrapping_add((2 * first_cell) & 0x1FFF);
+    // Rows are 64, 128 or 256 bytes long. Name tables start at a multiple of that, and so does each
+    // row (with an invalid H size, there is only one). So none goes on at another place. The mask
+    // changes nothing, and is only there so that the row never ends after the memory
+    let start = usize::from((addr / 2) & !(width - 1));
+    &vram.as_chunks().0[start..start + usize::from(width)]
+}
 
-    NameTableWord {
-        priority: word.bit(15),
-        palette: ((word >> 13) & 0x03) as u8,
-        vertical_flip: word.bit(12),
-        horizontal_flip: word.bit(11),
-        pattern_generator: word & 0x07FF,
+/// Copies from a place in a row, which starts again when it ends.
+#[inline]
+fn copy_around(mut out: &mut [[u8; 2]], row: &[[u8; 2]], mut place: usize) {
+    while !out.is_empty() {
+        let count = out.len().min(row.len() - place);
+        let (now, rest) = out.split_at_mut(count);
+        now.copy_from_slice(&row[place..place + count]);
+        (out, place) = (rest, 0);
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct PatternGeneratorRowArgs {
-    pub vertical_flip: bool,
-    pub horizontal_flip: bool,
-    pub pattern_generator: u16,
-    pub row: u16,
-    pub cell_height_shift: u16,
-}
-
-#[inline]
-pub fn read_pattern_generator_row(
+/// The dots of these cells. Each has its word of the name table and its line. What is drawn in the
+/// others means nothing.
+///
+/// There is a loop for each step, so that the compiler can do several cells at once in all of them
+/// but the one that reads the tiles.
+fn draw_cells(
     vram: &Vram,
-    PatternGeneratorRowArgs {
-        vertical_flip,
-        horizontal_flip,
-        pattern_generator,
-        row,
-        cell_height_shift,
-    }: PatternGeneratorRowArgs,
-) -> [u8; 8] {
-    let cell_height = 1 << cell_height_shift;
-    let cell_row = if vertical_flip {
-        cell_height - 1 - (row & (cell_height - 1))
-    } else {
-        row & (cell_height - 1)
-    };
+    words: &[[u8; 2]; LINE_CELLS],
+    lines: &[u16; LINE_CELLS],
+    cell_height_shift: u16,
+    cells: Range<usize>,
+) -> [[u8; 8]; LINE_CELLS] {
+    let words = words.map(u16::from_be_bytes);
 
-    let cell_addr = (4 * cell_height).wrapping_mul(pattern_generator);
-    let row_addr = (cell_addr + 4 * cell_row) as usize;
-    let row = array::from_fn(|i| vram[row_addr + i]);
-    row_colors(u32::from_be_bytes(row), horizontal_flip)
+    let last_line = (1 << cell_height_shift) - 1;
+    let mut row_addrs = [0; LINE_CELLS];
+    for ((addr, &word), &line) in row_addrs.iter_mut().zip(&words).zip(lines) {
+        let vertical_flip = if word & 0x1000 != 0 { last_line } else { 0 };
+        let pattern_generator = word & 0x07FF;
+        *addr = (pattern_generator << (cell_height_shift + 2)) + 4 * (line ^ vertical_flip);
+    }
+
+    // With a horizontal flip, the last byte is the first one. Then the dots of each byte have to
+    // change places too
+    let is_flipped = |word: u16| word & 0x0800 != 0;
+    let mut rows = [0; LINE_CELLS];
+    for cell in cells {
+        let row = read_row(vram, row_addrs[cell]);
+        rows[cell] = if is_flipped(words[cell]) { row } else { row.swap_bytes() };
+    }
+
+    // Dots 0, 2, 4 and 6 of each cell, and dots 1, 3, 5 and 7
+    let mut even = [0; LINE_CELLS];
+    let mut odd = [0; LINE_CELLS];
+    for (((even, odd), &row), &word) in even.iter_mut().zip(&mut odd).zip(&rows).zip(&words) {
+        let first = (row >> 4) & 0x0F0F_0F0F;
+        let second = row & 0x0F0F_0F0F;
+        // Priority and the palette, for each dot
+        let attributes = u32::from(word >> 9) & u32::from(PRIORITY | 0x30);
+        let attributes = attributes | (attributes << 8);
+        let attributes = attributes | (attributes << 16);
+        let flipped = is_flipped(word);
+        *even = attributes | if flipped { second } else { first };
+        *odd = attributes | if flipped { first } else { second };
+    }
+
+    let even = even.map(u32::to_le_bytes);
+    let odd = odd.map(u32::to_le_bytes);
+    let mut dots = [[0; 8]; LINE_CELLS];
+    let pairs = dots.as_flattened_mut().as_chunks_mut().0.iter_mut();
+    for ((pair, &even), &odd) in pairs.zip(even.as_flattened()).zip(odd.as_flattened()) {
+        *pair = [even, odd];
+    }
+    dots
 }
 
-/// The colours of a row of a tile, whose first dot has the highest 4 bits.
+/// The row of a tile at this address, which is a multiple of 4. Its first dot has the highest
+/// 4 bits.
 #[inline]
-fn row_colors(row: u32, horizontal_flip: bool) -> [u8; 8] {
+pub fn read_row(vram: &Vram, row_addr: u16) -> u32 {
+    u32::from_be_bytes(vram.as_chunks().0[usize::from(row_addr / 4)])
+}
+
+/// The dots of a row of a tile. The attributes are what all of them have besides a colour.
+#[inline]
+pub fn row_dots(row: u32, horizontal_flip: bool, attributes: u8) -> [u8; 8] {
     // Each 4 bits go to a byte of their own, all at once
     let dots = u64::from(row);
     let dots = (dots | (dots << 16)) & 0x0000_FFFF_0000_FFFF;
     let dots = (dots | (dots << 8)) & 0x00FF_00FF_00FF_00FF;
     let dots = (dots | (dots << 4)) & 0x0F0F_0F0F_0F0F_0F0F;
+    let dots = dots | (u64::from(attributes) * 0x0101_0101_0101_0101);
     if horizontal_flip { dots.to_le_bytes() } else { dots.to_be_bytes() }
 }
 
-/// How far in front a layer's dot is, in the bits from 6 up, and the number of its colour. It is 0
-/// when nothing is seen of it. `layer` is 3 for sprites, 2 for plane A and 1 for plane B. All
-/// those with priority are in front of all those without.
-#[inline]
-fn rank(pixel: &TilePixel, layer: u16) -> u16 {
-    let seen = u16::from(pixel.color != 0).wrapping_neg();
-    let front = layer + 3 * u16::from(pixel.priority);
-    ((front << 6) | u16::from((pixel.palette << 4) | pixel.color)) & seen
+/// Whether a dot is in front. What has priority is only behind something that has it too.
+#[inline(always)]
+fn is_seen(dot: u8, behind: u8) -> bool {
+    (dot & 15 != 0) & (dot & PRIORITY >= behind & PRIORITY)
 }
 
 /// The number of the colour in front, with 64 more when it is in shadow, and 128 more when it is
 /// highlighted. It is the same as [`determine_pixel_color`] with nothing in the debug register, and
 /// not in a border.
-#[inline]
-fn front<const SHADOW_HIGHLIGHT: bool>(
-    sprite: &TilePixel,
-    a: &TilePixel,
-    b: &TilePixel,
-    bg_cram_idx: u8,
-) -> u8 {
+#[inline(always)]
+fn front<const SHADOW_HIGHLIGHT: bool>(sprite: u8, a: u8, b: u8, bg_cram_idx: u8) -> u8 {
     const SHADOW: u8 = 64;
     const HIGHLIGHT: u8 = 128;
-    let planes = rank(a, 2).max(rank(b, 1)).max(bg_cram_idx.into());
-    let sprite_rank = rank(sprite, 3);
-    let top = planes.max(sprite_rank);
-    let color = (top & 63) as u8;
+    let planes = if is_seen(b, bg_cram_idx) { b } else { bg_cram_idx };
+    let planes = if is_seen(a, planes) { a } else { planes };
+    let sprite_is_seen = is_seen(sprite, planes);
+    let (sprite_color, plane_color) = (sprite & 63, planes & 63);
     if !SHADOW_HIGHLIGHT {
-        return color;
+        return if sprite_is_seen { sprite_color } else { plane_color };
     }
-    let shadow = if a.priority || b.priority { 0 } else { SHADOW };
-    if sprite_rank <= planes {
-        return color | shadow;
-    }
-    let plane_color = (planes & 63) as u8;
-    match color {
-        // These two are not seen, and change what is behind them
-        0x3E if shadow == 0 => plane_color | HIGHLIGHT,
-        0x3E => plane_color,
-        0x3F => plane_color | SHADOW,
-        _ if color & 15 == 14 || sprite.priority => color,
-        _ => color | shadow,
-    }
+    let lit = (a | b) & PRIORITY != 0;
+    let shadow = if lit { 0 } else { SHADOW };
+    // There is no shadow on sprites with priority, or with colour 14
+    let is_bright = (sprite & 15 == 14) | (sprite & PRIORITY != 0);
+    let seen = if is_bright { sprite_color } else { sprite_color | shadow };
+    // These two are not seen, and change what is behind them
+    let highlighted = plane_color | if lit { HIGHLIGHT } else { 0 };
+    let seen = if sprite_color == 0x3E { highlighted } else { seen };
+    let seen = if sprite_color == 0x3F { plane_color | SHADOW } else { seen };
+    if sprite_is_seen { seen } else { plane_color | shadow }
 }
 
-/// Puts the layers of a part of a line together. `colors` has the colours as they are, in shadow and
-/// highlighted.
+/// Puts the layers of a part of a line together, as numbers of colours. Each dot only needs bytes
+/// and has no branches, so that the compiler can do many at once.
 fn merge<const SHADOW_HIGHLIGHT: bool>(
-    out: &mut [Color],
-    [sprites, a, b]: [&[TilePixel]; 3],
+    out: &mut [u8],
+    [sprites, a, b]: [&[u8]; 3],
     bg_cram_idx: u8,
-    colors: &[Color; 256],
 ) {
     for (out, ((sprite, a), b)) in out.iter_mut().zip(sprites.iter().zip(a).zip(b)) {
-        *out = colors[usize::from(front::<SHADOW_HIGHLIGHT>(sprite, a, b, bg_cram_idx))];
+        *out = front::<SHADOW_HIGHLIGHT>(*sprite, *a, *b, bg_cram_idx);
     }
 }
 
@@ -947,29 +923,369 @@ fn determine_pixel_color<const SHADOW_HIGHLIGHT: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::vdp::MAX_SCREEN_WIDTH;
+    use crate::vdp::registers::{WindowHorizontalMode, WindowVerticalMode};
+    use crate::vdp::tests::Random;
+    use md_bits::GetBit;
+    use std::array;
 
-    #[test]
-    fn the_colours_of_a_row_are_those_of_each_dot() {
-        let mut row = 0x0123_4567_u32;
-        for _ in 0..10_000 {
-            let mut each: [u8; 8] = array::from_fn(|i| (row >> (28 - 4 * i) & 15) as u8);
-            assert_eq!(row_colors(row, false), each);
-            each.reverse();
-            assert_eq!(row_colors(row, true), each);
-            row = row.wrapping_mul(0x9E37_79B1).rotate_left(7) ^ 0x8765_4321;
+    // The exact rule for planes: each cell is looked up by itself, and draws its dots one by one
+    struct ExactPlanes {
+        plane_a_pixels: [TilePixel; MAX_SCREEN_WIDTH],
+        plane_b_pixels: [TilePixel; MAX_SCREEN_WIDTH],
+    }
+
+    impl Vdp {
+        #[allow(clippy::identity_op)]
+        fn exact_planes(
+            &mut self,
+            planes: &mut ExactPlanes,
+            raster_line: u16,
+            fb_start_col: i16,
+            fb_end_col: i16,
+        ) {
+            let cell_height_shift = self.latched_registers.interlacing_mode.cell_height_shift();
+            let v_scroll_size = self.latched_registers.vertical_scroll_size;
+            let h_scroll_size = self.latched_registers.horizontal_scroll_size;
+
+            let (h_scroll_size_pixels, v_scroll_size_pixels) = match (h_scroll_size, v_scroll_size)
+            {
+                // An invalid H scroll size always produces 32x1 scroll planes
+                (ScrollSize::Invalid, _) => (32 * 8, 1 * 8),
+                // An invalid V scroll size with valid H scroll size functions as a size of 32
+                (_, ScrollSize::Invalid) => (h_scroll_size.to_pixels(), 32 * 8),
+                _ => (h_scroll_size.to_pixels(), v_scroll_size.to_pixels()),
+            };
+            let h_scroll_size_cells = h_scroll_size_pixels / 8;
+
+            let scroll_line_bit_mask = match self.latched_registers.interlacing_mode {
+                InterlacingMode::Progressive | InterlacingMode::Interlaced => {
+                    v_scroll_size_pixels - 1
+                }
+                InterlacingMode::InterlacedDouble => (v_scroll_size_pixels << 1) - 1,
+            };
+
+            let (h_scroll_a, h_scroll_b) = self.latched_h_scroll;
+
+            let active_display_pixels =
+                self.latched_registers.horizontal_display_size.active_display_pixels();
+            let active_display_cells = active_display_pixels / 8;
+
+            for plane in [BgPlane::A, BgPlane::B] {
+                let (pixel_buffer, nametable_base_addr, h_scroll) = match plane {
+                    BgPlane::A => (
+                        &mut planes.plane_a_pixels,
+                        self.latched_registers.scroll_a_base_nt_addr,
+                        h_scroll_a,
+                    ),
+                    BgPlane::B => (
+                        &mut planes.plane_b_pixels,
+                        self.latched_registers.scroll_b_base_nt_addr,
+                        h_scroll_b,
+                    ),
+                };
+
+                // The VDP renders in columns of 16 pixels
+                // If H scroll is not a multiple of 16, consider the remainder "fine H scroll"
+                let coarse_h_scroll = h_scroll & !15;
+                let fine_h_scroll = (h_scroll & 15) as i16;
+
+                // The VDP always renders one column partially or fully to the left of active display,
+                // column -1.
+                // If fine H scrolling is used, the leftmost 1 to 15 pixels in active display come from
+                // this column
+                let start_h_column = if fine_h_scroll != 0 { -1 } else { 0 };
+                let end_h_column = (active_display_cells / 2) as i16;
+
+                for h_column in start_h_column..end_h_column {
+                    let v_scroll = read_v_scroll(
+                        &self.vsram,
+                        plane,
+                        h_column,
+                        &self.latched_registers,
+                        self.latched_full_screen_v_scroll,
+                    );
+
+                    let scrolled_scanline =
+                        raster_line.wrapping_add(v_scroll) & scroll_line_bit_mask;
+                    let scrolled_v_cell = scrolled_scanline >> cell_height_shift;
+
+                    let column_scrolled_pixel =
+                        ((16 * h_column) as u16).wrapping_sub(coarse_h_scroll);
+                    let column_scrolled_h_cell = column_scrolled_pixel / 8;
+
+                    // Each 16-pixel column consists of two 8-pixel cells
+                    for h_cell_offset in 0..2 {
+                        let cell_fb_col = 16 * h_column + 8 * h_cell_offset + fine_h_scroll;
+                        if cell_fb_col + 8 <= fb_start_col || cell_fb_col >= fb_end_col {
+                            continue;
+                        }
+
+                        let scrolled_h_cell = column_scrolled_h_cell
+                            .wrapping_add(h_cell_offset as u16)
+                            & (h_scroll_size_cells - 1);
+
+                        let nametable_word = read_name_table_word(
+                            &self.vram,
+                            nametable_base_addr,
+                            h_scroll_size.into(),
+                            scrolled_v_cell,
+                            scrolled_h_cell,
+                        );
+
+                        if plane == BgPlane::B {
+                            self.state.last_scroll_b_palettes[0] =
+                                self.state.last_scroll_b_palettes[1];
+                            self.state.last_scroll_b_palettes[1] = nametable_word.palette;
+                        }
+
+                        let colors = read_pattern_generator_row(
+                            &self.vram,
+                            PatternGeneratorRowArgs {
+                                vertical_flip: nametable_word.vertical_flip,
+                                horizontal_flip: nametable_word.horizontal_flip,
+                                pattern_generator: nametable_word.pattern_generator,
+                                row: scrolled_scanline,
+                                cell_height_shift,
+                            },
+                        );
+
+                        draw_cell(
+                            pixel_buffer,
+                            cell_fb_col,
+                            fb_start_col..fb_end_col,
+                            colors.map(|color| TilePixel {
+                                color,
+                                palette: nametable_word.palette,
+                                priority: nametable_word.priority,
+                            }),
+                        );
+                    }
+                }
+            }
+        }
+
+        fn exact_window(
+            &self,
+            planes: &mut ExactPlanes,
+            raster_line: u16,
+            fb_start_col: i16,
+            fb_end_col: i16,
+        ) {
+            let active_display_pixels =
+                self.latched_registers.horizontal_display_size.active_display_pixels();
+            let (window_start, window_end) =
+                if self.latched_registers.is_line_in_v_window(raster_line) {
+                    (0, active_display_pixels)
+                } else {
+                    self.latched_registers.window_h_range(active_display_pixels)
+                };
+
+            if window_start >= window_end {
+                // Window is empty on this line
+                return;
+            }
+
+            let window_start_cell = window_start / 8;
+            let window_end_cell = window_end / 8;
+            for h_cell in window_start_cell..window_end_cell {
+                let pixel = 8 * h_cell;
+                let cell_fb_col = pixel as i16;
+                if cell_fb_col + 8 <= fb_start_col || cell_fb_col >= fb_end_col {
+                    continue;
+                }
+
+                let cell_height_shift = self.latched_registers.interlacing_mode.cell_height_shift();
+                let v_cell = raster_line >> cell_height_shift;
+
+                let nametable_word = read_name_table_word(
+                    &self.vram,
+                    self.latched_registers.masked_window_nametable_addr(),
+                    self.latched_registers.horizontal_display_size.window_width_cells(),
+                    v_cell,
+                    h_cell,
+                );
+
+                let colors = read_pattern_generator_row(
+                    &self.vram,
+                    PatternGeneratorRowArgs {
+                        vertical_flip: nametable_word.vertical_flip,
+                        horizontal_flip: nametable_word.horizontal_flip,
+                        pattern_generator: nametable_word.pattern_generator,
+                        row: raster_line,
+                        cell_height_shift,
+                    },
+                );
+
+                // Window replaces Plane A when enabled
+                draw_cell(
+                    &mut planes.plane_a_pixels,
+                    cell_fb_col,
+                    fb_start_col..fb_end_col,
+                    colors.map(|color| TilePixel {
+                        color,
+                        palette: nametable_word.palette,
+                        priority: nametable_word.priority,
+                    }),
+                );
+            }
+        }
+    }
+
+    #[derive(Debug, Clone, Copy, Default)]
+    struct NameTableWord {
+        priority: bool,
+        palette: u8,
+        vertical_flip: bool,
+        horizontal_flip: bool,
+        pattern_generator: u16,
+    }
+
+    fn read_name_table_word(
+        vram: &Vram,
+        base_addr: u16,
+        name_table_width: u16,
+        row: u16,
+        col: u16,
+    ) -> NameTableWord {
+        // Nametable size is limited to 8KB
+        // If dimensions are 64x128, 128x64, or 128x128 then addresses will wrap at the 8KB boundary
+        let relative_addr = (2 * (row * name_table_width + col)) & 0x1FFF;
+        let addr = base_addr.wrapping_add(relative_addr);
+        let word = u16::from_be_bytes([vram[addr as usize], vram[addr.wrapping_add(1) as usize]]);
+
+        NameTableWord {
+            priority: word.bit(15),
+            palette: ((word >> 13) & 0x03) as u8,
+            vertical_flip: word.bit(12),
+            horizontal_flip: word.bit(11),
+            pattern_generator: word & 0x07FF,
+        }
+    }
+
+    struct PatternGeneratorRowArgs {
+        vertical_flip: bool,
+        horizontal_flip: bool,
+        pattern_generator: u16,
+        row: u16,
+        cell_height_shift: u16,
+    }
+
+    fn read_pattern_generator_row(
+        vram: &Vram,
+        PatternGeneratorRowArgs {
+            vertical_flip,
+            horizontal_flip,
+            pattern_generator,
+            row,
+            cell_height_shift,
+        }: PatternGeneratorRowArgs,
+    ) -> [u8; 8] {
+        let cell_height = 1 << cell_height_shift;
+        let cell_row = if vertical_flip {
+            cell_height - 1 - (row & (cell_height - 1))
+        } else {
+            row & (cell_height - 1)
+        };
+
+        let cell_addr = (4 * cell_height).wrapping_mul(pattern_generator);
+        let row_addr = (cell_addr + 4 * cell_row) as usize;
+        let row: [u8; 4] = array::from_fn(|i| vram[row_addr + i]);
+        let mut colors = array::from_fn(|i| row[i / 2] >> (4 - 4 * (i & 1)) & 15);
+        if horizontal_flip {
+            colors.reverse();
+        }
+        colors
+    }
+
+    /// Draws the dots of a cell that are within these columns.
+    fn draw_cell(line: &mut [TilePixel], cell: i16, columns: Range<i16>, pixels: [TilePixel; 8]) {
+        for (column, pixel) in (cell..).zip(pixels) {
+            if columns.contains(&column) {
+                line[column as usize] = pixel;
+            }
         }
     }
 
     #[test]
-    fn a_cell_is_drawn_only_within_the_columns() {
-        let pixels = array::from_fn(|i| TilePixel { color: i as u8 + 1, ..TilePixel::default() });
-        for cell in -8..24 {
-            let mut line = [TilePixel::default(); 24];
-            draw_cell(&mut line, cell, 5..19, pixels);
-            for (column, pixel) in (0_i16..).zip(line) {
-                let inside = (5..19).contains(&column) && (cell..cell + 8).contains(&column);
-                assert_eq!(i16::from(pixel.color), if inside { column - cell + 1 } else { 0 });
+    fn the_dots_of_a_row_are_those_of_each_dot() {
+        let mut random = Random(1);
+        for _ in 0..10_000 {
+            let row = random.next() as u32;
+            let attributes = random.next() as u8 & 0x70;
+            let mut each: [u8; 8] =
+                array::from_fn(|i| (row >> (28 - 4 * i) & 15) as u8 | attributes);
+            assert_eq!(row_dots(row, false, attributes), each);
+            each.reverse();
+            assert_eq!(row_dots(row, true, attributes), each);
+        }
+    }
+
+    #[test]
+    fn planes_and_the_window_are_the_exact_ones_for_all_registers() {
+        let mut random = Random(2);
+        let mut vdp = Vdp::new(TimingMode::Ntsc, false);
+        for _ in 0..20_000 {
+            for _ in 0..32 {
+                let place = random.below(vdp.vram.len() as u64 - 8) as usize;
+                vdp.vram[place..place + 8].copy_from_slice(&random.next().to_le_bytes());
             }
+            for scroll in vdp.vsram.iter_mut() {
+                *scroll = random.next() as u16;
+            }
+            let sizes = [
+                ScrollSize::ThirtyTwo,
+                ScrollSize::SixtyFour,
+                ScrollSize::OneTwentyEight,
+                ScrollSize::Invalid,
+            ];
+            let registers = &mut vdp.latched_registers;
+            registers.horizontal_scroll_size = sizes[random.below(4) as usize];
+            registers.vertical_scroll_size = sizes[random.below(4) as usize];
+            registers.interlacing_mode = [
+                InterlacingMode::Progressive,
+                InterlacingMode::Interlaced,
+                InterlacingMode::InterlacedDouble,
+            ][random.below(3) as usize];
+            registers.horizontal_display_size =
+                [HorizontalDisplaySize::ThirtyTwoCell, HorizontalDisplaySize::FortyCell]
+                    [random.below(2) as usize];
+            registers.vertical_scroll_mode =
+                [VerticalScrollMode::FullScreen, VerticalScrollMode::TwoCell]
+                    [random.below(2) as usize];
+            registers.window_horizontal_mode =
+                [WindowHorizontalMode::LeftToCenter, WindowHorizontalMode::CenterToRight]
+                    [random.below(2) as usize];
+            registers.window_vertical_mode =
+                [WindowVerticalMode::TopToCenter, WindowVerticalMode::CenterToBottom]
+                    [random.below(2) as usize];
+            registers.write_internal_register(2, random.next() as u8);
+            registers.write_internal_register(3, random.next() as u8);
+            registers.write_internal_register(4, random.next() as u8);
+            registers.window_x_position = 2 * random.below(32) as u16;
+            registers.window_y_position = 8 * random.below(32) as u16;
+            let end = registers.horizontal_display_size.active_display_pixels();
+            vdp.latched_h_scroll = (random.below(1024) as u16, random.below(1024) as u16);
+            vdp.latched_full_screen_v_scroll =
+                (random.below(1024) as u16, random.below(2048) as u16);
+            vdp.state.last_scroll_b_palettes = [random.below(4) as u8, random.below(4) as u8];
+            let line = random.below(512) as u16;
+            let start = if random.below(2) == 0 { 0 } else { random.below(end.into()) as u16 };
+
+            let mut exact = vdp.clone();
+            let mut planes = ExactPlanes {
+                plane_a_pixels: vdp.bg_buffers.plane_a_pixels.0.map(TilePixel::from_dot),
+                plane_b_pixels: vdp.bg_buffers.plane_b_pixels.0.map(TilePixel::from_dot),
+            };
+            exact.exact_planes(&mut planes, line, start as i16, end as i16);
+            exact.exact_window(&mut planes, line, start as i16, end as i16);
+            vdp.render_planes(line, &(start.into()..end.into()));
+
+            let buffers = &vdp.bg_buffers;
+            assert_eq!(buffers.plane_a_pixels.0, planes.plane_a_pixels.map(TilePixel::to_dot));
+            assert_eq!(buffers.plane_b_pixels.0, planes.plane_b_pixels.map(TilePixel::to_dot));
+            let palettes = exact.state.last_scroll_b_palettes;
+            assert_eq!(vdp.state.last_scroll_b_palettes, palettes);
         }
     }
 
@@ -989,6 +1305,7 @@ mod tests {
         for sprite in &pixels {
             for a in &pixels {
                 for b in &pixels {
+                    let dots = [sprite, a, b].map(|pixel| pixel.to_dot());
                     let args = || PixelColorArgs {
                         sprite_pixel: *sprite,
                         scroll_a_pixel: *a,
@@ -999,10 +1316,12 @@ mod tests {
                     };
                     let debug = DebugRegister::new();
                     let plain = determine_pixel_color::<false>(debug, args());
-                    assert!(front::<false>(sprite, a, b, bg_cram_idx) == number(plain));
+                    assert!(
+                        front::<false>(dots[0], dots[1], dots[2], bg_cram_idx) == number(plain)
+                    );
                     let shaded = determine_pixel_color::<true>(debug, args());
                     assert!(
-                        front::<true>(sprite, a, b, bg_cram_idx) == number(shaded),
+                        front::<true>(dots[0], dots[1], dots[2], bg_cram_idx) == number(shaded),
                         "{sprite:?} {a:?} {b:?}"
                     );
                 }

@@ -938,3 +938,5 @@ fn the_layout_of_a_state_is_the_one_of_its_version() {
     MegaCd::new(None, TimingMode::Ntsc).state(&mut io);
     assert_eq!(io.shape_hash(), 5647547217278582682);
 }
+
+mod late;

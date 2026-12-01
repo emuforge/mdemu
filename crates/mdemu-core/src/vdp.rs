@@ -2,6 +2,7 @@
 
 mod colors;
 mod cramdots;
+mod dots;
 mod fifo;
 mod registers;
 mod render;
@@ -10,8 +11,9 @@ mod sprites;
 #[cfg(test)]
 mod tests;
 
-use crate::vdp::colors::ColorTables;
+use crate::vdp::colors::{ColorTables, LineColors};
 use crate::vdp::cramdots::CramDotBuffer;
+use crate::vdp::dots::Dots;
 use crate::vdp::fifo::{VdpFifo, VdpFifoEntry, VramWriteSize};
 use crate::vdp::registers::{
     DebugRegister, DmaMode, H40_LEFT_BORDER, HorizontalDisplaySize, HorizontalScrollMode,
@@ -27,7 +29,7 @@ use md_bits::{GetBit, U16Ext};
 use md_z80::InterruptLine;
 use std::collections::VecDeque;
 use std::ops::Range;
-use std::{array, cmp, mem};
+use std::{cmp, mem};
 
 const VRAM_LEN: usize = 64 * 1024;
 const CRAM_LEN_WORDS: usize = 64;
@@ -494,8 +496,6 @@ struct TilePixel {
     priority: bool,
 }
 
-forge_state::state_struct!(TilePixel { color, palette, priority });
-
 impl TilePixel {
     fn is_sane(&self) -> bool {
         self.color < 16 && self.palette < 4
@@ -504,18 +504,15 @@ impl TilePixel {
 
 #[derive(Debug, Clone)]
 struct BgBuffers {
-    plane_a_pixels: [TilePixel; MAX_SCREEN_WIDTH],
-    plane_b_pixels: [TilePixel; MAX_SCREEN_WIDTH],
+    plane_a_pixels: Dots<MAX_SCREEN_WIDTH>,
+    plane_b_pixels: Dots<MAX_SCREEN_WIDTH>,
 }
 
 forge_state::state_struct!(BgBuffers { plane_a_pixels, plane_b_pixels });
 
 impl BgBuffers {
     fn new() -> Self {
-        Self {
-            plane_a_pixels: array::from_fn(|_| TilePixel::default()),
-            plane_b_pixels: array::from_fn(|_| TilePixel::default()),
-        }
+        Self { plane_a_pixels: Dots::new(), plane_b_pixels: Dots::new() }
     }
 }
 
@@ -626,9 +623,10 @@ pub struct Vdp {
     interlaced_sprite_buffers: SpriteBuffers,
     vdp_event_times: [VdpEventWithTime; VdpEvent::NUM],
     vdp_event_idx: u8,
+    line_colors: Box<LineColors>,
 }
 
-forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times });
+forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times, line_colors });
 
 impl Vdp {
     /// `with_32x` makes its colours darker, as they are with a 32X.
@@ -669,6 +667,7 @@ impl Vdp {
             interlaced_sprite_buffers: SpriteBuffers::new(),
             vdp_event_times: Self::vdp_event_times(HorizontalDisplaySize::default()),
             vdp_event_idx: 0,
+            line_colors: Box::new(LineColors::new()),
         }
     }
 
@@ -694,8 +693,6 @@ impl Vdp {
             && self.sprite_state.is_sane()
             && self.sprite_buffers.is_sane()
             && self.interlaced_sprite_buffers.is_sane()
-            && self.bg_buffers.plane_a_pixels.iter().all(TilePixel::is_sane)
-            && self.bg_buffers.plane_b_pixels.iter().all(TilePixel::is_sane)
             && self
                 .cached_sprite_attributes
                 .iter()
@@ -1357,6 +1354,80 @@ impl Vdp {
         tick_effect
     }
 
+    /// For how many master clock cycles nothing happens that can be seen without a read or a write
+    /// of the VDP: no interrupt, no change of the Z80's interrupt line or of how many lines the frame
+    /// has, and not the end of a picture. It can be too few, and never too many. Any access can
+    /// change it. It is 0 while there is something to copy or to write, as that takes memory
+    /// and the bus, and goes from slot to slot.
+    pub fn quiet_mclk(&self) -> u64 {
+        if self.control_port.dma_active
+            || !self.fifo.is_empty()
+            || !self.pending_fifo_writes.is_empty()
+            || self.state.data_port_read_wait
+            || !self.state.pending_writes.is_empty()
+        {
+            return 0;
+        }
+        let state = &self.state;
+        let (line, now) = (state.scanline, state.scanline_mclk_cycles);
+        let active_lines = self.registers.vertical_display_size.active_scanlines();
+        let next_line = if state.interlaced_frame {
+            line + 1
+        } else {
+            let complete = self.timing_mode.rendered_lines_per_frame() - state.top_border;
+            let lines =
+                [active_lines, active_lines + 1, complete, self.scanlines_in_current_frame()];
+            lines.into_iter().filter(|&other| other > line).min().unwrap_or(line + 1)
+        };
+        let mut quiet = u64::from(next_line - line) * MCLK_CYCLES_PER_SCANLINE - now;
+
+        // An event that is due can still be to come, when the last pixels went from slot to slot
+        let to_come = &self.vdp_event_times[self.vdp_event_idx as usize..];
+        let is_to_come = |event| to_come.iter().any(|other| other.event == event);
+        let size = self.registers.horizontal_display_size;
+        if line == active_lines && is_to_come(VdpEvent::VInterrupt) {
+            quiet = cmp::min(quiet, size.v_interrupt_scanline_mclk().saturating_sub(now));
+        }
+        if self.registers.h_interrupt_enabled || state.h_interrupt_enabled_latch {
+            // The counter goes down by one a line at most, or back to the interval
+            let lines = cmp::min(state.h_interrupt_counter, self.registers.h_interrupt_interval);
+            let lines = u64::from(lines) + u64::from(!is_to_come(VdpEvent::HInterrupt));
+            let at = size.h_interrupt_scanline_mclk() + lines * MCLK_CYCLES_PER_SCANLINE;
+            quiet = cmp::min(quiet, at.saturating_sub(now));
+        }
+        quiet
+    }
+
+    /// Passes fewer cycles than [`Vdp::quiet_mclk`] said, when there was no access since. It is the
+    /// same as [`Vdp::tick`] for parts of them: nothing is copied or written, so only events matter,
+    /// and they are the same ones in the same order, at the same pixels.
+    pub fn pass_quiet(&mut self, mut mclk: u64) {
+        while mclk > 0 {
+            let part = cmp::min(mclk, MCLK_CYCLES_PER_SCANLINE);
+            mclk -= part;
+            self.state.scanline_mclk_cycles += part;
+            let size = self.registers.horizontal_display_size;
+            if self.state.scanline_mclk_cycles >= MCLK_CYCLES_PER_SCANLINE {
+                self.pass_quiet_to_pixel(size.pixels_including_hblank());
+                let effect = self.advance_to_next_line();
+                debug_assert_eq!(effect, VdpTickEffect::None);
+            }
+            let pixel = scanline_mclk_to_pixel(self.state.scanline_mclk_cycles, size);
+            self.pass_quiet_to_pixel(pixel);
+        }
+    }
+
+    fn pass_quiet_to_pixel(&mut self, end_pixel: u16) {
+        match self.registers.horizontal_display_size {
+            HorizontalDisplaySize::ThirtyTwoCell => {
+                self.advance_to_pixel_no_slot_check::<false>(end_pixel);
+            }
+            HorizontalDisplaySize::FortyCell => {
+                self.advance_to_pixel_no_slot_check::<true>(end_pixel);
+            }
+        }
+    }
+
     fn advance_to_pixel(&mut self, end_pixel: u16, memory: &mut impl VdpBusView) {
         let check_access_slots = self.control_port.dma_active || !self.fifo.is_empty();
         match (self.registers.horizontal_display_size, check_access_slots) {
@@ -1819,6 +1890,12 @@ impl Vdp {
     pub fn update_interrupt_latches(&mut self) {
         self.state.v_interrupt_enabled_latch = self.registers.v_interrupt_enabled;
         self.state.h_interrupt_enabled_latch = self.registers.h_interrupt_enabled;
+    }
+
+    /// Whether [`Vdp::update_interrupt_latches`] changes nothing.
+    pub fn interrupt_latches_are_set(&self) -> bool {
+        self.state.v_interrupt_enabled_latch == self.registers.v_interrupt_enabled
+            && self.state.h_interrupt_enabled_latch == self.registers.h_interrupt_enabled
     }
 
     pub fn acknowledge_m68k_interrupt(&mut self) {

@@ -119,6 +119,62 @@ fn a_second_has_as_much_sound_as_the_rate_says() {
 }
 
 #[test]
+fn sound_that_waits_for_the_end_of_a_frame_is_the_same() {
+    use md_z80::BusInterface as _;
+
+    let (mut each, mut waits) = (start(), start());
+    run(&mut each, 0..20);
+    run(&mut waits, 0..20);
+    let mut seed = 1_u64;
+    let mut random = |below: u32| {
+        seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+        ((seed >> 33) as u32) % below
+    };
+    let mut frames = 0;
+    each.bus.mixer.start_frame();
+    waits.bus.mixer.start_frame();
+    while frames < 30 {
+        // The Z80 is between the 68000 and everything else. It writes to both chips here, as the
+        // 68000 does through the game between these frames
+        let cycles = 4 + random(150);
+        let write = match random(20) {
+            0 => Some((0x7F11, random(256) as u8)),
+            1 => Some((0x4000, 0x28 + random(0x90) as u8)),
+            2 => Some((0x4001, random(256) as u8)),
+            _ => None,
+        };
+        let effects = [(&mut each, true), (&mut waits, false)].map(|(console, always)| {
+            let bus = &mut console.bus;
+            let mclk = bus.cycles.record_68k_instruction(0, cycles, false, false);
+            while bus.cycles.should_tick_z80() {
+                bus.cycles.z80_cycle();
+            }
+            // As while the Z80 runs, the instruction has not passed yet for the PSG
+            bus.running_mclk = mclk;
+            if let Some((address, value)) = write {
+                bus.write_memory(address, value);
+            }
+            bus.running_mclk = 0;
+            let effect = bus.tick_components(cycles, mclk, false);
+            if always {
+                bus.mix_sound();
+            }
+            effect
+        });
+        assert!(effects[0] == effects[1]);
+        if effects[0] == VdpTickEffect::FrameComplete {
+            frames += 1;
+            assert!(each.sound().len() > 1000 && each.sound().iter().any(|&s| s != 0));
+            assert!(each.sound() == waits.sound(), "frame {frames}");
+            assert!(each.save_state() == waits.save_state(), "frame {frames}");
+            assert!(run(&mut each, 0..2) == run(&mut waits, 0..2));
+            each.bus.mixer.start_frame();
+            waits.bus.mixer.start_frame();
+        }
+    }
+}
+
+#[test]
 fn two_consoles_do_the_same() {
     let (mut one, mut two) = (start(), start());
     assert!(run(&mut one, 0..30) == run(&mut two, 0..30));
@@ -227,4 +283,95 @@ fn the_layout_of_a_state_is_the_one_of_its_version() {
     let mut io = StateIo::probe();
     start().state(&mut io);
     assert_eq!(io.shape_hash(), 9686376557498694508);
+}
+
+/// A game that waits in many ways. The 68000 waits for a count of vertical interrupts, for one of
+/// horizontal interrupts, with STOP, and for the VDP's status. Then it takes the Z80's bus, and
+/// writes a flag. The Z80 waits for that flag, writes R and to the YM2612, and waits with HALT. It has
+/// an interrupt of its own.
+fn waiting_game() -> Vec<u8> {
+    #[rustfmt::skip]
+    let program: &[u16] = &[
+        0x46FC, 0x2700,                         // MOVE #$2700, SR
+        0x41F9, 0x00C0, 0x0004,                 // LEA $C00004, A0
+        0x30BC, 0x8014, 0x30BC, 0x8164,         // Both interrupts and the display are on
+        0x30BC, 0x8A07, 0x30BC, 0x8C81, 0x30BC, 0x8F02,
+        0x33FC, 0x0100, 0x00A1, 0x1200,         // The Z80 gets its program, as in the other game
+        0x33FC, 0x0100, 0x00A1, 0x1100,
+        0x45F9, 0x0000, 0x1000, 0x47F9, 0x00A0, 0x0000,
+        0x323C, 0x004F, 0x16DA, 0x51C9, 0xFFFC,
+        0x33FC, 0x0000, 0x00A1, 0x1200,
+        0x33FC, 0x0000, 0x00A1, 0x1100,
+        0x33FC, 0x0100, 0x00A1, 0x1200,
+        0x46FC, 0x2000,                         // MOVE #$2000, SR
+        // The loop
+        0x3039, 0x00FF, 0x0000,                 // MOVE.w $FF0000, D0
+        0xB079, 0x00FF, 0x0000, 0x67F8,         // CMP.w $FF0000, D0, and BEQ back to it
+        0x3239, 0x00FF, 0x0002,                 // The same with $FF0002 and D1
+        0xB279, 0x00FF, 0x0002, 0x67F8,
+        0x4E72, 0x2000,                         // STOP #$2000
+        0x13FC, 0x009F, 0x00C0, 0x0011,         // MOVE.b #$9F, $C00011: the PSG
+        0x3410, 0x0802, 0x0003, 0x67F8,         // MOVE.w (A0), D2, BTST #3, D2, and BEQ back
+        0x33FC, 0x0100, 0x00A1, 0x1100,         // Take the Z80's bus
+        0x4E71, 0x4E71,
+        0x13FC, 0x0001, 0x00A0, 0x1F00,         // MOVE.b #1, $A01F00
+        0x33FC, 0x0000, 0x00A1, 0x1100,
+        0x60BE,                                 // BRA to the loop
+    ];
+    let mut rom = vec![0_u8; 0x2000];
+    let mut put = |at: usize, words: &[u16]| {
+        for (word, bytes) in words.iter().zip(rom[at..].as_chunks_mut::<2>().0) {
+            *bytes = word.to_be_bytes();
+        }
+    };
+    for vector in 2..64 {
+        put(vector * 4, &[0x0000, 0x0E00]);
+    }
+    put(0, &[0x00FF, 0xFE00, 0x0000, 0x0200]);
+    put(28 * 4, &[0x0000, 0x0F20]);
+    put(30 * 4, &[0x0000, 0x0F00]);
+    put(0x200, program);
+    put(0xE00, &[0x60FE]);
+    put(0xF00, &[0x5279, 0x00FF, 0x0000, 0x4E73]); // ADDQ.w #1, $FF0000, and RTE
+    put(0xF20, &[0x5279, 0x00FF, 0x0002, 0x4E73]);
+    let z80 = [
+        0xF3, 0x31, 0xF0, 0x1F, 0xED, 0x56, 0xFB, // DI, LD SP, IM 1, EI
+        0x3A, 0x00, 0x1F, 0xB7, 0x28, 0xFA, // LD A, ($1F00), OR A, and JR Z back to before it
+        0xAF, 0x32, 0x00, 0x1F, 0xED, 0x5F, 0x32, 0x02, 0x1F, // The flag is 0, and R at $1F02
+        0x3E, 0x2B, 0x32, 0x00, 0x40, 0x76, 0x18, 0xE9, // To the YM2612, HALT, and JR back
+    ];
+    rom[0x1000..0x1000 + z80.len()].copy_from_slice(&z80);
+    // At $38: $1F01 counts the interrupts
+    let handler = [0xF5, 0x3A, 0x01, 0x1F, 0x3C, 0x32, 0x01, 0x1F, 0xF1, 0xFB, 0xC9];
+    rom[0x1038..0x1038 + handler.len()].copy_from_slice(&handler);
+    rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    rom[0x1F0..0x1F3].copy_from_slice(b"JUE");
+    rom
+}
+
+#[test]
+fn a_console_that_gets_behind_and_passes_waits_does_the_same_as_an_exact_one() {
+    for region in [Region::Americas, Region::Europe] {
+        for (game, waits) in [(waiting_game(), true), (game(), false)] {
+            let settings = Settings { region: Some(region), ..Settings::default() };
+            let load = || MegaDrive::load(&game, None, &settings).unwrap();
+            let (mut fast, mut exact) = (load(), load());
+            exact.bus.exact.on = true;
+            for frame in 0..90 {
+                fast.run_frame(pads(frame));
+                exact.run_frame(pads(frame));
+                assert!(fast.picture() == exact.picture() && fast.sound() == exact.sound());
+                assert!(fast.save_state() == exact.save_state(), "frame {frame}");
+            }
+            assert_eq!(exact.waits_passed, (0, 0));
+            if waits {
+                let (cpu, z80) = fast.waits_passed;
+                assert!(cpu > 100 && z80 > 100, "{cpu} {z80}");
+                assert!(fast.ram()[0] > 80 && fast.ram()[1] > 80, "both interrupts came");
+                let sound = |address| fast.bus.memory.read_sound(address);
+                let (interrupts, r) = (sound(0x1F01), sound(0x1F02));
+                assert!(interrupts != 0 && r != 0, "the Z80 ran: {interrupts} {r}");
+            }
+        }
+    }
 }

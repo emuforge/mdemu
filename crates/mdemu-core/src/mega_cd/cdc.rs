@@ -607,6 +607,11 @@ impl Rchip {
         }
     }
 
+    /// Whether its DMA writes to the sub CPU's memory, or does as soon as it can.
+    pub fn can_write_prg_ram(&self) -> bool {
+        self.data_transfer_in_progress && self.device_destination == DeviceDestination::PrgRam
+    }
+
     pub fn clock_75hz(&mut self) {
         if !self.decoded_last_75hz_cycle && self.decoder_enabled {
             // The decoder interrupt triggers every 75Hz cycle if enabled, even if no new sector

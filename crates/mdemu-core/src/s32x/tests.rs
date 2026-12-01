@@ -1,10 +1,12 @@
 //! Tests of the 32X, with programs that were written for them.
 
 use crate::cartridge::Cartridge;
-use crate::s32x::Sega32X;
+use crate::s32x::bus::{Hardware, Sh2Bus};
+use crate::s32x::{Sega32X, WhichCpu};
 use crate::video::TimingMode;
 use crate::{MegaDrive, Pad, Region, Settings};
 use forge_state::{StateIo, Stateful};
+use md_sh2::{BusInterface, OpSize};
 
 /// A cartridge for a 32X, with this in its header as its checksum. The master writes $12 to the
 /// port at $A15128, and the slave $34 to the one after it.
@@ -285,4 +287,69 @@ fn the_layout_of_a_state_is_the_one_of_its_version() {
     let mut io = StateIo::probe();
     Sega32X::new(TimingMode::Ntsc, true).state(&mut io);
     assert_eq!(io.shape_hash(), 11819798928704412434);
+}
+
+#[test]
+fn looking_at_memory_changes_nothing_and_reading_it_always_takes_as_long() {
+    let mut s32x = Sega32X::new(TimingMode::Ntsc, true);
+    let mut cartridge = Cartridge::new(&rom(0), None).unwrap();
+    // Reading the FIFO or the cartridge changes something
+    s32x.hardware.registers.dma.rom_to_vram = true;
+    for value in 0..8 {
+        s32x.hardware.registers.dma.fifo.push(value);
+    }
+    let bytes = |hardware: &mut Hardware| {
+        let mut io = StateIo::save();
+        hardware.registers.state(&mut io);
+        hardware.pwm.state(&mut io);
+        hardware.stalled_on_cartridge_access.state(&mut io);
+        io.into_bytes()
+    };
+    let before = bytes(&mut s32x.hardware);
+    let mut looked = 0;
+    // Each region and its mirrors, in all 29 bits, and all of the registers
+    for high in 0..16 {
+        for low in (0x3FF0..0x4410).chain([0, 0x3_FFFC, 0x4_0000]) {
+            let address = high << 25 | low;
+            let mut bus = Sh2Bus {
+                hardware: &mut s32x.hardware,
+                cartridge: &mut cartridge,
+                other: None,
+                which: WhichCpu::Master,
+                cycle_counter: 0,
+                cycle_limit: 1000,
+            };
+            if !bus.can_look::<{ OpSize::LONGWORD }>(address & !3) {
+                continue;
+            }
+            looked += 1;
+            let value = bus.look::<{ OpSize::LONGWORD }>(address & !3);
+            assert_eq!(bus.cycle_counter, 0);
+            assert_eq!(bus.read::<{ OpSize::LONGWORD }>(address & !3), value);
+            let cycles = std::mem::take(&mut bus.cycle_counter);
+            bus.read::<{ OpSize::LONGWORD }>(address & !3);
+            assert_eq!(bus.cycle_counter, cycles);
+            assert!(bytes(&mut s32x.hardware) == before, "{address:X}");
+        }
+    }
+    assert!(looked > 8000, "{looked}");
+}
+
+#[test]
+fn a_communication_port_can_be_looked_at_when_the_other_sh2_is_not_behind() {
+    let mut s32x = Sega32X::new(TimingMode::Ntsc, true);
+    let mut cartridge = Cartridge::new(&rom(0), None).unwrap();
+    for (slave_cycles, expected) in [(99, false), (100, true)] {
+        s32x.slave_cycles = slave_cycles;
+        let bus = Sh2Bus {
+            hardware: &mut s32x.hardware,
+            cartridge: &mut cartridge,
+            other: Some((&mut s32x.slave, &mut s32x.slave_cycles)),
+            which: WhichCpu::Master,
+            cycle_counter: 0,
+            cycle_limit: 100,
+        };
+        assert_eq!(bus.can_look::<{ OpSize::WORD }>(0x4020), expected);
+        assert!(!bus.can_look::<{ OpSize::WORD }>(0x4012));
+    }
 }

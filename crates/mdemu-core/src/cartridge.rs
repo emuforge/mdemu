@@ -211,35 +211,35 @@ impl Mapper {
         }
     }
 
-    fn write_byte(&mut self, address: u32, value: u8, external: &mut ExternalMemory) {
+    fn write_byte(&mut self, address: u32, value: u8, rom: &Rom, external: &mut ExternalMemory) {
         match self {
             Self::Basic(mapper) => mapper.write_byte(address, value, external),
             Self::Ssf(mapper) => mapper.write_byte(address, value, external),
-            Self::Svp(svp) => svp.m68k_write_byte(address, value),
+            Self::Svp(svp) => svp.m68k_write_byte(address, value, &rom.0),
         }
     }
 
-    fn write_word(&mut self, address: u32, value: u16, external: &mut ExternalMemory) {
+    fn write_word(&mut self, address: u32, value: u16, rom: &Rom, external: &mut ExternalMemory) {
         match self {
             Self::Basic(mapper) => mapper.write_word(address, value, external),
             Self::Ssf(mapper) => mapper.write_word(address, value, external),
-            Self::Svp(svp) => svp.m68k_write_word(address, value),
+            Self::Svp(svp) => svp.m68k_write_word(address, value, &rom.0),
         }
     }
 
-    fn write_register_byte(&mut self, address: u32, value: u8) {
+    fn write_register_byte(&mut self, address: u32, value: u8, rom: &Rom) {
         match self {
             Self::Basic(mapper) => mapper.write_register(address, value),
             Self::Ssf(mapper) => mapper.write_register(address, value),
-            Self::Svp(svp) => svp.m68k_write_byte(address, value),
+            Self::Svp(svp) => svp.m68k_write_byte(address, value, &rom.0),
         }
     }
 
-    fn write_register_word(&mut self, address: u32, value: u16) {
+    fn write_register_word(&mut self, address: u32, value: u16, rom: &Rom) {
         match self {
             Self::Basic(mapper) => mapper.write_register(address | 1, value as u8),
             Self::Ssf(mapper) => mapper.write_register(address | 1, value as u8),
-            Self::Svp(svp) => svp.m68k_write_word(address, value),
+            Self::Svp(svp) => svp.m68k_write_word(address, value, &rom.0),
         }
     }
 }
@@ -252,8 +252,11 @@ impl Stateful for Mapper {
             Self::Ssf(mapper) => mapper.state(io),
             Self::Svp(svp) => {
                 svp.state(io);
-                if io.loading() && !svp.is_sane() {
-                    io.fail("the SVP has values that it cannot have");
+                if io.loading() {
+                    svp.loaded();
+                    if !svp.is_sane() {
+                        io.fail("the SVP has values that it cannot have");
+                    }
                 }
             }
         }
@@ -329,7 +332,18 @@ pub struct Cartridge {
     needs_32x: bool,
 }
 
-forge_state::state_struct!(Cartridge { external, mapper } skip { rom, region, needs_32x });
+impl Stateful for Cartridge {
+    fn state(&mut self, io: &mut StateIo) {
+        let Self { rom, external, mapper, region: _, needs_32x: _ } = self;
+        if !io.loading()
+            && let Mapper::Svp(svp) = mapper
+        {
+            svp.catch_up(&rom.0);
+        }
+        external.state(io);
+        mapper.state(io);
+    }
+}
 
 const TRIPLE_PLAY_GOLD_SERIAL: &[u8] = b"T-172116";
 const TRIPLE_PLAY_96_SERIAL: &[u8] = b"T-172026";
@@ -480,10 +494,10 @@ impl Cartridge {
     pub fn write_byte(&mut self, address: u32, value: u8) {
         match address {
             0x000000..=0x7FFFFF => {
-                self.mapper.write_byte(address, value, &mut self.external);
+                self.mapper.write_byte(address, value, &self.rom, &mut self.external);
             }
             0xA13000..=0xA15FFF => {
-                self.mapper.write_register_byte(address, value);
+                self.mapper.write_register_byte(address, value, &self.rom);
             }
             _ => {}
         }
@@ -493,13 +507,40 @@ impl Cartridge {
     pub fn write_word(&mut self, address: u32, value: u16) {
         match address {
             0x000000..=0x7FFFFF => {
-                self.mapper.write_word(address, value, &mut self.external);
+                self.mapper.write_word(address, value, &self.rom, &mut self.external);
             }
             0xA13000..=0xA15FFF => {
-                self.mapper.write_register_word(address, value);
+                self.mapper.write_register_word(address, value, &self.rom);
             }
             _ => {}
         }
+    }
+
+    /// The address before which there is only its program, whatever is written to it.
+    pub fn plain_end(&self) -> u32 {
+        let most = match self.mapper {
+            Mapper::Basic(_) => 0x400000,
+            Mapper::Ssf(_) => return 0,
+            // The SVP's memory comes after it
+            Mapper::Svp(_) => 0x200000,
+        };
+        let end = (self.rom.0.len() * 2).min(most) as u32;
+        let is_plain = |address: &u32| {
+            let byte = |address| self.external.read_byte(address).is_none();
+            self.external.read_word(*address).is_none() && byte(*address) && byte(*address + 1)
+        };
+        (0..end).step_by(2).find(|address| !is_plain(address)).unwrap_or(end)
+    }
+
+    /// A word of its program, if it is that long.
+    #[inline]
+    pub fn program(&self, address: u32) -> Option<u16> {
+        self.rom.read_word(address)
+    }
+
+    /// Whether reading it can change something, or what is read can change without a write.
+    pub fn is_steady(&self) -> bool {
+        !matches!(self.mapper, Mapper::Svp(_))
     }
 
     #[inline]

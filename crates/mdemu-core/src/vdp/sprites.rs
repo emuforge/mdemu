@@ -1,8 +1,9 @@
 //! Sprites: which are on a line, and their dots.
 
+use crate::vdp::dots::{Dots, PRIORITY};
 use crate::vdp::registers::{HorizontalDisplaySize, InterlacingMode};
-use crate::vdp::render::{PatternGeneratorRowArgs, RasterLine, read_pattern_generator_row};
-use crate::vdp::{CachedSpriteData, MAX_SPRITES_PER_FRAME, SpriteData, TilePixel, Vdp};
+use crate::vdp::render::{RasterLine, read_row, row_dots};
+use crate::vdp::{CachedSpriteData, MAX_SPRITES_PER_FRAME, SpriteData, Vdp};
 
 // Sprites with X = $080 display at the left edge of the screen
 pub const SPRITE_H_DISPLAY_START: u16 = 0x080;
@@ -94,7 +95,7 @@ pub struct SpriteBuffers {
     pub scanned_ids: Vec<u8>,
     pub sprites: Vec<SpriteData>,
     pub last_tile_addresses: Box<[u16; 40]>,
-    pub pixels: Box<[TilePixel; 320]>,
+    pub pixels: Box<Dots<320>>,
 }
 
 forge_state::state_struct!(SpriteBuffers { scanned_ids, sprites, last_tile_addresses, pixels });
@@ -105,7 +106,7 @@ impl SpriteBuffers {
             scanned_ids: Vec::with_capacity(20),
             sprites: Vec::with_capacity(20),
             last_tile_addresses: vec![0; 40].into_boxed_slice().try_into().unwrap(),
-            pixels: vec![TilePixel::default(); 320].into_boxed_slice().try_into().unwrap(),
+            pixels: Box::new(Dots::new()),
         }
     }
 }
@@ -116,7 +117,6 @@ impl SpriteBuffers {
             && self.sprites.len() <= 20
             && self.scanned_ids.iter().all(|&id| usize::from(id) < MAX_SPRITES_PER_FRAME)
             && self.sprites.iter().all(SpriteData::is_sane)
-            && self.pixels.iter().all(TilePixel::is_sane)
     }
 }
 
@@ -265,7 +265,8 @@ impl Vdp {
             &mut self.sprite_buffers
         };
 
-        buffers.pixels.fill(TilePixel::default());
+        let line = &mut buffers.pixels.0;
+        line.fill(0);
 
         let h_size = self.latched_registers.horizontal_display_size;
         let sprite_display_area =
@@ -363,43 +364,61 @@ impl Vdp {
                     continue;
                 }
 
-                let colors = read_pattern_generator_row(
-                    &self.vram,
-                    PatternGeneratorRowArgs {
-                        vertical_flip: false,
-                        horizontal_flip: sprite.horizontal_flip,
-                        pattern_generator,
-                        row: cell_row,
-                        cell_height_shift,
-                    },
-                );
+                let attributes = if sprite.priority { PRIORITY } else { 0 } | (sprite.palette << 4);
+                let dots =
+                    row_dots(read_row(&self.vram, row_addr), sprite.horizontal_flip, attributes);
 
-                let cell_h_position = sprite.h_position + 8 * h_cell;
-                for pixel_offset in 0..8 {
-                    let h_position = cell_h_position + pixel_offset;
-                    if !sprite_display_area.contains(&h_position) {
-                        continue;
+                let hit = if let Some(left) = cell_left.checked_sub(sprite_display_area.start)
+                    && cell_right <= sprite_display_area.end
+                {
+                    draw_behind(&mut line[usize::from(left)..][..8], &dots)
+                } else {
+                    // Only a part of it is within the line
+                    let mut hit = false;
+                    for (h_position, dot) in (cell_left..).zip(dots) {
+                        if sprite_display_area.contains(&h_position) {
+                            let pixel = usize::from(h_position - SPRITE_H_DISPLAY_START);
+                            hit |= draw_dot_behind(&mut line[pixel], dot);
+                        }
                     }
-
-                    let color = colors[pixel_offset as usize];
-
-                    let pixel = h_position - SPRITE_H_DISPLAY_START;
-                    if buffers.pixels[pixel as usize].color == 0 {
-                        // Transparent pixels are always overwritten, even if the current pixel is also transparent
-                        // Overdrive 2 depends on this for the title screen effect where it masks
-                        // BG pixels using the palettes of transparent sprite pixels
-                        buffers.pixels[pixel as usize] =
-                            TilePixel { color, palette: sprite.palette, priority: sprite.priority };
-                    } else {
-                        // Sprite collision; two non-transparent sprite pixels in the same position
-                        self.sprite_state.collision |= color != 0;
-                    }
-                }
+                    hit
+                };
+                self.sprite_state.collision |= hit;
             }
         }
 
         self.sprite_state.dot_overflow_on_prev_line = dot_overflow;
     }
+}
+
+/// Draws a dot of a sprite where no earlier one has a colour. Transparent dots are always
+/// overwritten, also by others: Overdrive 2 depends on this for the title screen effect where it
+/// masks BG pixels using the palettes of transparent sprite pixels.
+///
+/// Returns whether both have a colour. Then two sprites collide.
+#[inline]
+fn draw_dot_behind(line: &mut u8, dot: u8) -> bool {
+    let free = *line & 15 == 0;
+    if free {
+        *line = dot;
+    }
+    !free && dot & 15 != 0
+}
+
+/// [`draw_dot_behind`] for 8 dots at once.
+#[inline]
+fn draw_behind(line: &mut [u8], dots: &[u8; 8]) -> bool {
+    const COLORS: u64 = 0x0F0F_0F0F_0F0F_0F0F;
+    // The bit of 0x10 is set for each dot with a colour, as 1 to 15 and 15 are 16 or more
+    let has_color = |dots: u64| ((dots & COLORS) + COLORS) & !COLORS;
+    let Some(line) = line.first_chunk_mut::<8>() else { return false };
+    let before = u64::from_ne_bytes(*line);
+    let dots = u64::from_ne_bytes(*dots);
+    let taken = has_color(before);
+    // All bits of each byte that is taken. Nothing is carried to the next one
+    let keep = (taken >> 4) * 0xFF;
+    *line = ((before & keep) | (dots & !keep)).to_ne_bytes();
+    taken & has_color(dots) != 0
 }
 
 pub fn y_position_mask(interlacing_mode: InterlacingMode) -> u16 {
@@ -408,5 +427,225 @@ pub fn y_position_mask(interlacing_mode: InterlacingMode) -> u16 {
     match interlacing_mode {
         InterlacingMode::Progressive | InterlacingMode::Interlaced => 0x1FF,
         InterlacingMode::InterlacedDouble => 0x3FF,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vdp::tests::Random;
+    use crate::vdp::{TilePixel, TimingMode};
+    use std::array;
+
+    impl Vdp {
+        // The exact rule: each dot of each sprite is drawn by itself
+        fn exact_sprite_pixels(
+            &mut self,
+            raster_line: RasterLine,
+            use_interlaced_buffers: bool,
+        ) -> [TilePixel; 320] {
+            let buffers = if use_interlaced_buffers {
+                &mut self.interlaced_sprite_buffers
+            } else {
+                &mut self.sprite_buffers
+            };
+
+            let mut pixels = [TilePixel::default(); 320];
+
+            let h_size = self.latched_registers.horizontal_display_size;
+            let sprite_display_area =
+                SPRITE_H_DISPLAY_START..SPRITE_H_DISPLAY_START + h_size.active_display_pixels();
+
+            let interlacing_mode = self.latched_registers.interlacing_mode;
+            let sprite_scanline = interlacing_mode.sprite_display_top() + raster_line.line;
+            let cell_height_shift = interlacing_mode.cell_height_shift();
+            let y_mask = y_position_mask(interlacing_mode);
+
+            // Apply max sprite tile per scanline limit.
+            //
+            // If display was disabled during HBlank on the previous scanline, the number of sprite tiles
+            // rendered is reduced roughly proportional to the number of pixels during which display was
+            // disabled (1 tile fetched per slot, i.e. 2 pixels).
+            // As above, this is an approximation; in actual hardware it depends on which VRAM access slots
+            // were skipped because display was disabled
+            let tiles_skipped = self.sprite_state.pixels_disabled_during_hblank.div_ceil(2);
+            let max_sprite_tiles_per_line =
+                h_size.max_sprite_tiles_per_line().saturating_sub(tiles_skipped);
+
+            let mut tiles_fetched = 0;
+            let mut dot_overflow = false;
+
+            // Sprites with H position 0 mask all lower priority sprites on the same scanline...with
+            // some quirks. There must be at least one sprite with H != 0 before the H=0 sprite, unless
+            // there was a sprite pixel overflow on the previous scanline.
+            let mut found_non_zero = self.sprite_state.dot_overflow_on_prev_line;
+
+            // Whether H=0 sprite masking is active on this line
+            let mut mask_sprites = false;
+
+            'outer: for sprite in &buffers.sprites {
+                if sprite.h_position == 0 && found_non_zero {
+                    // Sprite masking from H=0 sprite; no more sprites will display on this line
+                    // Masked sprite tiles are still fetched by the VDP, just not displayed
+                    mask_sprites = true;
+                } else if sprite.h_position != 0 {
+                    found_non_zero = true;
+                }
+
+                let v_size_cells: u16 = sprite.v_size_cells.into();
+                let h_size_cells: u16 = sprite.h_size_cells.into();
+
+                // The lowest 5 bits of difference between sprite V position and scanline are considered, regardless of whether
+                // the sprite overlaps the current scanline.
+                //
+                // Sprite V position is not necessarily in range of the current line because V position can change between the
+                // sprite scan and tile fetching; Titan Overdrive 2's textured cube depends on handling this correctly
+                let sprite_row = sprite_scanline.wrapping_sub(sprite.v_position & y_mask) & 0x1F;
+                let sprite_row = if sprite.vertical_flip {
+                    ((v_size_cells << cell_height_shift) - 1).wrapping_sub(sprite_row) & 0x1F
+                } else {
+                    sprite_row
+                };
+
+                for h_cell in 0..h_size_cells {
+                    if tiles_fetched == max_sprite_tiles_per_line {
+                        // Exceeded the 40 tile / 320 pixel limit (or 32 tile / 256 pixel in H32 mode)
+                        self.sprite_state.overflow = true;
+                        dot_overflow = true;
+
+                        break 'outer;
+                    }
+
+                    let cell_col = if sprite.horizontal_flip {
+                        u16::from(sprite.h_size_cells) - 1 - h_cell
+                    } else {
+                        h_cell
+                    };
+
+                    let pattern_offset =
+                        cell_col * v_size_cells + (sprite_row >> cell_height_shift);
+                    let pattern_generator = sprite.pattern_generator.wrapping_add(pattern_offset);
+                    let cell_addr = (4_u16 << cell_height_shift).wrapping_mul(pattern_generator);
+                    let cell_row = sprite_row & ((1 << cell_height_shift) - 1);
+                    let row_addr = cell_addr + 4 * cell_row;
+
+                    // Record what VRAM addresses were accessed during sprite tile fetching; this is needed for rendering the
+                    // borders in Titan Overdrive 2
+                    if tiles_fetched < max_sprite_tiles_per_line {
+                        buffers.last_tile_addresses[tiles_fetched as usize] = row_addr;
+                        tiles_fetched += 1;
+                    }
+
+                    if mask_sprites {
+                        // If H=0 sprite masking applies to this tile, it is fetched but not displayed
+                        // Don't bother reading it from VRAM
+                        continue;
+                    }
+
+                    let cell_left = sprite.h_position + 8 * h_cell;
+                    let cell_right = cell_left + 8;
+                    if cell_left >= sprite_display_area.end
+                        || cell_right <= sprite_display_area.start
+                    {
+                        // Tile is fully offscreen; don't bother fetching the pattern generator
+                        continue;
+                    }
+
+                    let mut colors: [u8; 8] = array::from_fn(|i| {
+                        self.vram[usize::from(row_addr) + i / 2] >> (4 - 4 * (i & 1)) & 15
+                    });
+                    if sprite.horizontal_flip {
+                        colors.reverse();
+                    }
+
+                    let cell_h_position = sprite.h_position + 8 * h_cell;
+                    for pixel_offset in 0..8 {
+                        let h_position = cell_h_position + pixel_offset;
+                        if !sprite_display_area.contains(&h_position) {
+                            continue;
+                        }
+
+                        let color = colors[pixel_offset as usize];
+
+                        let pixel = h_position - SPRITE_H_DISPLAY_START;
+                        if pixels[pixel as usize].color == 0 {
+                            // Transparent pixels are always overwritten, even if the current pixel is also transparent
+                            // Overdrive 2 depends on this for the title screen effect where it masks
+                            // BG pixels using the palettes of transparent sprite pixels
+                            pixels[pixel as usize] = TilePixel {
+                                color,
+                                palette: sprite.palette,
+                                priority: sprite.priority,
+                            };
+                        } else {
+                            // Sprite collision; two non-transparent sprite pixels in the same position
+                            self.sprite_state.collision |= color != 0;
+                        }
+                    }
+                }
+            }
+
+            self.sprite_state.dot_overflow_on_prev_line = dot_overflow;
+            pixels
+        }
+    }
+
+    #[test]
+    fn sprites_drawn_8_dots_at_a_time_are_those_drawn_dot_by_dot() {
+        let mut random = Random(3);
+        let mut vdp = Vdp::new(TimingMode::Ntsc, false);
+        for round in 0..20_000 {
+            for _ in 0..32 {
+                // Rows that are empty, full or partly transparent
+                let masks = [0, u64::MAX, random.next() & random.next()];
+                let dots = random.next() & masks[random.below(3) as usize];
+                let place = random.below(vdp.vram.len() as u64 - 8) as usize;
+                vdp.vram[place..place + 8].copy_from_slice(&dots.to_le_bytes());
+            }
+            let registers = &mut vdp.latched_registers;
+            registers.interlacing_mode = [
+                InterlacingMode::Progressive,
+                InterlacingMode::Interlaced,
+                InterlacingMode::InterlacedDouble,
+            ][random.below(3) as usize];
+            registers.horizontal_display_size =
+                [HorizontalDisplaySize::ThirtyTwoCell, HorizontalDisplaySize::FortyCell]
+                    [random.below(2) as usize];
+            // Many at once for the limits and the mask, and few for lines without a collision
+            let sprites = random.below(if round % 2 == 0 { 21 } else { 3 });
+            vdp.sprite_buffers.sprites = (0..sprites)
+                .map(|_| SpriteData {
+                    pattern_generator: random.below(0x800) as u16,
+                    v_position: random.below(0x400) as u16,
+                    h_position: if random.below(20) == 0 { 0 } else { random.below(0x200) as u16 },
+                    h_size_cells: 1 + random.below(4) as u8,
+                    v_size_cells: 1 + random.below(4) as u8,
+                    palette: random.below(4) as u8,
+                    vertical_flip: random.below(2) == 0,
+                    horizontal_flip: random.below(2) == 0,
+                    priority: random.below(2) == 0,
+                    link_data: 0,
+                })
+                .collect();
+            let state = &mut vdp.sprite_state;
+            state.clear_status_flags();
+            state.dot_overflow_on_prev_line = random.below(2) == 0;
+            state.pixels_disabled_during_hblank =
+                if random.below(4) == 0 { random.below(100) as u16 } else { 0 };
+            let line = RasterLine { line: random.below(512) as u16, in_v_border: false };
+
+            let mut exact = vdp.clone();
+            let pixels = exact.exact_sprite_pixels(line, false);
+            vdp.render_sprite_pixels(line, false);
+
+            assert_eq!(vdp.sprite_buffers.pixels.0, pixels.map(TilePixel::to_dot));
+            let (buffers, exact_buffers) = (&vdp.sprite_buffers, &exact.sprite_buffers);
+            assert_eq!(buffers.last_tile_addresses, exact_buffers.last_tile_addresses);
+            let (state, exact_state) = (&vdp.sprite_state, &exact.sprite_state);
+            assert_eq!(state.collision, exact_state.collision);
+            assert_eq!(state.overflow, exact_state.overflow);
+            let overflow = exact_state.dot_overflow_on_prev_line;
+            assert_eq!(state.dot_overflow_on_prev_line, overflow);
+        }
     }
 }

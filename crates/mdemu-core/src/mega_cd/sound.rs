@@ -52,16 +52,17 @@ impl Resampler {
 
     fn push(&mut self, sample: [f64; 2]) {
         self.last = [self.last[1], self.last[2], self.last[3], sample];
+        let [a, b, c, d] = self.last;
+        // The curve of each side between these two, which all samples there are on
+        let slope = [0, 1].map(|i| 0.5 * (c[i] - a[i]));
+        let square = [0, 1].map(|i| a[i] - 2.5 * b[i] + 2.0 * c[i] - 0.5 * d[i]);
+        let cube = [0, 1].map(|i| 1.5 * (b[i] - c[i]) + 0.5 * (d[i] - a[i]));
+        // Signed numbers are made into fractions faster, and these have far less than 63 bits
+        let whole = self.whole as i64 as f64;
         while self.place < self.whole {
-            let x = self.place as f64 / self.whole as f64;
-            let side = |side: usize| {
-                let [a, b, c, d] = self.last.map(|sample| sample[side]);
-                let slope = 0.5 * (c - a);
-                let square = a - 2.5 * b + 2.0 * c - 0.5 * d;
-                let cube = 1.5 * (b - c) + 0.5 * (d - a);
-                ((cube * x + square) * x + slope) * x + b
-            };
-            self.ready.push_back([side(0), side(1)]);
+            let x = self.place as i64 as f64 / whole;
+            let at = [0, 1].map(|i| ((cube[i] * x + square[i]) * x + slope[i]) * x + b[i]);
+            self.ready.push_back(at);
             self.place += self.step;
         }
         self.place -= self.whole;
@@ -128,14 +129,14 @@ impl Sound {
         self.pcm.push([a.next(left), b.next(right)]);
     }
 
-    /// Whether both are far enough for a sample.
-    pub fn is_ready(&self) -> bool {
-        !self.cd.ready.is_empty() && !self.pcm.ready.is_empty()
+    /// For how many samples both are far enough.
+    pub fn ready(&self) -> usize {
+        self.cd.ready.len().min(self.pcm.ready.len())
     }
 
     /// The next sample at the mixer's rate, when both are far enough.
     pub fn pop(&mut self) -> Option<[f64; 2]> {
-        if !self.is_ready() {
+        if self.ready() == 0 {
             return None;
         }
         let (cd, pcm) = (self.cd.ready.pop_front()?, self.pcm.ready.pop_front()?);
@@ -183,6 +184,42 @@ mod tests {
         for pair in values.windows(2) {
             assert!((pair[1][0] - pair[0][0] - step).abs() < 1e-9);
             assert!((pair[1][1] - pair[0][1] + step).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn both_sides_at_once_are_the_same_as_each_by_itself() {
+        let mut seed = 1_u64;
+        let mut random = || {
+            seed = seed.wrapping_mul(0x5851_F42D_4C95_7F2D).wrapping_add(0x1405_7B7E_F767_814F);
+            f64::from((seed >> 48) as i16) / 32768.0
+        };
+        for (samples, seconds) in [(44_100, 1), (crate::mega_cd::MASTER_CLOCK, PCM_CYCLES)] {
+            let clock = TimingMode::Pal.master_clock();
+            let mut resampler = Resampler::new(samples, seconds, clock);
+            let (mut place, mut last) = (0, [[0.0; 2]; 4]);
+            for n in 0..20_000 {
+                // Silent, loud, and very quiet at times
+                let size = [0.0, 1.0, 1e-28][n / 100 % 3];
+                let sample = [random() * size, random() * size];
+                resampler.push(sample);
+                last = [last[1], last[2], last[3], sample];
+                while place < resampler.whole {
+                    let x = place as f64 / resampler.whole as f64;
+                    let exact = [0, 1].map(|side| {
+                        let [a, b, c, d] = last.map(|sample: [f64; 2]| sample[side]);
+                        let slope = 0.5 * (c - a);
+                        let square = a - 2.5 * b + 2.0 * c - 0.5 * d;
+                        let cube = 1.5 * (b - c) + 0.5 * (d - a);
+                        ((cube * x + square) * x + slope) * x + b
+                    });
+                    let fast = resampler.ready.pop_front().unwrap();
+                    assert_eq!(fast.map(f64::to_bits), exact.map(f64::to_bits));
+                    place += resampler.step;
+                }
+                place -= resampler.whole;
+                assert!(resampler.ready.is_empty() && resampler.place == place);
+            }
         }
     }
 }

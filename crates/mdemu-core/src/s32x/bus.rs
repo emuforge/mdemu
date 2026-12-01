@@ -81,9 +81,7 @@ impl Sh2Bus<'_> {
     /// Runs the SH-2 until the bus's limit.
     #[inline]
     pub fn run(&mut self, cpu: &mut Sh2) {
-        while self.cycle_counter < self.cycle_limit {
-            cpu.execute(SLICE, self);
-        }
+        cpu.run(SLICE, self);
     }
 
     // Brutal Unleashed: Above the Claw requires fairly close synchronization to prevent
@@ -443,5 +441,35 @@ impl BusInterface for Sh2Bus<'_> {
     #[inline]
     fn should_stop_execution(&self) -> bool {
         self.cycle_counter >= self.cycle_limit
+    }
+
+    #[inline]
+    fn cycles(&self) -> u64 {
+        self.cycle_counter
+    }
+
+    #[inline]
+    fn cycles_left(&self) -> u64 {
+        self.cycle_limit.saturating_sub(self.cycle_counter)
+    }
+
+    fn can_look<const SIZE: u8>(&self, address: u32) -> bool {
+        match address {
+            // Reading a communication port brings the other SH-2 up to date, if it is behind
+            0x4020..=0x402F => {
+                self.other.as_ref().is_none_or(|(_, cycles)| **cycles >= self.cycle_limit)
+            }
+            // Not the FIFO at $4012, which loses what is read
+            0x0000..=0x400F | 0x4030..=0x43FF => true,
+            // The frame buffer and SDRAM. Reading the cartridge can stop both SH-2s.
+            _ => (address >> 25) & 2 != 0,
+        }
+    }
+
+    fn look<const SIZE: u8>(&mut self, address: u32) -> u32 {
+        let cycles = self.cycle_counter;
+        let value = self.read::<SIZE>(address);
+        self.cycle_counter = cycles;
+        value
     }
 }
