@@ -86,7 +86,7 @@ other regions than each game's own, and a 32X with a Mega CD. Tests have some of
 | A larger table for the YM2612 | about 0.2% of a frame, for 12.8 KB of the CPU's cache |
 | Keeping a line that is drawn from the same things as in the frame before | not built: an estimate of 1 to 4% of a frame, before the work of knowing what changed |
 | Letting the 32X fall behind for a fixed time | memory changed in all six games where it was tried. It has to be until the next thing that can be seen |
-| Drawing with AVX2 instructions | about 2% faster than the plain code in four games, in a test before the other changes were added. It needs `unsafe`, and a second version for other CPUs |
+| Drawing with AVX2 instructions: planes, layers and colours | about 2.5% faster than the plain code in seven games, with everything above, and the output was the same in eight games. The limit that was set before the test was 3%. It needs a crate with `unsafe`, and a second version for other CPUs |
 
 ## Looking for more
 
