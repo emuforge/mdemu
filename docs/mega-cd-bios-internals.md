@@ -19,7 +19,7 @@ runs its own part of the game, so each has its own part of the BIOS:
 | The console's | `boot/main.s` | From address 0 of the console | About 3.3 KB |
 | The sub CPU's | `boot/sub.s` | From address 0 of the sub CPU's memory, which the console copies it to | About 4.7 KB of code, from `$1000` on, after its vectors |
 
-Both are written in 68000 assembly. `tools/boot.sh` assembles them to `boot/boot.bin` (12,996 bytes, much of it
+Both are written in 68000 assembly. `tools/boot.sh` assembles them to `boot/boot.bin` (12,960 bytes, much of it
 empty), and the emulator has that file in it. Nothing is loaded from outside. It has no menu, and it does not check the security
 code or the region of a disc.
 
@@ -57,6 +57,7 @@ at level 2. What the fourth is for is not known.
 | `$0001A0` | Where the BIOS starts and ends (`0` and `$1FFFF`) |
 | `$000280` to `$0003FF` | **The calls:** a branch every 4 bytes. Those that are not known come back at once |
 | `$000400` | Where it starts |
+| After the end of `boot.bin`, up to `$01FFFF` | `$FF`: [The Terminator reads there](mega-cd-bios.md#what-is-after-the-end-of-our-code-the-terminator) |
 | `$FF0000` | The game's program |
 | `$FFFB80` | 64 colours that are to be sent to the video chip |
 | `$FFFD00` | The stack, which grows down from here. The vector for it is `$FFFFFD00`, which is the same place: [Microcosm needs that](mega-cd-bios.md#a-list-at-address-0-microcosm). The table of jumps starts here, and grows up |
@@ -81,9 +82,8 @@ at level 2. What the fourth is for is not known.
 | `$000634` | A branch to the decoder's interrupt code, which Flashback goes to |
 | `$001000` | Our code |
 | `$005400` | Our variables. It cannot write below here, so a game cannot overwrite the BIOS |
-| `$005420` | The drive's state, which `$81` gives games (below) |
 | `$005E80` | The stack, which grows down from here |
-| `$005E91` | The disc's last track, as a plain number |
+| `$005E80` to `$005E9F` | The drive's state, which `$81` gives games (below). Some games read it here without asking |
 | `$005F0A` to `$005FFF` | **The table of jumps,** of six bytes each |
 | `$006000` | The game's program |
 | `$010000` | The disc's first 16 sectors, only at the start |
@@ -154,7 +154,7 @@ disc, the time in the track, and which track it is.
 
 ### The drive's state
 
-`$81` gives the address of 32 bytes, at `$5420`. Level 4 makes them new 75 times a second:
+`$81` gives the address of 32 bytes, at `$5E80`. Level 4 makes them new 75 times a second:
 
 | Byte | What it is |
 |---|---|
@@ -164,7 +164,7 @@ disc, the time in the track, and which track it is.
 | 7 | The track, as a plain number, and only for music |
 | 8 to 10 | The time on the disc: minutes, seconds and sectors, with two digits in each byte |
 | 12 to 14 | The time in the track, in the same way |
-| 16, 17 | The first and last track (two digits), which is a guess |
+| 16, 17 | The first and last track, as plain numbers. The last one is `$5E91`, which Lunar: The Silver Star reads. The first one is a guess |
 | 20 to 22 | Where the disc ends, which is a guess |
 | 24, 26 | The most that the volume can be, which is a guess, and the volume |
 | 28 to 31 | The time and mode of the last sector that the game took |
@@ -182,7 +182,7 @@ The bytes that are not listed are 0, and are not known.
 
 Before the game starts, the BIOS asks for the last track, the disc's end, and where each track starts. Data tracks are
 marked in the highest bit. `$11` to `$13`, `$15` and `$19` look up a track there. `$83` gives its start
-and kind. The last track also goes to **`$5E91`**: Lunar: The Silver Star compares each track with it before it plays music.
+and kind. The last track is byte 17 of the drive's state, at **`$5E91`**: Lunar: The Silver Star compares each track with it before it plays music.
 
 ### Music
 

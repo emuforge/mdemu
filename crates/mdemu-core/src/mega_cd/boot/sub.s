@@ -2,7 +2,9 @@
 | rests on. tools/boot.sh assembles it.
 
         .equ    STACK, 0x5E80
-        .equ    LAST_TRACK, 0x5E91      | Lunar plays no track that is after the one here
+        | The drive's state, 32 bytes. Games also read it here without asking for its place: The Ninja
+        | Warriors waits for its first byte, and Lunar plays no track after the one in byte 17
+        .equ    status_block, 0x5E80
         .equ    PROGRAM, 0x6000         | Where the game's program for the sub CPU goes
         .equ    LOADED, 0x10000         | Where the disc's first sectors go, until the console took them
 
@@ -88,6 +90,10 @@ start:
         lea     variables, %a0
         move.w  #(variables_end - variables) / 2 - 1, %d0
 1:      clr.w   (%a0)+
+        dbra    %d0, 1b
+        lea     status_block, %a0
+        moveq   #32 / 4 - 1, %d0
+1:      clr.l   (%a0)+
         dbra    %d0, 1b
 
         move.w  #0x400, master          | Full volume, as the hardware's port takes it
@@ -760,14 +766,12 @@ read_contents:
         move.b  status + 5, %d0
         add.w   %d0, %d6
         move.w  %d6, last_track
-        move.b  %d6, LAST_TRACK
         moveq   #3, %d0                 | The end
         moveq   #0, %d1
         bsr     ask
         lea     status_block + 20, %a0  | What games get: the end, and the first and last tracks
         bsr     pack_time
-        move.w  %d6, %d0
-        bsr     to_bcd
+        move.w  %d6, %d0                | Plain numbers, as Lunar reads the last one
         or.w    #0x100, %d0
         move.w  %d0, status_block + 16
         bsr     status_time
@@ -1093,7 +1097,7 @@ command_is_waiting:
         bne     set_carry
         bra     clear_carry
 
-| A0 is where the drive's state is. Only its first byte is known
+| A0 is where the drive's state is
 call_status:
         lea     status_block, %a0
         bra     clear_carry
@@ -1521,7 +1525,6 @@ command_waits:  .space  2
 command:        .space  10
 status:         .space  10
 taken:          .space  4
-status_block:   .space  32
 contents_wait:  .space  2               | How long to say that the contents are read
 last_track:     .space  2
 track:          .space  2               | The one that plays

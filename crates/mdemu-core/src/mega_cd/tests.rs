@@ -785,6 +785,8 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(prg[0x18018 / 2], 0x0205);
         // The disc's last track, and the track where the drive is, are plain numbers
         assert_eq!(prg[0x18050 / 2], 0x0C0C);
+        // That is byte 17 of the drive's state, which games also read without asking where it is
+        assert_eq!(long(0x18064), 0x5E80);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last

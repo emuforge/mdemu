@@ -84,9 +84,16 @@
 //!   discs call $FFFDAE, for saves in a cartridge, with a number in D0. There is none here, so it sets carry and D1 is 0.
 //!   With carry clear, Lunar: The Silver Star lists saves that are not there. With D1 as it was, Urusei Yatsura
 //!   says that the cartridge is not formatted, and with 1 or 2, Wing Commander and Shining Force CD nearly stop.
-//! - The sub CPU's $5E91 is the disc's last track, as a plain number. Lunar: The Silver Star plays no track after
-//!   it, and then waits for music for ever. With 14 there, its track 15 does not play, and with 52 it does. That
-//!   it is the last track is the simplest reading of that.
+//! - The drive's state is at the sub CPU's $5E80, where the stack ends, and games also read it there without asking
+//!   for its place. The Ninja Warriors starts music, and then waits for the byte at $5E80: of all 256 values, only 1 lets it
+//!   go on, which is what the state's first byte is while music plays. Night Striker, Illusion City and Sonic CD read it too.
+//!   $5E91 is then the state's byte 17. Lunar: The Silver Star reads the disc's last track there, as a plain number. It plays
+//!   no track after it, and then waits for music for ever. With 14 there, its track 15 does not play, and with 52 it
+//!   does. That it is the last track is the simplest reading of that. That the first track in byte 16 is a
+//!   plain number too is a guess.
+//! - After our code, the ROM has $FF up to $1FFFF. The Terminator reads a long at $1C800 before it copies its first
+//!   level. With 0 in its first word, as we had, or 1, it stops with an exception. With the 515 others that
+//!   were tried, it does not. $FF is our own.
 //! - A sector that just came can only be taken after the next level 4. Radical Rex's own level 5 handler calls
 //!   ours first, and then took the one that its main program waited for. Others take sectors in theirs, so
 //!   level 5 has to come. That it is level 4 is our own.
@@ -178,9 +185,10 @@ pub const ID: u64 = {
     hash
 };
 
-/// The word at this address, which is even.
+/// The word at this address, which is even. After the code, all bits are set, as in a ROM where nothing
+/// was written.
 pub fn read(address: u32) -> u16 {
-    let byte = |at: usize| CODE.get(at).copied().unwrap_or(0);
+    let byte = |at: usize| CODE.get(at).copied().unwrap_or(0xFF);
     u16::from_be_bytes([byte(address as usize), byte(address as usize + 1)])
 }
 
@@ -221,6 +229,15 @@ mod tests {
         assert!(read(0) & 0x8000 != 0);
         let stack = u32::from(read(0)) << 16 | u32::from(read(2));
         assert_eq!(stack & 0xFF_FFFF, 0xFF_FD00);
+    }
+
+    #[test]
+    fn after_the_code_all_bits_are_set() {
+        // The Terminator reads the first of these, and stops with 0 or 1 there
+        assert!(CODE.len() < 0x1_C800 && CODE.len().is_multiple_of(2));
+        for address in [CODE.len() as u32, 0x1_C800, 0x1_FFFE] {
+            assert_eq!(read(address), 0xFFFF);
+        }
     }
 
     #[test]

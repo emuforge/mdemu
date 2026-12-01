@@ -328,6 +328,36 @@ But then **Midnight Raiders (USA) was black.** It never reads those bytes itself
 game is done with the sector, it runs, and so does Pitfall. The value was right, and its time was not. Why Midnight
 Raiders needs that is not known.
 
+### The same state in another place: The Ninja Warriors
+
+It went black after its title without buttons. With buttons, it waited for the same byte in another place. The log of the BIOS's addresses (above) had its sub CPU reading **the byte at
+`$5E80` more than 30,000 times,** from the frame in which it went black. In that frame, it had started music with `$12`.
+
+1. **All 256 values of that byte, in that loop: only 1 lets it go on.** It then shows its story, its scores and its title again.
+2. **1 is what the first byte of the drive's state is while music plays.** Ours became 1 33 frames after that call, but it was at
+   `$5420`, and `$81` gave games that place. Nothing kept `$5E80` up to date, as our stack only ends there.
+3. **A second game fits.** If the state starts at `$5E80`, its byte 17 is `$5E91`. Our notes had that byte as the last track, as a guess. `$5E91`
+   had been found as the last track in Lunar: The Silver Star, without knowing of this. Lunar needs a plain number, and byte 17 had two digits.
+
+So the state is now at `$5E80`, its bytes 16 and 17 are plain numbers, and nothing is written to `$5E91` by itself. Night Striker,
+Illusion City and Sonic CD (4) read `$5E80` too. They show the same scenes as before, at slightly other times. **An early test had only changed the game's first
+read, long before that loop. It had no value that helped.** It is the loop that says what a game waits for.
+
+### What is after the end of our code: The Terminator
+
+Both releases stopped with an exception after START GAME. In the frame in which the console starts to copy data that was not all read
+yet, it reads the long at `$1C800`. That is in the BIOS's 128 KB, and our code is only 13 KB, so it read 0.
+
+| The word at `$1C800` (Europe) | What happens |
+|---|---|
+| 0 | Stops with exception 3 in frame 1,247, as before |
+| 1 | Stops with exception 3 in frame 1,253 |
+| The 515 others that were tried | **It does not stop in 1,800 frames.** With each of the four that were looked at for longer, it gets into its first level |
+
+In the USA release, 0 and 1 stop it too, and the five others that were tried do not. The word at `$1C802` makes no difference. **Any value but 0 and 1 is enough,** so there is no special
+number to find. Why the game reads there is not known. What our code does not use is now `$FF`, as in a ROM where nothing was written, up to
+`$1FFFF`. That is our own choice. In both releases, the same button presses as before now get into the first level, where the player runs and jumps. **Nobody has played it.**
+
 ## What there was first
 
 `boot.rs` has every call, with the games that show it. In short:
@@ -457,6 +487,9 @@ is right.**
 | What | How sure | What showed it |
 |---|---|---|
 | The console's first vector, its stack, is `$FFFFFD00` | That a negative word ends the list was **tested**. That it is the one at `$0` is **our own** | Microcosm (3): nothing before, and now its logo and film ([how](#a-list-at-address-0-microcosm)) |
+| The drive's state is at `$5E80`, where games also read it without asking | **Tested**: of all 256 values, only 1 lets The Ninja Warriors go on. `$5E91`, the last track, is its byte 17. That it is the same 32 bytes is **our own** reading of these two | The Ninja Warriors goes on after its title ([how](#the-same-state-in-another-place-the-ninja-warriors)) |
+| Bytes 16 and 17 are the first and last track, as plain numbers | The last one was **tested** in Lunar, as `$5E91`. The first one is a **guess** | |
+| After our code, the BIOS is `$FF` | **Tested** that 0 and 1 stop the game. `$FF` is **our own** | The Terminator (2) gets into its first level ([how](#what-is-after-the-end-of-our-code-the-terminator)) |
 | `$1F0` is compared with `J` | **Tested** in a second game: of all 256 values, only `J` changes the pictures of Sega Classics (USA, 5-in-1) | It does not explain its scrambled menu |
 
 **All 419 discs were logged** for 1,500 frames (about 25 seconds) without buttons. The stack and the drive's state, which nearly all games read, were left out.
@@ -464,15 +497,27 @@ What was tried, and did not get a game further:
 
 - **Links (USA, RE)** reads the byte at `$0` in the frame in which it stops. All 256 values stop in the same way. The other release was not seen to read there.
 - **Microcosm's** sub CPU reads the word at `$470`. 517 values did not change that it stops.
-- **The Ninja Warriors'** sub CPU reads the word at `$5E80`. With 517 values, those that were tried from `$1000` up take away its title, and the lower ones change
-  nothing. It is black after its title with all of them. This was only its first read, long before that. Night Striker, Illusion City and Sonic CD also read there. What it is for is not known.
+- **Dynamic Country Club's** sub CPU reads the byte at `$0` once, with buttons. All 256 values show the same pictures. **Pro Yakyuu Super League CD's**
+  does too, and all but 0, which ours has, take its pictures away.
+- **The Terminator (Europe)** also reads the long at `$11000`. 10 values did not change where it stops.
 - **Dark Wizard (2)** sets its stack from the sub CPU's first vector, which is a guess from how it stops with some of the values. No value that was tried shows a picture.
 
 A test of a place that a game never gets to changes nothing, and that looks like a value that does not matter. It happened here with two
 games. So each test has to say how often its value was read, and one where that never happened does not count.
 
 All 419 discs were run with the new vector, for 5,401 frames without buttons, with a small picture each 300 frames. **In 416, all 18 pictures are the same as
-before. The three that differ are Microcosm's.**
+before. The three that differ are Microcosm's.** The two other changes were then compared in the same way:
+
+- **With the state at `$5E80`, 54 discs differ.** Pictures of 53 were looked at side by side. All but The Ninja Warriors, which is fixed, show the same scenes at
+  slightly other times, or demos that go another way. The BIOS takes a little longer to start, which is likely why. Heimdall (USA) had one more blank picture at
+  frame 3,300. With a picture each 100 frames, it has the same scenes, about 100 frames later from there on, and one blank picture fewer.
+- **With `$FF` after our code as well, 3 of the 419 differ:** 3x3 Eyes and The Terminator (2), with the same scenes.
+- **60 discs with buttons pressed:** 12 chosen ones and 48 at random. `$FF` changes three of them: The Terminator (2), which gets into its first level, and Dark Wizard (USA), with the
+  same scenes at other times. With both changes, 16 differ. The Ninja Warriors gets into its first stage, where it was black. Nothing looks worse in the others' pictures. As the
+  buttons come at slightly other moments, some games go another way.
+- **Starblade (Europe)** is black after its title with these buttons, before and after these changes. Why is not known.
+
+Sound, what comes later, and what is between the pictures were not compared.
 
 517 values are all 256 of each byte with 0 in the other one, each bit, and a few patterns. They are not all 65,536.
 
