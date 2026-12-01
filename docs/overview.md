@@ -28,9 +28,13 @@ the same main memory after each of 252,000 frames, and 25 32X games after each o
   [how it works](mega-cd-bios-internals.md) has the details.
 - **Our own 32X boot code,** in place of the console's boot ROMs. All 25 of the 32X games
   that were compared show pictures of the game with it.
-- **Less work for each frame, with the same output.** Drawing, one of the sound chips and the Z80
-  do less. In 21 games for all three consoles, memory, picture, sound and state were the same in each of
-  3,000 frames as before. [Performance](performance.md) explains each change.
+- **Much less work for each frame, with the same output.** Many parts of the console are left alone until
+  something could see what they do. Loops in which a processor only waits are passed, many dots
+  are drawn at a time, and sound is mixed once a frame. It is all safe Rust. No shortcut knows any game, and none
+  needs a special kind of processor or a setting. The new core was compared with the one before this work
+  in 67 games for all three consoles. In all 163,500 frames, memory, picture, sound and state were the
+  same. These were parts of games, and not whole ones. [Performance](performance.md) explains each change,
+  and [what was checked](performance.md#what-was-checked).
 - **The region comes from the game itself,** and not from a list of games: from what the cartridge's
   header or the disc's security code says. A setting can change it.
 - **An app that is ready to play:** a menu for a gamepad or the keyboard, ten savestate slots
