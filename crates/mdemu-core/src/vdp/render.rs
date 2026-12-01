@@ -10,6 +10,7 @@ use crate::vdp::{TilePixel, TimingModeExt, Vdp, Vram, Vsram, colors};
 use crate::video::{Color, TimingMode};
 use md_bits::GetBit;
 use std::array;
+use std::ops::Range;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BgPlane {
@@ -337,18 +338,16 @@ impl Vdp {
                         },
                     );
 
-                    for pixel_offset in 0..8 {
-                        let fb_col = cell_fb_col + pixel_offset;
-                        if !(fb_start_col..fb_end_col).contains(&fb_col) {
-                            continue;
-                        }
-
-                        pixel_buffer[fb_col as usize] = TilePixel {
-                            color: colors[pixel_offset as usize],
+                    draw_cell(
+                        pixel_buffer,
+                        cell_fb_col,
+                        fb_start_col..fb_end_col,
+                        colors.map(|color| TilePixel {
+                            color,
                             palette: nametable_word.palette,
                             priority: nametable_word.priority,
-                        };
-                    }
+                        }),
+                    );
                 }
             }
         }
@@ -400,19 +399,17 @@ impl Vdp {
                 },
             );
 
-            for pixel_offset in 0..8 {
-                let fb_col = cell_fb_col + pixel_offset;
-                if !(fb_start_col..fb_end_col).contains(&fb_col) {
-                    continue;
-                }
-
-                // Window replaces Plane A when enabled
-                self.bg_buffers.plane_a_pixels[fb_col as usize] = TilePixel {
-                    color: colors[pixel_offset as usize],
+            // Window replaces Plane A when enabled
+            draw_cell(
+                &mut self.bg_buffers.plane_a_pixels,
+                cell_fb_col,
+                fb_start_col..fb_end_col,
+                colors.map(|color| TilePixel {
+                    color,
                     palette: nametable_word.palette,
                     priority: nametable_word.priority,
-                };
-            }
+                }),
+            );
         }
     }
 
@@ -431,6 +428,36 @@ impl Vdp {
         };
 
         let bg_cram_idx = self.backdrop_cram_idx();
+
+        if !self.debug_register.display_disabled
+            && self.debug_register.forced_plane == Plane::Background
+            && (!raster_line.in_v_border || self.state.v_border_forgotten)
+        {
+            let shadow_highlight = self.latched_registers.shadow_highlight_flag;
+            let mut line_colors = [Color::default(); 256];
+            let modifiers = [ColorModifier::None, ColorModifier::Shadow, ColorModifier::Highlight];
+            let modifiers = &modifiers[..if shadow_highlight { 3 } else { 1 }];
+            for (part, &modifier) in line_colors.as_chunks_mut::<64>().0.iter_mut().zip(modifiers) {
+                for (i, out) in part.iter_mut().enumerate() {
+                    let color = colors::lookup(&self.cram, i as u8);
+                    *out = to_rgba(color, modifier, self.color_tables);
+                }
+            }
+            let columns = fb_start_col as usize..fb_end_col as usize;
+            let row = (frame_buffer_row * self.screen_width()) as usize;
+            let out = &mut self.frame_buffer[row + columns.start..row + columns.end];
+            let layers = [
+                &sprite_buffers.pixels[columns.clone()],
+                &self.bg_buffers.plane_a_pixels[columns.clone()],
+                &self.bg_buffers.plane_b_pixels[columns],
+            ];
+            if shadow_highlight {
+                merge::<true>(out, layers, bg_cram_idx, &line_colors);
+            } else {
+                merge::<false>(out, layers, bg_cram_idx, &line_colors);
+            }
+            return;
+        }
 
         let screen_width = self.screen_width();
         let active_display_pixels =
@@ -581,13 +608,30 @@ pub(super) fn set_in_frame_buffer(
     screen_width: u32,
     tables: &ColorTables,
 ) {
+    frame_buffer[(row * screen_width + col) as usize] = to_rgba(color, modifier, tables);
+}
+
+#[inline]
+fn to_rgba(color: u16, modifier: ColorModifier, tables: &ColorTables) -> Color {
     let r = ((color >> 1) & 0x07) as u8;
     let g = ((color >> 5) & 0x07) as u8;
     let b = ((color >> 9) & 0x07) as u8;
     let a = (color >> 15) as u8;
-    let rgb_color = colors::gen_to_rgba(r, g, b, a, modifier, tables);
+    colors::gen_to_rgba(r, g, b, a, modifier, tables)
+}
 
-    frame_buffer[(row * screen_width + col) as usize] = rgb_color;
+/// Draws the dots of a cell that are within these columns.
+#[inline]
+fn draw_cell(line: &mut [TilePixel], cell: i16, columns: Range<i16>, pixels: [TilePixel; 8]) {
+    if cell >= columns.start && cell + 8 <= columns.end {
+        line[cell as usize..][..8].copy_from_slice(&pixels);
+        return;
+    }
+    for (column, pixel) in (cell..).zip(pixels) {
+        if columns.contains(&column) {
+            line[column as usize] = pixel;
+        }
+    }
 }
 
 fn read_v_scroll(
@@ -699,17 +743,76 @@ pub fn read_pattern_generator_row(
 
     let cell_addr = (4 * cell_height).wrapping_mul(pattern_generator);
     let row_addr = (cell_addr + 4 * cell_row) as usize;
-    let mut colors: [u8; 8] = array::from_fn(|i| {
-        let addr = row_addr + i / 2;
-        let byte = vram[addr];
-        (byte >> (((i & 1) ^ 1) << 2)) & 0x0F
-    });
+    let row = array::from_fn(|i| vram[row_addr + i]);
+    row_colors(u32::from_be_bytes(row), horizontal_flip)
+}
 
-    if horizontal_flip {
-        colors.reverse();
+/// The colours of a row of a tile, whose first dot has the highest 4 bits.
+#[inline]
+fn row_colors(row: u32, horizontal_flip: bool) -> [u8; 8] {
+    // Each 4 bits go to a byte of their own, all at once
+    let dots = u64::from(row);
+    let dots = (dots | (dots << 16)) & 0x0000_FFFF_0000_FFFF;
+    let dots = (dots | (dots << 8)) & 0x00FF_00FF_00FF_00FF;
+    let dots = (dots | (dots << 4)) & 0x0F0F_0F0F_0F0F_0F0F;
+    if horizontal_flip { dots.to_le_bytes() } else { dots.to_be_bytes() }
+}
+
+/// How far in front a layer's dot is, in the bits from 6 up, and the number of its colour. It is 0
+/// when nothing is seen of it. `layer` is 3 for sprites, 2 for plane A and 1 for plane B. All
+/// those with priority are in front of all those without.
+#[inline]
+fn rank(pixel: &TilePixel, layer: u16) -> u16 {
+    let seen = u16::from(pixel.color != 0).wrapping_neg();
+    let front = layer + 3 * u16::from(pixel.priority);
+    ((front << 6) | u16::from((pixel.palette << 4) | pixel.color)) & seen
+}
+
+/// The number of the colour in front, with 64 more when it is in shadow, and 128 more when it is
+/// highlighted. It is the same as [`determine_pixel_color`] with nothing in the debug register, and
+/// not in a border.
+#[inline]
+fn front<const SHADOW_HIGHLIGHT: bool>(
+    sprite: &TilePixel,
+    a: &TilePixel,
+    b: &TilePixel,
+    bg_cram_idx: u8,
+) -> u8 {
+    const SHADOW: u8 = 64;
+    const HIGHLIGHT: u8 = 128;
+    let planes = rank(a, 2).max(rank(b, 1)).max(bg_cram_idx.into());
+    let sprite_rank = rank(sprite, 3);
+    let top = planes.max(sprite_rank);
+    let color = (top & 63) as u8;
+    if !SHADOW_HIGHLIGHT {
+        return color;
     }
+    let shadow = if a.priority || b.priority { 0 } else { SHADOW };
+    if sprite_rank <= planes {
+        return color | shadow;
+    }
+    let plane_color = (planes & 63) as u8;
+    match color {
+        // These two are not seen, and change what is behind them
+        0x3E if shadow == 0 => plane_color | HIGHLIGHT,
+        0x3E => plane_color,
+        0x3F => plane_color | SHADOW,
+        _ if color & 15 == 14 || sprite.priority => color,
+        _ => color | shadow,
+    }
+}
 
-    colors
+/// Puts the layers of a part of a line together. `colors` has the colours as they are, in shadow and
+/// highlighted.
+fn merge<const SHADOW_HIGHLIGHT: bool>(
+    out: &mut [Color],
+    [sprites, a, b]: [&[TilePixel]; 3],
+    bg_cram_idx: u8,
+    colors: &[Color; 256],
+) {
+    for (out, ((sprite, a), b)) in out.iter_mut().zip(sprites.iter().zip(a).zip(b)) {
+        *out = colors[usize::from(front::<SHADOW_HIGHLIGHT>(sprite, a, b, bg_cram_idx))];
+    }
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -839,4 +942,71 @@ fn determine_pixel_color<const SHADOW_HIGHLIGHT: bool>(
     };
 
     (fallback_color, modifier)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_colours_of_a_row_are_those_of_each_dot() {
+        let mut row = 0x0123_4567_u32;
+        for _ in 0..10_000 {
+            let mut each: [u8; 8] = array::from_fn(|i| (row >> (28 - 4 * i) & 15) as u8);
+            assert_eq!(row_colors(row, false), each);
+            each.reverse();
+            assert_eq!(row_colors(row, true), each);
+            row = row.wrapping_mul(0x9E37_79B1).rotate_left(7) ^ 0x8765_4321;
+        }
+    }
+
+    #[test]
+    fn a_cell_is_drawn_only_within_the_columns() {
+        let pixels = array::from_fn(|i| TilePixel { color: i as u8 + 1, ..TilePixel::default() });
+        for cell in -8..24 {
+            let mut line = [TilePixel::default(); 24];
+            draw_cell(&mut line, cell, 5..19, pixels);
+            for (column, pixel) in (0_i16..).zip(line) {
+                let inside = (5..19).contains(&column) && (cell..cell + 8).contains(&column);
+                assert_eq!(i16::from(pixel.color), if inside { column - cell + 1 } else { 0 });
+            }
+        }
+    }
+
+    #[test]
+    fn the_colour_in_front_is_the_exact_one_for_all_dots_of_all_layers() {
+        let pixels: [TilePixel; 128] = array::from_fn(|i| TilePixel {
+            color: i as u8 & 15,
+            palette: i as u8 >> 4 & 3,
+            priority: i >= 64,
+        });
+        let bg_cram_idx = 0x25;
+        let number = |(color, modifier)| match modifier {
+            ColorModifier::None => color,
+            ColorModifier::Shadow => color | 64,
+            ColorModifier::Highlight => color | 128,
+        };
+        for sprite in &pixels {
+            for a in &pixels {
+                for b in &pixels {
+                    let args = || PixelColorArgs {
+                        sprite_pixel: *sprite,
+                        scroll_a_pixel: *a,
+                        scroll_b_pixel: *b,
+                        bg_cram_idx,
+                        in_h_border: false,
+                        in_v_border: false,
+                    };
+                    let debug = DebugRegister::new();
+                    let plain = determine_pixel_color::<false>(debug, args());
+                    assert!(front::<false>(sprite, a, b, bg_cram_idx) == number(plain));
+                    let shaded = determine_pixel_color::<true>(debug, args());
+                    assert!(
+                        front::<true>(sprite, a, b, bg_cram_idx) == number(shaded),
+                        "{sprite:?} {a:?} {b:?}"
+                    );
+                }
+            }
+        }
+    }
 }

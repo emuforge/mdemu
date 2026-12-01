@@ -8,7 +8,7 @@ use crate::cartridge::Cartridge;
 use crate::input::Ports;
 use crate::mega_cd::MegaCd;
 use crate::memory::Memory;
-use crate::psg::{Sn76489, Sn76489TickEffect};
+use crate::psg::Sn76489;
 use crate::s32x::Sega32X;
 use crate::sound::Mixer;
 use crate::timing::{self, CycleCounters};
@@ -196,12 +196,9 @@ impl Bus {
         self.cartridge.tick(m68k_cycles);
         self.ports.tick(m68k_cycles);
 
-        while self.cycles.should_tick_psg() {
-            if self.psg.tick() == Sn76489TickEffect::Clocked {
-                self.mixer.push_psg(self.psg.sample());
-            }
-
-            self.cycles.psg_cycle();
+        let mut psg_cycles = self.cycles.take_psg_cycles();
+        while self.psg.run_to_sample(&mut psg_cycles) {
+            self.mixer.push_psg(self.psg.sample());
         }
 
         let effect = self.vdp.tick(
@@ -254,6 +251,10 @@ impl Bus {
     }
 
     fn apply_pending_writes(&mut self) {
+        if self.pending_writes.byte.is_empty() && self.pending_writes.word.is_empty() {
+            return;
+        }
+
         let mut pending_writes = mem::take(&mut self.pending_writes);
 
         for &(address, value) in &pending_writes.byte {

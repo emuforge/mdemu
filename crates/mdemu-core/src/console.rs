@@ -203,6 +203,11 @@ impl MegaDrive {
                 self.z80.tick(bus);
             }
             bus.cycles.z80_cycle();
+            // Nothing happens in the rest of its instruction
+            if !bus.cycles.z80_halt {
+                let passed = self.z80.pass(bus.cycles.z80_cycles_due());
+                bus.cycles.pass_z80_cycles(passed);
+            }
         }
 
         bus.tick_components(m68k_cycles, mclk_cycles, wait)

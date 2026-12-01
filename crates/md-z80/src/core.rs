@@ -423,6 +423,15 @@ impl Z80 {
         instructions::execute(self, bus)
     }
 
+    /// Passes the rest of the instruction that has run, or this many T-cycles of it when that is
+    /// less, and says how many. It is the same as that many calls of [`Z80::tick`].
+    #[inline]
+    pub fn pass(&mut self, t_cycles: u32) -> u32 {
+        let passed = self.t_cycles_wait.min(t_cycles);
+        self.t_cycles_wait -= passed;
+        passed
+    }
+
     /// Tick the Z80 for a single T-cycle.
     ///
     /// When run using this method, the Z80 will immediately execute an instruction in full and

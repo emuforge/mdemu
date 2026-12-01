@@ -168,6 +168,18 @@ impl CycleCounters {
         self.z80_mclk_cycles += Z80_DIVIDER;
     }
 
+    /// How many cycles the Z80 is behind.
+    #[inline]
+    pub fn z80_cycles_due(&self) -> u32 {
+        (self.m68k_mclk_cycles.saturating_sub(self.z80_mclk_cycles) / Z80_DIVIDER) as u32
+    }
+
+    /// The Z80 passed these cycles.
+    #[inline]
+    pub fn pass_z80_cycles(&mut self, cycles: u32) {
+        self.z80_mclk_cycles += u64::from(cycles) * Z80_DIVIDER;
+    }
+
     #[inline]
     pub fn has_ym2612_ticks(&mut self) -> bool {
         self.ym2612_mclk_cycles + YM2612_DIVIDER <= self.z80_mclk_cycles
@@ -180,14 +192,13 @@ impl CycleCounters {
         ticks as u32
     }
 
+    /// How many of the PSG's cycles have passed since this was last asked.
     #[inline]
-    pub fn should_tick_psg(&self) -> bool {
-        self.psg_mclk_cycles + PSG_DIVIDER <= self.m68k_mclk_cycles
-    }
-
-    #[inline]
-    pub fn psg_cycle(&mut self) {
-        self.psg_mclk_cycles += PSG_DIVIDER;
+    pub fn take_psg_cycles(&mut self) -> u32 {
+        // It can be ahead in a savestate
+        let cycles = self.m68k_mclk_cycles.saturating_sub(self.psg_mclk_cycles) / PSG_DIVIDER;
+        self.psg_mclk_cycles += cycles * PSG_DIVIDER;
+        cycles as u32
     }
 
     /// The YM2612's samples were taken. The base never notes when, and so takes them after each

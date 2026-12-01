@@ -356,6 +356,21 @@ impl Sn76489 {
         }
     }
 
+    /// Runs for these cycles, and stops after one that makes a sample. Says whether it did. What is
+    /// left of the cycles stays. Nothing happens in the cycles between two samples.
+    #[inline]
+    pub fn run_to_sample(&mut self, cycles: &mut u32) -> bool {
+        let before = u32::from(self.divider) - 1;
+        if *cycles <= before {
+            self.divider -= *cycles as u8;
+            *cycles = 0;
+            return false;
+        }
+        *cycles -= before + 1;
+        self.divider = 1;
+        self.tick() == Sn76489TickEffect::Clocked
+    }
+
     /// Whether its values fit the chip's registers.
     pub fn is_sane(&self) -> bool {
         (1..=SN76489_DIVIDER).contains(&self.divider)
@@ -368,5 +383,34 @@ impl Sn76489 {
         let volumes = &ATTENUATION_TO_VOLUME;
         let [a, b, c] = self.square_wave_channels.map(|channel| channel.sample(volumes));
         (a + b + c + self.noise_channel.sample(volumes)) / 4.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn running_to_each_sample_is_the_same_as_each_cycle() {
+        let mut each = Sn76489::new();
+        for value in [0x81, 0x00, 0x90, 0xA5, 0x03, 0xB3, 0xCF, 0x3F, 0xD6, 0xE7, 0xF1] {
+            each.write(value);
+        }
+        let mut all = each.clone();
+        for n in 0..20_000_u32 {
+            let mut cycles = n * 7 % 83;
+            let mut samples = Vec::new();
+            for _ in 0..cycles {
+                if each.tick() == Sn76489TickEffect::Clocked {
+                    samples.push(each.sample());
+                }
+            }
+            let mut other = Vec::new();
+            while all.run_to_sample(&mut cycles) {
+                other.push(all.sample());
+            }
+            assert_eq!((samples, cycles), (other, 0));
+            assert_eq!(format!("{each:?}"), format!("{all:?}"));
+        }
     }
 }
