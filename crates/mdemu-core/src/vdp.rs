@@ -623,10 +623,13 @@ pub struct Vdp {
     interlaced_sprite_buffers: SpriteBuffers,
     vdp_event_times: [VdpEventWithTime; VdpEvent::NUM],
     vdp_event_idx: u8,
+    /// Whether this frame's picture was already complete. It is not saved, as states are only made
+    /// when it just was, or before the first one.
+    picture_done: bool,
     line_colors: Box<LineColors>,
 }
 
-forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times, line_colors });
+forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times, line_colors, picture_done });
 
 impl Vdp {
     /// `with_32x` makes its colours darker, as they are with a 32X.
@@ -667,6 +670,7 @@ impl Vdp {
             interlaced_sprite_buffers: SpriteBuffers::new(),
             vdp_event_times: Self::vdp_event_times(HorizontalDisplaySize::default()),
             vdp_event_idx: 0,
+            picture_done: false,
             line_colors: Box::new(LineColors::new()),
         }
     }
@@ -675,6 +679,7 @@ impl Vdp {
     pub fn is_sane(&mut self) -> bool {
         let h_display_size = self.registers.horizontal_display_size;
         self.vdp_event_times = Self::vdp_event_times(h_display_size);
+        self.picture_done = self.state.scanline >= self.border_end();
         let state = &self.state;
         let line = self.timing_mode.scanlines_per_frame(true, true);
         state.scanline <= line
@@ -1374,9 +1379,10 @@ impl Vdp {
         let next_line = if state.interlaced_frame {
             line + 1
         } else {
-            let complete = self.timing_mode.rendered_lines_per_frame() - state.top_border;
-            let lines =
-                [active_lines, active_lines + 1, complete, self.scanlines_in_current_frame()];
+            let total = self.scanlines_in_current_frame();
+            let complete =
+                if self.picture_done { total } else { cmp::max(self.picture_end(), line + 1) };
+            let lines = [active_lines, active_lines + 1, complete, total];
             lines.into_iter().filter(|&other| other > line).min().unwrap_or(line + 1)
         };
         let mut quiet = u64::from(next_line - line) * MCLK_CYCLES_PER_SCANLINE - now;
@@ -1827,13 +1833,27 @@ impl Vdp {
             }
         }
 
-        let last_scanline_of_frame =
-            self.timing_mode.rendered_lines_per_frame() - self.state.top_border;
-        if self.state.scanline == last_scanline_of_frame {
+        if self.state.scanline == 0 {
+            self.picture_done = false;
+        }
+        if !self.picture_done && self.state.scanline >= self.picture_end() {
+            self.picture_done = true;
             VdpTickEffect::FrameComplete
         } else {
             VdpTickEffect::None
         }
+    }
+
+    /// The line at which the bottom border ends.
+    fn border_end(&self) -> u16 {
+        self.timing_mode.rendered_lines_per_frame().saturating_sub(self.state.top_border)
+    }
+
+    /// The line at which the picture is complete. On NTSC, V30 has 8 lines more than there are until
+    /// the bottom border ends. They are a part of the picture too. If the mode changes between
+    /// the two, the picture is still complete once in each frame.
+    fn picture_end(&self) -> u16 {
+        cmp::max(self.border_end(), self.registers.vertical_display_size.active_scanlines())
     }
 
     fn apply_pending_writes(&mut self) {

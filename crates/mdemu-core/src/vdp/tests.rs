@@ -1538,3 +1538,65 @@ fn nothing_can_be_seen_while_the_vdp_is_quiet() {
     }
     assert!(long > 50 && interrupts > 50, "{long} {interrupts}");
 }
+
+#[test]
+fn all_rows_of_a_picture_are_of_the_same_frame() {
+    for timing in [TimingMode::Ntsc, TimingMode::Pal] {
+        for (mode, rows) in [(0x8104, 224), (0x810C, 240)] {
+            let mut vdp = Vdp::new(timing, false);
+            vdp.write_control(mode);
+            for frame in 0..6_u16 {
+                // The display is off, so each row has the colour of when it is drawn. It changes
+                // before the first row
+                while vdp.scanline() != 0 {
+                    vdp.tick(100, &mut NoMemory);
+                }
+                vdp.cram[0] = 0x222 * (frame + 1);
+                while vdp.tick(400, &mut NoMemory) != VdpTickEffect::FrameComplete {}
+                let (size, first) = (vdp.frame_size(), vdp.frame_buffer()[0]);
+                assert_eq!(size.height, rows);
+                let dots = (size.width * size.height) as usize;
+                if frame > 0 {
+                    let same = vdp.frame_buffer()[..dots].iter().all(|color| *color == first);
+                    assert!(same, "{timing:?}, {rows} rows, frame {frame}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_picture_is_complete_once_a_frame_when_its_height_changes() {
+    for change in 0..262 {
+        let mut vdp = new_vdp();
+        let mut complete = 0;
+        for line in 0..262 * 8 {
+            if line % 262 == change {
+                // V28 and V30 in turn
+                vdp.write_control(if line / 262 % 2 == 0 { 0x810C } else { 0x8104 });
+            }
+            for _ in 0..3 {
+                let effect = vdp.tick(MCLK_CYCLES_PER_SCANLINE / 3, &mut NoMemory);
+                complete += u32::from(effect == VdpTickEffect::FrameComplete);
+            }
+        }
+        assert!((7..=8).contains(&complete), "changed at {change}: {complete}");
+    }
+}
+
+#[test]
+fn the_window_ends_at_the_same_place_on_the_screen_in_all_modes() {
+    let mut registers = Registers::new();
+    registers.window_y_position = 10;
+    registers.window_vertical_mode = crate::vdp::registers::WindowVerticalMode::TopToCenter;
+    let last = |registers: &Registers| (0..448).filter(|&n| registers.is_line_in_v_window(n)).max();
+    for (mode, expected) in [
+        (InterlacingMode::Progressive, 79),
+        (InterlacingMode::Interlaced, 79),
+        // Both fields' lines
+        (InterlacingMode::InterlacedDouble, 159),
+    ] {
+        registers.interlacing_mode = mode;
+        assert_eq!(last(&registers), Some(expected), "{mode:?}");
+    }
+}

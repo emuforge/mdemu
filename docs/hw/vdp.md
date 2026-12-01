@@ -134,7 +134,8 @@ same order. Tiles have 8 by 8 dots with 4 bits each.
   the tile (11 bits). Planes are 32, 64 or 128 cells wide and high, but their tables end after 8 KB
   and start again. Without a valid width, they are 32 cells wide and 1 high.
 - **The window** stands in for plane A from the left or right edge, and in all of the lines from the
-  top or bottom that register 18 says. It does not scroll. Its table is 32 cells wide in H32, and 64
+  top or bottom that register 18 says, in steps of 8 lines on the screen. In the second interlaced
+  mode, that is 16 of the lines of both fields, as in ares. The base has 8 there. It does not scroll. Its table is 32 cells wide in H32, and 64
   in H40, where one bit of its address is ignored.
 - **Horizontal scroll** is for the whole picture, for each 8 lines or for each line. With the
   setting that is not allowed, the values of the first 8 lines repeat.
@@ -210,8 +211,9 @@ hack.
 
 A picture has 256 or 320 dots in each of 224 (V28) or 240 (V30) lines. A change between H32 and H40
 moves the events above at once. The picture's width changes at the start of V blank or of the frame.
-**Borders are not shown.** A picture is complete after its bottom border, or at line 232 with V30 on
-NTSC (below). If a game changes from V30 to V28 in lines 224 to 239, the VDP "forgets" the border.
+**Borders are not shown.** A picture is complete after its bottom border, or after its last line when
+that is later. That is line 240 with V30 on NTSC, where the base's is complete at line 232. It is complete once in
+each frame, also when a game changes between V28 and V30. If a game changes from V30 to V28 in lines 224 to 239, the VDP "forgets" the border.
 The H interrupt and the work on sprites go on then, but what it draws there is not shown.
 
 Register 12 has two interlaced modes. Both make a picture that is twice as high, from fields with
@@ -237,8 +239,6 @@ write does not draw the rest of the line again. A demo uses this a lot.
   starts to count, and sprites after the display was off.
 - **The interlace mode** should be kept at the start of V blank. The setting that is not allowed is
   not interlaced here, and what it should do is not known.
-- **V30 on NTSC.** A frame ends at line 232 there, so a front end gets the last 8 rows of a picture
-  one frame late.
 
 [Status](../status.md) says what was compared with the base and how. **What VRAM holds was not
 compared.**

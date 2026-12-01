@@ -359,9 +359,10 @@ impl Cartridge {
         if file.len() > MAX_LEN {
             return Err(LoadError::TooLong);
         }
-        // Some cartridges' numbers are not their own, so the whole file says which one it is
-        let checksum = crc32(file);
-        let mut rom_bytes = ensure_rom_in_expected_format(file.to_vec());
+        // Some cartridges' numbers are not their own, so all of its data says which one it is,
+        // however its file has that
+        let (rom, checksum) = data_and_checksum(file);
+        let mut rom_bytes = repeat_to_smallest(rom);
         let region = region(&rom_bytes).unwrap_or(Region::Americas);
         let needs_32x = needs_32x(&rom_bytes);
         let external_memory = ExternalMemory::from_rom(&rom_bytes, checksum, save);
@@ -555,8 +556,14 @@ fn plain_order(rom: Vec<u8>) -> Vec<u8> {
     ensure_big_endian(deinterleave_rom(remove_copier_header(rom)))
 }
 
-fn ensure_rom_in_expected_format(rom: Vec<u8>) -> Vec<u8> {
-    let mut rom = plain_order(rom);
+/// A file's data, and the checksum of that. It is the same for each way that a file can have it.
+fn data_and_checksum(file: &[u8]) -> (Vec<u8>, u32) {
+    let data = plain_order(file.to_vec());
+    let checksum = crc32(&data);
+    (data, checksum)
+}
+
+fn repeat_to_smallest(mut rom: Vec<u8>) -> Vec<u8> {
     // A cartridge smaller than this repeats, as its upper address lines are not connected
     const MIN_ROM_LEN: usize = 1024;
     while rom.len() < MIN_ROM_LEN {

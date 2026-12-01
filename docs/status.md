@@ -73,6 +73,10 @@ Where the 32X is not as in the base, or not done:
 - **Which cartridges are for a 32X** is read from the cartridge. In a set of 365
   files, 4 are not found. They are prototypes and betas: two of ClayFighter 2, and two of Star
   Wars Arcade whose bytes are in another order. None of 4,199 Mega Drive files is taken for one.
+- **Turning off a transfer through the FIFO** makes both sides start again. In the base, one that was
+  stopped in the middle of a half puts the next one out of step. ares empties all of its queue. It was
+  not tested on a console. In 13 runs of 9 releases, no transfer was stopped like that. Only the state
+  of Knuckles' Chaotix changed, which has these places in it.
 - **PWM sound** is the mean of what the chip puts out over the time of each of the mixer's samples.
   The base filters and resamples it. Its volume is the base's number, and how loud it is was
   not measured. Nobody has listened to it.
@@ -195,6 +199,8 @@ Where the Mega CD's hardware is not as in the base, or not done:
   not known, and neither is whether it has only four bits of each digit.
 - **Other commands that stop the base do not stop mdemu:** where track 0 starts, and places
   after 80 minutes. They were read in its code.
+- **The last sector of music before data is heard,** as in ares. In the base, it is silent. It was not
+  compared with a console. The bit that says that music plays is as in the base.
 - **The music's volume** is the whole value that is written to its register, as in the base. Whether
   that is right was not looked into.
 - **After the last track,** the drive goes on for two seconds, as in the base. That was not
@@ -220,6 +226,16 @@ Where the Mega Drive is not as in the base, or not done:
   loud (within 0.1 %), and stays in time in all but one piece. Each game has 70 to
   89 pieces of half a second, whose median correlation with the base is from 0.967 to 0.996,
   and the lowest is 0.79. What makes the lower ones was not looked into.
+- **V30 on NTSC:** a picture is complete after its 240 lines. In the base, that is at line 232, so the
+  last 8 rows are from the frame before. In 88 runs of 67 games, only The Amazing Spider-Man: Web of Fire
+  (32X) uses this, in 56 frames when it starts. Its picture is the same in each of them.
+  Its memory and sound at the end of these frames are not, as they end later.
+- **The window in the second interlaced mode** has the same height on the screen as in the others, as
+  in ares. In the base, it has half of that. It was not tested on a console, and not in a game.
+- **Memory that only a checksum says is there** is found in each format of a file. The base takes
+  the checksum of the file as it is, and only finds it in a plain one.
+- **An instruction that the SVP's documentation does not have** does nothing. It stops the base. What
+  the chip does is not known.
 - **The YM2612** answers at each of its addresses as a YM3438 does, as in the base.
 - **The wait for the YM2612:** the base brings it up to date after each instruction, and
   mdemu once a line and at each access. The results above are with that.

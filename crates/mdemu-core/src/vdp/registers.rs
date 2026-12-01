@@ -324,8 +324,7 @@ impl Display for WindowVerticalMode {
 }
 
 impl WindowVerticalMode {
-    pub fn in_window(self, scanline: u16, window_y: u16) -> bool {
-        let cell = scanline / 8;
+    pub fn in_window(self, cell: u16, window_y: u16) -> bool {
         match self {
             Self::TopToCenter => cell < window_y,
             Self::CenterToBottom => cell >= window_y,
@@ -669,8 +668,12 @@ impl Registers {
         }
     }
 
-    pub fn is_line_in_v_window(&self, scanline: u16) -> bool {
-        self.window_vertical_mode.in_window(scanline, self.window_y_position)
+    /// `raster_line` is one of the lines of both fields in the second interlaced mode, where cells
+    /// have 16 of them. So the window ends at the same place on the screen in all modes, as in
+    /// ares. The base always has 8 lines for each, and so half of the height there.
+    pub fn is_line_in_v_window(&self, raster_line: u16) -> bool {
+        let cell = raster_line >> self.interlacing_mode.cell_height_shift();
+        self.window_vertical_mode.in_window(cell, self.window_y_position)
     }
 
     pub fn window_h_range(&self, active_display_pixels: u16) -> (u16, u16) {

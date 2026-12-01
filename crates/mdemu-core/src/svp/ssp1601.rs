@@ -46,14 +46,15 @@ enum Condition {
 }
 
 impl Condition {
-    fn from_opcode(opcode: u16) -> Self {
+    /// What a condition that the documents do not have does is not known. It is never true here.
+    fn from_opcode(opcode: u16) -> Option<Self> {
         match opcode & 0x01F0 {
-            0x0000 => Self::True,
-            0x0050 => Self::NotZero,
-            0x0150 => Self::Zero,
-            0x0070 => Self::NotNegative,
-            0x0170 => Self::Negative,
-            _ => panic!("Invalid SVP opcode (invalid condition): {opcode:04X}"),
+            0x0000 => Some(Self::True),
+            0x0050 => Some(Self::NotZero),
+            0x0150 => Some(Self::Zero),
+            0x0070 => Some(Self::NotNegative),
+            0x0170 => Some(Self::Negative),
+            _ => None,
         }
     }
 
@@ -331,11 +332,10 @@ fn execute_load(svp: &mut Svp, rom: &[u16], source: AddressingMode, dest: Addres
 }
 
 fn execute_alu(svp: &mut Svp, rom: &[u16], opcode: u16) {
-    let Some(op) = AluOp::from_opcode(opcode) else {
-        panic!("Invalid SSP1601 opcode: {opcode:04X}");
-    };
-
-    let source = parse_alu_addressing_mode(opcode);
+    // What an instruction does that the documents do not have is not known. A damaged savestate can
+    // have one, and must not stop the emulator, so it does nothing
+    let Some(op) = AluOp::from_opcode(opcode) else { return };
+    let Some(source) = parse_alu_addressing_mode(opcode) else { return };
 
     // ALU operations are 32-bit, but most sources are 16-bit.
     // If A or P is the source, use all 32 bits; otherwise shift the 16-bit value into the high
@@ -368,7 +368,7 @@ fn update_flags(svp: &mut Svp, accumulator: u32) {
 
 fn execute_mod(svp: &mut Svp, opcode: u16) {
     let condition = Condition::from_opcode(opcode);
-    if !condition.check(svp.registers.status) {
+    if !condition.is_some_and(|condition| condition.check(svp.registers.status)) {
         return;
     }
 
@@ -396,7 +396,8 @@ fn execute_mod(svp: &mut Svp, opcode: u16) {
                 svp.registers.accumulator = (!svp.registers.accumulator).wrapping_add(1);
             }
         }
-        _ => panic!("Invalid SVP opcode: {opcode:04X}"),
+        // Not known, as in `execute_alu`
+        _ => {}
     }
 
     update_flags(svp, svp.registers.accumulator);
@@ -406,7 +407,7 @@ fn execute_call(svp: &mut Svp, rom: &[u16], opcode: u16) {
     let address = fetch_operand(svp, rom);
     let condition = Condition::from_opcode(opcode);
 
-    if condition.check(svp.registers.status) {
+    if condition.is_some_and(|condition| condition.check(svp.registers.status)) {
         svp.registers.stack.push(svp.registers.pc);
         svp.registers.pc = address;
     }
@@ -416,7 +417,7 @@ fn execute_bra(svp: &mut Svp, rom: &[u16], opcode: u16) {
     let address = fetch_operand(svp, rom);
     let condition = Condition::from_opcode(opcode);
 
-    if condition.check(svp.registers.status) {
+    if condition.is_some_and(|condition| condition.check(svp.registers.status)) {
         svp.registers.pc = address;
     }
 }
@@ -564,8 +565,8 @@ fn ld_d_a_indirect(svp: &mut Svp, rom: &[u16], opcode: u16) {
     execute_load(svp, rom, source, dest);
 }
 
-fn parse_alu_addressing_mode(opcode: u16) -> AddressingMode {
-    match opcode & 0x1F00 {
+fn parse_alu_addressing_mode(opcode: u16) -> Option<AddressingMode> {
+    let mode = match opcode & 0x1F00 {
         0x0000 => {
             // OP A, s
             AddressingMode::GeneralRegister(opcode & 0xF)
@@ -605,8 +606,9 @@ fn parse_alu_addressing_mode(opcode: u16) -> AddressingMode {
             let immediate_value = opcode as u8;
             AddressingMode::ShortImmediate(immediate_value)
         }
-        _ => panic!("Invalid SVP opcode: {opcode:04X}"),
-    }
+        _ => return None,
+    };
+    Some(mode)
 }
 
 fn read_addressing_mode(svp: &mut Svp, rom: &[u16], source: AddressingMode) -> u16 {

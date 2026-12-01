@@ -4,7 +4,7 @@ use crate::ym2612::{lfo, phase::PhaseGenerator};
 use md_bits::GetBit;
 use std::cmp;
 
-// Envelope updates every third cycle at 53627 Hz
+// Envelope updates every third cycle at 53267 Hz
 const ENVELOPE_DIVIDER: u8 = 3;
 
 // The envelope cycle counter has 12 bits

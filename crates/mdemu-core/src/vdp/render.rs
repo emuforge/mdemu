@@ -1263,7 +1263,7 @@ mod tests {
             registers.write_internal_register(3, random.next() as u8);
             registers.write_internal_register(4, random.next() as u8);
             registers.window_x_position = 2 * random.below(32) as u16;
-            registers.window_y_position = 8 * random.below(32) as u16;
+            registers.window_y_position = random.below(32) as u16;
             let end = registers.horizontal_display_size.active_display_pixels();
             vdp.latched_h_scroll = (random.below(1024) as u16, random.below(1024) as u16);
             vdp.latched_full_screen_v_scroll =

@@ -69,8 +69,8 @@ opened. It keeps no data, but a copy of the unpacker's state every 2 MiB. To rea
 goes on from the copy before it, or from where it is if that is nearer. This first pass also
 compares the size and the CRC-32 with the ZIP's directory, and a file that differs is not opened.
 
-**A file that the ZIP only stores is read in place, and has no such check.** Nor do a cue sheet's
-files outside a ZIP. Cue sheets in a ZIP can have up to 1 MiB, and their files are found beside
+**A file that the ZIP only stores is read in place.** It is read through once and checked in the
+same way when the disc is opened. A cue sheet's files outside a ZIP have no such check. Cue sheets in a ZIP can have up to 1 MiB, and their files are found beside
 them, also with other capital letters. Passwords and other ways to pack are refused.
 
 ### Why the core opens no files
@@ -273,8 +273,10 @@ sector, it sends the drive back, which is another seek.
 
 A raw sector of music is as long as a tick: 588 samples, left and right, of 16 bits. The drive reads
 one at each tick, and **plays it over the next one.** There is sound when the sector that it read is
-music and it plays a music track. Otherwise, it is silent, such as while it seeks or scans. Bit 8 of
-`$FF8036` is 0 while it plays music, and 1 if not.
+music and it still plays. So all of a track's last sector is heard, also before data, as in ares. In
+the base, the last one before data is silent. Otherwise, it is silent, such as while it
+seeks or scans. Bit 8 of `$FF8036` is 0 when the sector that it read is music and the next one is
+too, and 1 if not.
 
 **Volume** goes from 0 to `$400`, in `$FF8034`. Higher values count as `$400`. It is 0 at power-on.
 It does not jump there: it moves by one with each sample, so from silence to full takes 23

@@ -485,6 +485,7 @@ impl CdDrive {
         self.status
     }
 
+    /// Whether games see that it plays music: it did read music, and the next sector is music too.
     pub fn playing_audio(&self) -> bool {
         self.loaded_audio_sector && self.reading(true, false)
     }
@@ -520,7 +521,9 @@ impl CdDrive {
     }
 
     fn sample_audio(&mut self) -> [f64; 2] {
-        if !self.playing_audio() {
+        // What it read is played while it goes on to the next sector, which can be data. ares plays
+        // all of a track's last sector too. The base does not
+        if !self.loaded_audio_sector || !matches!(self.state, State::Playing(_)) {
             self.audio_sample_idx = 0;
             return [0.0; 2];
         }
@@ -681,4 +684,54 @@ fn seek_clocks(time: u32, to: u32) -> u8 {
 fn seek_time(time: u32, to: u32, clocks: u8) -> u32 {
     let left = (u32::from(clocks) * SEEK_SECTORS + SEEK_CLOCKS / 2) / SEEK_CLOCKS;
     if time < to { to.saturating_sub(left) } else { cmp::min(to + left, MAX_TIME) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mega_cd::disc::{Disc, DiscTrack};
+
+    /// Data and music in turn. All bytes of a sector are the same, and none is 0.
+    struct Mixed;
+
+    impl Disc for Mixed {
+        fn tracks(&self) -> Vec<DiscTrack> {
+            let track =
+                |number, audio, start, end| DiscTrack { number, audio, pause: start, start, end };
+            vec![
+                track(1, false, 0, 300),
+                track(2, true, 300, 600),
+                track(3, false, 600, 900),
+                track(4, true, 900, 1200),
+            ]
+        }
+
+        fn read(&mut self, _: u32, bytes: &mut [u8; SECTOR]) -> bool {
+            bytes.fill(0x40);
+            true
+        }
+    }
+
+    #[test]
+    fn all_of_the_last_sector_of_music_is_played_before_data() {
+        let disc = || Inserted::new(Box::new(Mixed)).unwrap();
+        let is_audio = |time| disc().track_at(time).map(|track| track.audio);
+        let last: Vec<u32> = (1..disc().end())
+            .filter(|&time| is_audio(time) == Some(true) && is_audio(time + 1) == Some(false))
+            .collect();
+        assert_eq!(last.len(), 1);
+        for last in last {
+            let mut drive = CdDrive::new(Some(disc()));
+            let mut rchip = Rchip::new();
+            (drive.fader_volume, drive.current_volume) = (MAX_FADER_VOLUME, MAX_FADER_VOLUME);
+            drive.state = State::Playing(last - 1);
+            // The last two sectors of music, and then what comes after them
+            for music in [true, true, false, false] {
+                drive.clock_75hz(&mut rchip);
+                for _ in 0..DIVIDER_75HZ {
+                    assert_eq!(drive.sample_audio() != [0.0; 2], music, "{last}");
+                }
+            }
+        }
+    }
 }

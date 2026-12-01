@@ -353,3 +353,23 @@ fn a_communication_port_can_be_looked_at_when_the_other_sh2_is_not_behind() {
         assert!(!bus.can_look::<{ OpSize::WORD }>(0x4012));
     }
 }
+
+#[test]
+fn a_transfer_that_was_stopped_in_the_middle_leaves_the_next_one_in_step() {
+    use crate::s32x::registers::DmaFifo;
+
+    for (pushed, popped) in (0..8).flat_map(|pushed| (0..=pushed / 4 * 4).map(move |n| (pushed, n)))
+    {
+        let mut fifo = DmaFifo::default();
+        (0..pushed).for_each(|n| fifo.push(0x1000 + n));
+        (0..popped).for_each(|n| assert_eq!(fifo.pop(), 0x1000 + n));
+        fifo.clear();
+        assert!(fifo.sh2_is_empty() && !fifo.is_full());
+        for n in 0..4 {
+            assert!(fifo.sh2_is_empty(), "{pushed} {popped}");
+            fifo.push(n);
+        }
+        assert!(!fifo.sh2_is_empty(), "{pushed} {popped}");
+        assert_eq!([0; 4].map(|_: u16| fifo.pop()), [0, 1, 2, 3]);
+    }
+}

@@ -156,8 +156,14 @@ impl DmaFifo {
         self.ready[self.m68k_block]
     }
 
+    /// The transfer was turned off. Both sides start again with the first word of the first half,
+    /// or a transfer that was stopped in the middle of a half would put the next one out of step: an
+    /// SH-2 could wait for a half that the 68000 does not fill. The base only empties the halves.
+    /// That all of it is emptied is as in ares, which has one queue.
     pub fn clear(&mut self) {
         self.ready.fill(false);
+        (self.m68k_block, self.m68k_idx) = (0, 0);
+        (self.sh2_block, self.sh2_idx) = (0, 0);
     }
 }
 
@@ -477,13 +483,13 @@ impl SystemRegisters {
     }
 
     // 68000: $A1510C
-    // SH-2: $410C
+    // SH-2: $400C
     fn read_dreq_destination_high(&self) -> u16 {
         (self.dma.destination_address >> 16) as u16
     }
 
     // 68000: $A1510E
-    // SH-2: $410E
+    // SH-2: $400E
     fn read_dreq_destination_low(&self) -> u16 {
         self.dma.destination_address as u16
     }

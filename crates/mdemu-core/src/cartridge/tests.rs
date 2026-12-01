@@ -51,6 +51,8 @@ fn the_formats_of_copiers_are_the_same_cartridge() {
     for other in [header(&plain), swapped, header(&interleaved), interleaved] {
         assert_eq!(load(&other).rom.0, load(&plain).rom.0);
         assert_eq!(cartridge_data(&other), plain);
+        // Memory that only the checksum says is there
+        assert_eq!(data_and_checksum(&other), (plain.clone(), crc32(&plain)));
     }
 }
 

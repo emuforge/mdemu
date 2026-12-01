@@ -166,3 +166,49 @@ fn a_state_has_all_of_the_time_that_passed() {
     other.catch_up(ROM);
     assert!(state(&mut svp) == state(&mut other));
 }
+
+/// This is also checked for overflow, as tests are built with those checks.
+#[test]
+fn no_instruction_and_no_state_that_is_taken_can_stop_the_core() {
+    let mut random = Random(0x5EED_1234_9ABC_DEF1);
+    let rom: Vec<u16> = (0..0x10000).map(|_| random.word()).collect();
+    for opcode in 0..=u16::MAX {
+        let mut svp = Svp::new();
+        svp.ram0.fill_with(|| random.word());
+        svp.ram1.fill_with(|| random.word());
+        (svp.registers.x, svp.registers.y) = (random.word(), random.word());
+        svp.registers.accumulator = u32::from(random.word()) << 16 | u32::from(random.word());
+        svp.registers.stack.pointer = random.below(STACK_LEN.into()) as u8;
+        svp.registers.status.loop_size = random.below(8) as u8;
+        svp.registers.ram0_pointers = [0; 3].map(|_: u8| random.word() as u8);
+        svp.registers.ram1_pointers = [0; 3].map(|_: u8| random.word() as u8);
+        svp.iram[..2].copy_from_slice(&[opcode, random.word()]);
+        svp.registers.pc = 0;
+        ssp1601::execute_instruction(&mut svp, &rom);
+    }
+
+    let mut io = StateIo::save();
+    Svp::new().state(&mut io);
+    let good = io.into_bytes();
+    let mut taken = 0;
+    for _ in 0..300 {
+        // Its registers come first, and then mostly its memory
+        let mut state: Vec<u8> = good.iter().map(|_| random.word() as u8).collect();
+        let kept = [0, 40, good.len().min(200)][random.below(3) as usize];
+        state[..kept].copy_from_slice(&good[..kept]);
+        let mut io = StateIo::load(state);
+        let mut svp = Svp::new();
+        svp.state(&mut io);
+        if io.failed().is_some() || !svp.is_sane() {
+            continue;
+        }
+        taken += 1;
+        svp.halted = false;
+        for _ in 0..20 {
+            svp.tick(&rom, 700);
+            svp.m68k_read(0xA15000 + 2 * u32::from(random.below(4)), &rom);
+            svp.catch_up(&rom);
+        }
+    }
+    assert!(taken > 20, "{taken} states were taken");
+}

@@ -96,8 +96,8 @@ The memory and the program can have the same addresses. **Bit 0 of `$A130F1` say
 is seen there.** It is seen from the start if it begins past the end of the program, as some games
 never write to that register. An EEPROM and Triple Play's memory are seen from the start too.
 
-**The memory of five games is not in their headers.** They are known from a checksum (CRC-32) of the
-file: four get 8 KB, and one gets 32 KB, at odd addresses from `$200001` on.
+**The memory of five games is not in their headers.** They are known from a checksum (CRC-32) of
+their data, after a file's format was converted: four get 8 KB, and one gets 32 KB, at odd addresses from `$200001` on.
 
 What has a battery is kept, and so is an EEPROM. A save has only its bytes, and one with a different
 size is not used. Without a save, all of it starts as 0, but for one EEPROM (below). The app writes
@@ -129,8 +129,8 @@ if the cartridge has none of the memory above:
 
 1. **By serial number:** the eight characters at `$183` are looked up in a table of 18.
 2. **By a longer one:** one game (Micro Machines 2) is known from eleven characters there.
-3. **By checksum:** three games are known from the CRC-32 of their whole file, as some cartridges'
-   numbers are not their own.
+3. **By checksum:** three games are known from the CRC-32 of all of their data, as some cartridges'
+   numbers are not their own. It is the same for each format of a file.
 
 Each entry is one of these five ways to connect the lines, and a chip:
 
@@ -231,7 +231,7 @@ cannot change, so reads of that do not need it. The DSP's waits can be passed
 - **Two files as one cartridge,** and cartridges with ports for controllers (J-Carts).
 - **Other ways to change banks.** Only the kinds on this page are here.
 - **The exact speed of the SVP,** its step of 128 where the program sets its own number, and what
-  its game does not use. An instruction that it does not know stops the core.
+  its game does not use. An instruction that the documentation does not have does nothing.
 - **The reset button** does not reset what is in a cartridge.
 - **A save made in a game** was not tested in the app.
 
