@@ -144,6 +144,9 @@ main:
         cmp.b   #1, (%a0)
         bne     1b
         move.w  (%a0), 0x1800C
+        move.w  #0x8A, %d0              | Then a sector is there at once
+        jsr     0x5F22
+        scs     0x1801C
 1:      bsr     state                   | And is paused when both are there
         cmp.b   #5, (%a0)
         bne     1b

@@ -158,7 +158,7 @@ disc, the time in the track, and which track it is.
 
 | Byte | What it is |
 |---|---|
-| 0 | 0 is stopped, 1 plays, 5 is paused, and 8 looks for a place. `$20` is reading the contents |
+| 0 | 0 is stopped, 1 plays, 5 is paused, and 8 looks for a place. For data, it is 8 until the first sector waits. `$20` is reading the contents |
 | 1 | The same for data: 8 while the drive looks for it, and 1 while it reads. 5 after `$18`, and 0 for music |
 | 2 to 6 | 0. Not known |
 | 7 | The track, as a plain number, and only for music |

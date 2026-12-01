@@ -235,8 +235,15 @@ drive:
         subq.w  #1, contents_wait
         moveq   #0x20, %d0              | It reads the table of contents
 1:      tst.w   seeking
-        beq     5f
+        beq     4f
         subq.w  #1, seeking
+        moveq   #8, %d0
+4:      tst.w   sought                  | The drive can play before the sector that was asked for is there.
+        beq     5f                      | Starblade looks for it as soon as this says 1, and asks again
+        tst.w   reading
+        beq     5f
+        cmp.b   #1, %d0
+        bne     5f
         moveq   #8, %d0
 5:      tst.w   ended                   | After $02, games get 0 and not 5
         beq     8f
@@ -477,6 +484,7 @@ read_from:
         clr.w   waiting
         clr.w   fresh
         clr.w   first
+        move.w  #1, sought
         bsr     find
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d2/%a0
@@ -575,6 +583,7 @@ decoder:
         add.w   %d0, %a1
         move.l  block, (%a1)+
         move.w  %d3, (%a1)
+        clr.w   sought
         addq.w  #1, waiting
         addq.w  #1, fresh
         addq.l  #1, wanted
@@ -1533,6 +1542,7 @@ track_came:     .space  2               | Whether the drive was on it
 track_start:    .space  4
 ended:          .space  2               | Whether $02 was the last that the drive was asked for
 second_byte:    .space  2               | 1 when data was last asked for, 0 for music, and 5 for $18
+sought:         .space  2               | 1 until the first sector of a read waits
 seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last
 master:         .space  2

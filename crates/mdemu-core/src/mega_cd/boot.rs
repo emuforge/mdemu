@@ -100,6 +100,10 @@
 //!   level 5 has to come. That it is level 4 is our own.
 //! - The security code of Japanese discs writes to the sub CPU's memory at $528. Nothing of ours is
 //!   there, and what it is for is not known.
+//! - While data is read, the state is 8 until the first sector that was asked for waits, also when the drive plays
+//!   before that. Starblade calls $8A when it is 1. Without a sector, it asks for the same one again, and that
+//!   starts its search again, so its logo stopped for good. Saying 8 for 6, 8 or 16 of the drive's clocks at least, and not
+//!   3, also let it go on, and 4, 5, 12 and 32 did not. So it is no time that counts. What a real one says until then was not measured.
 //! - Each read turns level 5 on again, as SoulStar and Radical Rex have it off.
 //! - Games call $5F22 with a number in D0. These are known, and others do nothing and clear carry:
 //!

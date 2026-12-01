@@ -775,6 +775,8 @@ fn our_code_does_more_of_what_games_call() {
         // Data is looked for, without the times of before. It is read, and then the drive is paused
         assert_eq!([prg[0x18002 / 2], prg[0x1800C / 2], prg[0x1800E / 2]], [0x808, 0x101, 0x500]);
         assert_eq!([long(0x18004), long(0x18008), long(0x18014)], [0; 3]);
+        // A sector waits as soon as the state says that it reads
+        assert_eq!(prg[0x1801C / 2] >> 8, 0, "{region:?}");
         // Level 5 also came after the last sector, and $634 went on with ours each time
         // Without the one after the last sector, there are 16
         assert_eq!(prg[0x18010 / 2], 17);
