@@ -16,10 +16,10 @@ runs its own part of the game, so each has its own part of the BIOS:
 
 | Part | Source | Where it is | Size |
 |---|---|---|---|
-| The console's | `boot/main.s` | From address 0 of the console | About 3.3 KB |
+| The console's | `boot/main.s` | From address 0 of the console | About 3.9 KB, of at most 4 KB |
 | The sub CPU's | `boot/sub.s` | From address 0 of the sub CPU's memory, which the console copies it to | About 4.7 KB of code, from `$1000` on, after its vectors |
 
-Both are written in 68000 assembly. `tools/boot.sh` assembles them to `boot/boot.bin` (12,960 bytes, much of it
+Both are written in 68000 assembly. `tools/boot.sh` assembles them to `boot/boot.bin` (13,004 bytes, much of it
 empty), and the emulator has that file in it. Nothing is loaded from outside. It has no menu, and it does not check the security
 code or the region of a disc.
 

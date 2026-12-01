@@ -99,7 +99,8 @@ tools/bios.py try $TRACE discs.json "Name of a game" --read sub:4389C:5E80 --at 
 6. **Find out why a value works,** change the BIOS for all games, and [compare all discs](#pictures-of-many-games) without buttons, and some with them.
    The BIOS never recognises a game.
 
-The trace has places, addresses, and registers at BIOS calls. **It never has instructions, or what is in a game's memory, and no BIOS file is used.** Keep it like
+The trace has places, addresses, and registers at BIOS calls. **It has no instructions, reads nothing from a game's memory for the log, and needs no BIOS file.** **A register can still hold a part of a game's data,** such as when an interrupt calls the BIOS while it unpacks something. So do not publish logs,
+use a register's value only for what a call gets, and delete a log that has more. Keep it like
 that: [how the BIOS was made](mega-cd-bios.md) says what it rests on. Keep logs, lists and pictures outside of every repository.
 
 ## This documentation

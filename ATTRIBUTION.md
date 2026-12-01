@@ -64,6 +64,18 @@ first $800 bytes calls, and on what games read and write when they run:
 
 The console's ROMs were not used, and nor was a disassembly of them.
 
+## The Mega CD's boot code
+
+It is mdemu's own, and `docs/mega-cd-bios.md` says what each part rests on. Two of its calls unpack formats that
+Sega Retro's contributors have researched and described. The unpackers are our own code, from facts in the written
+descriptions, read on 2026-12-01. Nothing else of the pages was used, such as the code of a game that one of them shows:
+
+- ["Nemesis compression"](https://segaretro.org/Nemesis_compression), revision 1172198, by the contributors to Sega Retro,
+  under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), as its footer says. It says that the format is named
+  after Nemesis, who first wrote a program that unpacks it.
+- ["Enigma compression"](https://segaretro.org/Enigma_compression), revision 375031, by the contributors to Sega Retro. Its
+  license was not read, and none of its text or its example is here.
+
 ## Others
 
 - **forge,** emuforge's shared parts, for the app, its menu and savestates:

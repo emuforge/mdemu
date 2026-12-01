@@ -2,8 +2,10 @@
 //! which BIOS calls it makes (`docs/development.md`). No build that is published or timed has it.
 //!
 //! It has the places of instructions, the addresses that they read, and registers at BIOS calls. **It
-//! never has instructions, or what is in a game's memory.** A [`Value`] can give one place something else
-//! to read. That is only a test, and no fix.
+//! has no instructions, and reads nothing from a game's memory for the log.** A register can still hold
+//! some of a game's data, such as when an interrupt calls the BIOS while it unpacks something, so
+//! logs are not published. A [`Value`] can give one place something else to read. That is only a
+//! test, and no fix.
 //!
 //! Each thread has its own trace, so a thread runs one console while it traces. The core skips some
 //! waiting loops, so these are counted too few times.

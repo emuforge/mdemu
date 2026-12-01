@@ -8,8 +8,9 @@ which calls they make, and what happens with other values. docs/development.md h
 
 BUILD is `mdemu-dev` with `--features trace`. CASES is a list as forge's `builds.py cases` makes it:
 {"name": NAME, "args": [GAME, "--idle", "3600"]}. Games are only read. OUT has names of games in it, so
-keep it outside of every repository. **It has places, addresses and registers, and never
-instructions, or what is in a game's memory.** Keep it like this: our BIOS is worked out from outside
+keep it outside of every repository. **It has places, addresses and registers, and no
+instructions. Nothing is read from a game's memory for it, but a register can hold some of a game's
+data:** delete a log that has more than what a call gets, and publish none. Keep it like this: our BIOS is worked out from outside
 (docs/mega-cd-bios.md). No BIOS file is used, and none is looked for.
 
 `log` runs each game with `mdemu-dev trace`, and passes it TRACE-OPTIONS: --bios-reads,
