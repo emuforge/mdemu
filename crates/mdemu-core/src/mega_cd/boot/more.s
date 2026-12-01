@@ -5,6 +5,11 @@
         .org    0
 | ---- The console's, at $FF0000 ----
 console:
+        bra.w   first
+asked:  .word   0                       | tests.rs changes this, and then asks for calls
+first:  move.w  asked(%pc), %d0
+        bne     ask
+
         move.b  0xA1200E, 0xFF8000      | Its flag is not 0, and the sub CPU cannot write below $5400
         move.b  0xA12002, 0xFF8001
         move.b  0xA12003, 0xFF8002      | The sub CPU's program made word RAM one block before this
@@ -85,6 +90,24 @@ moved:  bra.s   .
         .word   0x5A5A
 moved_end:
         .word   0x6B6B
+
+        | tests.rs puts the place of a call and registers in word RAM. They come back after the call,
+        | and the place is 0 again. $AAAA is where the stack was not used. A6 has the place, and A7 is
+        | the last of those that come back
+ask:    move.w  #0x2700, %sr
+1:      tst.w   0x200000
+        beq     1b
+        lea     0xFF7000, %a0
+        move.w  #0x400 / 2 - 1, %d0
+2:      move.w  #0xAAAA, (%a0)+
+        dbra    %d0, 2b
+        move.l  %a0, %sp
+        movem.l 0x200010, %d0-%d7/%a0-%a5
+        move.w  0x200000, %a6
+        jsr     (%a6)
+        movem.l %d0-%d7/%a0-%a7, 0x200050
+        clr.w   0x200000
+        bra     1b
 
         | The sub CPU's, at $6000
         .org    0x600

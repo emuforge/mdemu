@@ -108,6 +108,10 @@
         bra.w   dma
         .elseif n == 0x2D4
         bra.w   dma_word_ram
+        .elseif n == 0x2F0
+        bra.w   unpack_tiles
+        .elseif n == 0x330
+        bra.w   unpack_map
         .else
         bra.w   nothing
         .endif
@@ -746,6 +750,244 @@ send_dma:
         move.w  #0, 0xA11100
 2:      addq.l  #2, %sp
         rts
+
+| Both of these unpack from A1 to A2. The formats are from the descriptions on two pages of segaretro.org:
+| "Nemesis compression" (revision 1172198) and "Enigma compression" (revision 375031). How this code
+| works is our own, and what is called our own or a guess here is not from there. "Seen" is what Dark
+| Wizard's pictures show: each other way that was tried has wrong ones. boot.rs says why the calls are
+| taken for these formats. That they keep all registers is our own, so where A1 would end does not
+| matter. A1 and A2 have to be even, which is a guess.
+
+| The next bit of A1, in X and C. D7 has the rest of a byte, and D6 how many bits that is. The first
+| one is the byte's highest, which the first page does not say, and both calls have right pictures with it
+next_bit:
+        subq.w  #1, %d6
+        bpl     1f
+        move.b  (%a1)+, %d7
+        moveq   #8 - 1, %d6
+1:      add.b   %d7, %d7
+        rts
+
+| The next D0 bits, in D1. Of more than 16, the last 16 count. It changes D0
+next_bits:
+        moveq   #0, %d1
+        bra     2f
+1:      bsr     next_bit
+        addx.w  %d1, %d1
+2:      dbra    %d0, 1b
+        rts
+
+| A map of tiles ("Enigma"). D0 is the tile that is added to each word. At most 58 bytes
+| of the stack are used, and 4 more for where this goes back to
+unpack_map:
+        movem.l %d0-%d7/%a0-%a2, -(%sp)
+        move.w  %d0, %d2
+        move.l  %a1, %a0                | How many bits a value has, which flags come with it, and two words
+        move.w  2(%a0), %d3             | The incremental word. It goes on from one entry to the next, which
+        addq.l  #6, %a1                 | was seen
+        moveq   #0, %d6
+1:      move.l  %a2, %d0                | Data without an end stops after 64 KB, at the end of an entry. That
+        sub.l   4 * 10(%sp), %d0        | is our own: the VDP's largest plane has 8 KB
+        cmp.l   #0x10000, %d0
+        bcc     8f
+        moveq   #2, %d0                 | The kind: 0, 1, or 4 to 7
+        bsr     next_bits
+        cmp.w   #2, %d1
+        bcs     2f
+        bsr     next_bit
+        addx.w  %d1, %d1
+2:      move.w  %d1, %d5
+        moveq   #4, %d0                 | How many words, less one
+        bsr     next_bits
+        move.w  %d1, %d4
+
+        move.w  %d3, %d1                | From here on, D1 is the first word, and D5 what is added to it
+        tst.w   %d5                     | after each one
+        bne     3f
+        add.w   %d4, %d3                | 0: the incremental word, which is then the one after the last
+        addq.w  #1, %d3
+        moveq   #1, %d5
+        bra     5f
+3:      subq.w  #1, %d5
+        bne     4f
+        move.w  4(%a0), %d1             | 1: the literal word, and 0 is added
+        bra     5f
+4:      subq.w  #3, %d5
+        cmp.w   #3, %d5
+        beq     6f
+        bsr     inline_tile             | 4 and 5: 0 or 1 is added to a value
+        cmp.w   #2, %d5
+        bne     5f
+        moveq   #-1, %d5                | 6: 1 is taken away
+5:      move.w  %d1, %d0
+        add.w   %d2, %d0
+        move.w  %d0, (%a2)+
+        add.w   %d5, %d1
+        dbra    %d4, 5b
+        bra     1b
+
+6:      cmp.w   #15, %d4                | 7: values that are each written once, or the end
+        beq     8f
+7:      bsr     inline_tile
+        add.w   %d2, %d1
+        move.w  %d1, (%a2)+
+        dbra    %d4, 7b
+        bra     1b
+8:      movem.l (%sp)+, %d0-%d7/%a0-%a2
+        rts
+
+| An inline value for unpack_map, in D1: a bit for each flag that A0's second byte has, and then
+| as many bits as its first one says. Those of a value with more than 11 bits are put together with
+| the flags by OR, which is a guess. It changes D0
+inline_tile:
+        moveq   #0, %d1
+        moveq   #5 - 1, %d0             | Priority, two bits for the colours, and both flips
+1:      add.w   %d1, %d1
+        btst    %d0, 1(%a0)
+        beq     2f
+        bsr     next_bit
+        bcc     2f
+        addq.w  #1, %d1
+2:      dbra    %d0, 1b
+        moveq   #11, %d0                | To their places, above the tile's number
+        lsl.w   %d0, %d1
+        move.w  %d1, -(%sp)
+        moveq   #0, %d0
+        move.b  (%a0), %d0
+        bsr     next_bits
+        or.w    (%sp)+, %d1
+        rts
+
+| Tiles ("Nemesis"). The codes go to a tree on the stack, which is our own, as it only needs memory
+| for the codes that there are. A node is two bytes, for a 0 and a 1 as the next bit:
+| - 0 to 127 ends a code: the dots less one in bits 4 to 6, and their colour below.
+| - -1 to -127 is the number of another node. Node -N is 2 * N bytes below A3, where node 0 is.
+| - -128 is nothing. Only 111111 gets there when the codes are right, and others are taken
+|   for it, which is our own.
+| There can be 128 nodes, which is our own. When no code is left over, there are as many as codes
+| without 111111, so that is enough for one for each colour and number of dots. With N nodes, at most
+| 2 * N + 64 bytes of the stack are used, so up to 320, and 4 more for where this goes back to.
+| With more nodes, a code of 0 or more than 8 bits, or a list of codes without an end, nothing is
+| written, which is our own too
+unpack_tiles:
+        movem.l %d0-%d7/%a0-%a5, -(%sp)
+        move.l  %a1, %a0                | Its highest bit is the XOR mode
+        moveq   #0, %d0
+        move.w  (%a1)+, %d0
+        and.w   #0x7FFF, %d0            | How many tiles, of 32 bytes
+        lsl.l   #5, %d0
+        lea     (%a2, %d0.l), %a4       | Where the last one ends
+        move.w  #0x80FF, -(%sp)         | Nodes 0 to -5, for 111111: a 1 goes to the next one
+        move.l  %sp, %a3
+        move.l  #0x80FD80FE, -(%sp)
+        move.l  #0x80FB80FC, -(%sp)
+        move.w  #0x8080, -(%sp)
+        moveq   #-5, %d4                | The last node
+        moveq   #0, %d6
+        move.w  #0x200 - 1, %d7         | How many colours and codes there can be, which is our own
+        move.b  (%a1)+, %d0             | That $FF here says that there are no codes is our own
+        bra     2f
+
+1:      move.b  (%a1)+, %d0             | A colour, or a code's dots and how many bits it has
+        bpl     3f
+2:      cmp.b   #0xFF, %d0
+        beq     9f
+        moveq   #0xF, %d5
+        and.b   %d0, %d5
+        dbra    %d7, 1b
+        bra     8f
+3:      moveq   #8, %d3
+        moveq   #0xF, %d2
+        and.w   %d0, %d2
+        beq     8f
+        sub.w   %d2, %d3
+        bcs     8f
+        and.b   #0x70, %d0
+        or.b    %d5, %d0
+        move.b  (%a1)+, %d1             | The code. Its first bit comes to the top, so the bits above it
+        lsl.b   %d3, %d1                | do not count, which is a guess
+        moveq   #0, %d3                 | From node 0 on, to where its last bit is
+4:      add.b   %d1, %d1
+        addx.w  %d6, %d3                | D6 is 0
+        subq.w  #1, %d2
+        beq     6f
+        lea     (%a3, %d3.w), %a5
+        move.b  (%a5), %d3
+        bpl     5f                      | A code that is the start of this one goes, which is our own
+        cmp.b   #-128, %d3
+        bne     7f
+5:      subq.b  #1, %d4                 | A new node
+        cmp.b   #-128, %d4
+        beq     8f
+        move.w  #0x8080, -(%sp)
+        move.b  %d4, (%a5)
+        move.b  %d4, %d3
+7:      ext.w   %d3
+        add.w   %d3, %d3
+        bra     4b
+6:      move.b  %d0, (%a3, %d3.w)
+        dbra    %d7, 1b
+8:      lea     2(%a3), %sp
+        movem.l (%sp)+, %d0-%d7/%a0-%a5
+        rts
+
+| The data. A run gives its colour to all of its row that is still to come, and the next one changes
+| that from its own start on. D3 is the row, D2 how many of its bits are still to come, and D4 marks
+| them. D0 is how many bits a run has, and D1 its colour in each nibble. A5 is the row before in XOR
+| mode: as it was written, and 0 before the first one, which were seen. Otherwise it is 0
+9:      cmp.l   %a4, %a2
+        beq     8b
+        sub.l   %a5, %a5
+        moveq   #0, %d0
+10:     moveq   #32, %d2
+        moveq   #-1, %d4
+        tst.w   %d0                     | What is left of a run goes on in the next row, which was seen
+        bne.s   14f
+11:     moveq   #0, %d0                 | From node 0 on, until it is no node
+        moveq   #0, %d1
+12:     subq.w  #1, %d6                 | As next_bit does, which would be slower
+        bpl.s   1f
+        move.b  (%a1)+, %d7
+        moveq   #8 - 1, %d6
+1:      add.b   %d7, %d7
+        addx.w  %d1, %d0
+        move.b  (%a3, %d0.w), %d0
+        bpl.s   13f             | A short branch is faster when it is not taken
+        ext.w   %d0
+        add.w   %d0, %d0
+        cmp.w   #-2 * 128, %d0
+        bne.s   12b
+        moveq   #7, %d0                 | 111111: the dots less one and the colour, as in a node
+        bsr     next_bits
+        move.w  %d1, %d0
+13:     moveq   #0xF, %d1
+        and.w   %d0, %d1
+        mulu    #0x1111, %d1
+        move.w  %d1, %d5
+        swap    %d1
+        move.w  %d5, %d1
+        and.w   #0x70, %d0
+        lsr.w   #2, %d0
+        addq.w  #4, %d0
+14:     move.l  %d3, %d5
+        eor.l   %d1, %d5
+        and.l   %d4, %d5
+        eor.l   %d5, %d3
+        sub.w   %d0, %d2
+        ble.s   15f
+        lsr.l   %d0, %d4
+        bra.s   11b
+15:     move.w  %d2, %d0                | The row is done, and this much of the run is left
+        neg.w   %d0
+        move.l  %a5, %d4
+        eor.l   %d4, %d3
+        move.l  %d3, (%a2)+
+        tst.w   (%a0)
+        bpl.s   16f
+        move.l  %d3, %a5
+16:     cmp.l   %a4, %a2
+        bne     10b
+        bra     8b
 
 | The sub CPU gets level 2
 tell_sub:

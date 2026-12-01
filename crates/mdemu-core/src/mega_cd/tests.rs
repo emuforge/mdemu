@@ -8,6 +8,8 @@ use crate::video::TimingMode;
 use crate::{LoadError, MegaDrive, Pad, Region, Settings};
 use forge_state::{StateIo, Stateful};
 
+mod unpack;
+
 /// A disc of data and then sound. Each byte of a sector says which sector it is, after the header
 /// that data has.
 struct Made(Vec<DiscTrack>);

@@ -1,0 +1,412 @@
+//! Tests of the BIOS's calls that unpack tiles ($2F0) and maps of them ($330). What they unpack is
+//! made here, and so is what has to come out.
+
+use super::{MORE, Programs};
+use crate::{MegaDrive, Pad, Settings};
+
+const TILES: u16 = 0x2F0;
+const MAP: u16 = 0x330;
+
+/// What is in memory where nothing was written.
+const UNUSED: u16 = 0x5A5A;
+
+/// A console whose program makes the calls that a test asks for (`boot/more.s`).
+struct Console(MegaDrive);
+
+/// What a call wrote, and how many bytes of the stack it used, without where it goes back to.
+struct Unpacked {
+    words: Vec<u16>,
+    stack: usize,
+}
+
+impl Console {
+    // All of these are in word RAM: what is asked for, the packed data, and where it is unpacked to
+    const ASKED: u32 = 0x20_0000;
+    const FROM: u32 = 0x20_1000;
+    const TO: u32 = 0x22_0000;
+    /// How much of it is looked at, which is more than any call here writes.
+    const LEN: u32 = 0x1_1000;
+
+    fn new() -> Self {
+        let mut program = MORE.to_vec();
+        // BRA.W over the word that this changes
+        assert_eq!(program[..6], [0x60, 0, 0, 4, 0, 0]);
+        program[5] = 1;
+        let disc = Box::new(Programs(program.leak(), 3));
+        let mut console = MegaDrive::load_disc(disc, None, &Settings::default()).unwrap();
+        for _ in 0..300 {
+            console.run_frame([Pad::default(); 2]);
+        }
+        Self(console)
+    }
+
+    fn write(&mut self, from: u32, words: impl IntoIterator<Item = u16>) {
+        let cd = self.0.bus_for_tests().mega_cd.as_mut().unwrap();
+        for (at, word) in (from..).step_by(2).zip(words) {
+            cd.bus.word_ram.main_cpu_write_word(at, word);
+        }
+    }
+
+    fn read(&mut self, address: u32) -> u16 {
+        let cd = self.0.bus_for_tests().mega_cd.as_mut().unwrap();
+        cd.bus.word_ram.main_cpu_read_word(address)
+    }
+
+    /// Calls this place. All registers have to stay, and nothing may be written before A2. After
+    /// the data, there are only zeros.
+    fn unpack(&mut self, place: u16, d0: u16, data: &[u8]) -> Unpacked {
+        let words = |long: u32| [(long >> 16) as u16, long as u16];
+        self.write(Self::FROM, [0; 0x5000]);
+        let pair = |bytes: &[u8]| u16::from_be_bytes([bytes[0], *bytes.get(1).unwrap_or(&0)]);
+        self.write(Self::FROM, data.chunks(2).map(pair));
+        self.write(Self::TO - 0x100, vec![UNUSED; (0x100 + Self::LEN as usize) / 2]);
+        let mut registers: [u32; 16] =
+            std::array::from_fn(|n| 0x8192_A3B4 + 0x0101_0101 * n as u32);
+        registers[0] = 0x8192_0000 | u32::from(d0);
+        registers[8 + 1] = Self::FROM;
+        registers[8 + 2] = Self::TO;
+        self.write(Self::ASKED + 0x10, registers[..14].iter().copied().flat_map(words));
+        self.write(Self::ASKED, [place]);
+        for _ in 0..1000 {
+            self.0.run_frame([Pad::default(); 2]);
+            if self.read(Self::ASKED) == 0 {
+                break;
+            }
+        }
+        assert_eq!(self.read(Self::ASKED), 0, "${place:X} did not come back");
+
+        registers[8 + 6] = u32::from(place);
+        registers[8 + 7] = 0xFF_7400;
+        for (n, register) in registers.into_iter().enumerate() {
+            let at = Self::ASKED + 0x50 + 4 * n as u32;
+            assert_eq!([self.read(at), self.read(at + 2)], words(register), "register {n}");
+        }
+        assert!((1..=0x80).all(|n| self.read(Self::TO - 2 * n) == UNUSED));
+        let all = (0..Self::LEN).step_by(2);
+        let mut words: Vec<u16> = all.map(|at| self.read(Self::TO + at)).collect();
+        let used = words.iter().rposition(|&word| word != UNUSED).map_or(0, |last| last + 1);
+        words.truncate(used);
+        let stack = &self.0.ram()[0x7000 / 2..0x7400 / 2];
+        let unused = stack.iter().take_while(|&&word| word == 0xAAAA).count();
+        assert!(unused > 0);
+        Unpacked { words, stack: 0x400 - 2 * unused - 4 }
+    }
+}
+
+/// Bits, from the highest one of each byte on.
+#[derive(Default)]
+struct Bits(Vec<bool>);
+
+impl Bits {
+    fn put(&mut self, value: usize, count: usize) {
+        self.0.extend((0..count).rev().map(|bit| value >> bit & 1 != 0));
+    }
+
+    fn bytes(&self) -> Vec<u8> {
+        let byte =
+            |bits: &[bool]| bits.iter().rev().fold(0, |byte, &bit| byte >> 1 | u8::from(bit) << 7);
+        self.0.chunks(8).map(byte).collect()
+    }
+}
+
+/// An entry of a packed map. The numbers without a name are how many words it has.
+enum Entry {
+    Incremental(usize),
+    Literal(usize),
+    /// What is added after each word, and the first one.
+    Inline(usize, i16, u16),
+    Each(Vec<u16>),
+}
+
+/// Packs a map. `head` is as in its first bytes. Also what comes out, without a starting tile.
+fn pack_map(head: (usize, usize, u16, u16), entries: &[Entry]) -> (Vec<u8>, Vec<u16>) {
+    let (width, mask, mut next, literal) = head;
+    let (mut bits, mut words) = (Bits::default(), vec![]);
+    let put_tile = |bits: &mut Bits, tile: u16| {
+        let tile = usize::from(tile);
+        for flag in [4, 3, 2, 1, 0] {
+            if mask & 1 << flag != 0 {
+                bits.put(tile >> (11 + flag), 1);
+            } else {
+                assert_eq!(tile & 0x800 << flag, 0);
+            }
+        }
+        bits.put(tile, width);
+    };
+    for entry in entries {
+        let kind = match entry {
+            Entry::Incremental(_) => (0b00, 2),
+            Entry::Literal(_) => (0b01, 2),
+            Entry::Inline(_, 0, _) => (0b100, 3),
+            Entry::Inline(_, 1, _) => (0b101, 3),
+            Entry::Inline(..) => (0b110, 3),
+            Entry::Each(_) => (0b111, 3),
+        };
+        bits.put(kind.0, kind.1);
+        match entry {
+            Entry::Incremental(count) => {
+                bits.put(count - 1, 4);
+                words.extend((0..*count as u16).map(|n| next + n));
+                next += *count as u16;
+            }
+            Entry::Literal(count) => {
+                bits.put(count - 1, 4);
+                words.extend(vec![literal; *count]);
+            }
+            Entry::Inline(count, step, tile) => {
+                bits.put(count - 1, 4);
+                put_tile(&mut bits, *tile);
+                words.extend((0..*count as i16).map(|n| tile.wrapping_add_signed(n * step)));
+            }
+            Entry::Each(tiles) => {
+                bits.put(tiles.len() - 1, 4);
+                tiles.iter().for_each(|&tile| put_tile(&mut bits, tile));
+                words.extend(tiles);
+            }
+        }
+    }
+    bits.put(0b111_1111, 7);
+    let mut data = vec![head.0 as u8, head.1 as u8];
+    data.extend([head.2.to_be_bytes(), head.3.to_be_bytes()].concat());
+    data.extend(bits.bytes());
+    // What is after the end does not count
+    data.extend([0x9C; 8]);
+    (data, words)
+}
+
+#[test]
+fn maps_have_each_kind_of_entry_each_flag_and_a_starting_tile() {
+    let mut console = Console::new();
+    // All flags that the mask has, and half of them
+    for (width, mask) in [(11, 0x1F), (9, 0x00), (3, 0x13), (10, 0x0C), (1, 0x01), (8, 0x12)] {
+        let number = |n: u16| n & ((1 << width) - 1);
+        let flags = (mask as u16) << 11;
+        let mut each: Vec<u16> = (0..5).map(|flag| number(0x2A5) | flags & 0x800 << flag).collect();
+        each.extend([number(0x55A) | flags, number(0x7FF), flags, 0]);
+        let fifteen = (0..15).map(|n| number(0x123 * n) | flags & n << 11);
+        let entries = [
+            Entry::Incremental(3),
+            Entry::Inline(1, 0, number(0x3C3) | flags & 0x5000),
+            Entry::Literal(16),
+            Entry::Inline(16, 1, number(0x111) | flags & 0xA800),
+            Entry::Incremental(16),
+            Entry::Each(each),
+            Entry::Inline(5, -1, number(0x305) | flags),
+            Entry::Inline(16, 0, number(0x6F6) | flags & 0x9000),
+            Entry::Literal(1),
+            // One less would be the end
+            Entry::Each(fifteen.collect()),
+            Entry::Incremental(1),
+            Entry::Each(vec![number(0x777) | flags]),
+            Entry::Inline(2, -1, 0),
+        ];
+        let (data, words) = pack_map((width, mask, 0x41FE, 0x9234), &entries);
+        for start in [0, 0x1000, 0xE5F7] {
+            let unpacked = console.unpack(MAP, start, &data);
+            let expected: Vec<u16> = words.iter().map(|word| word.wrapping_add(start)).collect();
+            assert!(unpacked.words == expected, "{width} {mask:X} {start:X}");
+            assert_eq!(unpacked.stack, 58);
+        }
+    }
+    // Nothing at all
+    assert!(console.unpack(MAP, 1, &pack_map((7, 0x1F, 1, 2), &[]).0).words.is_empty());
+}
+
+#[test]
+fn a_map_without_an_end_stops_after_64_kb() {
+    let mut console = Console::new();
+    // Zeros are the incremental word, once
+    let unpacked = console.unpack(MAP, 0x10, &[11, 0, 0x12, 0x34]);
+    let expected = (0..0x8000).map(|n: u16| n.wrapping_add(0x1244));
+    assert!(unpacked.words.iter().copied().eq(expected));
+}
+
+/// A code, how many bits it has, and how many dots of which colour it is for.
+type Code = (usize, usize, usize, u8);
+
+/// The first word and the codes of packed tiles.
+fn pack_codes(first: u16, codes: &[Code]) -> Vec<u8> {
+    let mut data = first.to_be_bytes().to_vec();
+    let mut colour = None;
+    for &(code, bits, dots, of) in codes {
+        if colour != Some(of) {
+            data.push(0x80 | of);
+            colour = Some(of);
+        }
+        data.extend([((dots - 1) << 4 | bits) as u8, code as u8]);
+    }
+    data.push(0xFF);
+    data
+}
+
+/// The dots of tiles as words.
+fn rows(dots: &[u8]) -> Vec<u16> {
+    dots.chunks(4).map(|of| of.iter().fold(0, |word, &dot| word << 4 | u16::from(dot))).collect()
+}
+
+/// Packs tiles with the longest runs that there are, also over the ends of rows. Those without a
+/// code are written out.
+fn pack_tiles(xor: bool, codes: &[Code], dots: &[u8]) -> Vec<u8> {
+    let difference = |n: usize| dots[n] ^ if xor && n >= 8 { dots[n - 8] } else { 0 };
+    let packed: Vec<u8> = (0..dots.len()).map(difference).collect();
+    let (mut bits, mut at) = (Bits::default(), 0);
+    while at < packed.len() {
+        let colour = packed[at];
+        let run = packed[at..].iter().take(8).take_while(|&&dot| dot == colour).count();
+        match codes.iter().find(|code| (code.2, code.3) == (run, colour)) {
+            Some(&(code, count, ..)) => bits.put(code, count),
+            None => bits.put(0b111111 << 7 | (run - 1) << 4 | usize::from(colour), 13),
+        }
+        at += run;
+    }
+    let mut data = pack_codes((dots.len() / 64) as u16 | u16::from(xor) << 15, codes);
+    data.extend(bits.bytes());
+    data.extend([0x9C; 8]);
+    data
+}
+
+/// Codes with 1 to 8 bits. No other one could be added.
+const CODES: [Code; 12] = [
+    (0b0, 1, 8, 0),
+    (0b100, 3, 1, 0),
+    (0b110, 3, 1, 5),
+    (0b1010, 4, 2, 5),
+    (0b1110, 4, 8, 5),
+    (0b10110, 5, 3, 10),
+    (0b11110, 5, 1, 10),
+    (0b101110, 6, 4, 15),
+    (0b111110, 6, 1, 15),
+    (0b1011110, 7, 7, 1),
+    (0b10111110, 8, 5, 8),
+    (0b10111111, 8, 6, 8),
+];
+
+/// Tiles whose dots are in runs of 1 to 20, so that there are some of each code, others, and some
+/// that go on in the next row and tile. The numbers look random and are always the same.
+fn some_tiles(count: usize) -> Vec<u8> {
+    let mut seed = 1_u32;
+    let mut next = |below: u32| {
+        seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+        (seed >> 16) % below
+    };
+    let mut dots = vec![];
+    while dots.len() < 64 * count {
+        let run = if next(8) == 0 { 1 + next(20) } else { 1 + next(8) };
+        let colour = if next(4) == 0 { next(16) } else { [0, 5, 10, 15, 1, 8][next(6) as usize] };
+        dots.extend(vec![colour as u8; run as usize]);
+    }
+    dots.truncate(64 * count);
+    dots
+}
+
+#[test]
+fn tiles_have_codes_of_all_lengths_others_written_out_and_rows_as_differences() {
+    let mut console = Console::new();
+    for xor in [false, true] {
+        for count in [1, 40] {
+            let dots = some_tiles(count);
+            // Each code is for something that is there
+            let data = pack_tiles(xor, &CODES, &dots);
+            let unpacked = console.unpack(TILES, 0x1234, &data);
+            assert!(unpacked.words == rows(&dots), "{xor} {count}");
+            // A node for each code, as none could be added
+            assert_eq!(unpacked.stack, 64 + 2 * CODES.len());
+
+            // No codes: everything is written out
+            let unpacked = console.unpack(TILES, 0, &pack_tiles(xor, &[], &dots));
+            assert!(unpacked.words == rows(&dots), "{xor} {count}");
+            assert_eq!(unpacked.stack, 64 + 2 * 6);
+        }
+    }
+    let runs = |code: &Code| {
+        let dots = some_tiles(40);
+        let run = |at: usize| dots[at..].iter().take_while(|&&dot| dot == code.3).count();
+        (1..dots.len()).any(|at| dots[at - 1] != code.3 && run(at) == code.2)
+    };
+    assert!(CODES.iter().all(runs));
+    // No tiles
+    assert!(console.unpack(TILES, 0, &pack_tiles(false, &CODES, &[])).words.is_empty());
+}
+
+#[test]
+fn runs_go_on_in_the_next_row_and_the_first_row_is_as_it_is() {
+    let mut console = Console::new();
+    // Runs of 5, 8, 8, 8, 8, 8, 8 and 8 dots, and the last one is longer than the tile
+    for (xor, rows) in [
+        (0, [0x1111_1222, 0x2222_2333, 0x3333_3444, 0x4444_4555]),
+        (0x8000, [0x1111_1222, 0x3333_3111, 0x0000_0555, 0x4444_4000]),
+    ] {
+        let mut bits = Bits::default();
+        for (dots, colour) in (1..=8).map(|colour| (if colour == 1 { 5 } else { 8 }, colour)) {
+            bits.put(0b111111 << 7 | (dots - 1) << 4 | colour, 13);
+        }
+        bits.put(0b111111 << 7 | 7 << 4 | 9, 13);
+        let data = [pack_codes(1 | xor, &[]), bits.bytes()].concat();
+        let unpacked = console.unpack(TILES, 0, &data).words;
+        assert_eq!(unpacked.len(), 16);
+        let first: Vec<u32> =
+            unpacked[..8].chunks(2).map(|of| u32::from(of[0]) << 16 | u32::from(of[1])).collect();
+        assert_eq!(first, rows);
+    }
+}
+
+/// One code for each colour and number of dots, with 8 bits and 7, when `first` is 4.
+fn many_codes(first: usize, count: usize) -> Vec<Code> {
+    let code = |n: usize| if n < first { (n, 8) } else { (first / 2 + n - first, 7) };
+    (0..count).map(|n| (code(n).0, code(n).1, 1 + n % 8, (n / 8 % 16) as u8)).collect()
+}
+
+#[test]
+fn there_is_room_for_a_code_for_each_run() {
+    let mut console = Console::new();
+    let codes = many_codes(4, 128);
+    assert_eq!(codes[127].0, 0b1111101);
+    let dots = some_tiles(10);
+    let unpacked = console.unpack(TILES, 0, &pack_tiles(false, &codes, &dots));
+    assert!(unpacked.words == rows(&dots));
+    // Nothing is written out, which would use 8 bytes more
+    assert_eq!(unpacked.stack, 64 + 2 * 128 - 8);
+}
+
+#[test]
+fn unused_bits_above_a_code_do_not_count() {
+    let mut console = Console::new();
+    let dots = some_tiles(4);
+    let mut data = pack_tiles(false, &CODES, &dots);
+    // The second byte of the first pair
+    assert_eq!(data[2..5], [0x80, 0x71, 0]);
+    data[4] = 0xFE;
+    assert!(console.unpack(TILES, 0, &data).words == rows(&dots));
+}
+
+#[test]
+fn bad_tiles_write_nothing_or_as_much_as_they_say_and_end() {
+    let mut console = Console::new();
+    let mut nothing = |codes: &[Code]| {
+        let data = [pack_codes(1, codes), vec![0; 40]].concat();
+        let unpacked = console.unpack(TILES, 0, &data);
+        assert!(unpacked.stack <= 64 + 2 * 128);
+        unpacked.words.is_empty()
+    };
+    // Codes without bits and with 9, too many nodes, and a list that does not end soon
+    assert!(nothing(&[(0, 0, 1, 1)]) && nothing(&[(0, 9, 1, 1)]));
+    assert!(nothing(&many_codes(252, 252)));
+    assert!(nothing(&[(0, 1, 1, 1); 600]));
+    assert!(!nothing(&[(0, 1, 1, 1); 500]));
+    let colours = |count| [vec![0, 1], vec![0x81; count], vec![0x01, 0, 0xFF]].concat();
+    assert_eq!(console.unpack(TILES, 0, &colours(600)).words, []);
+    assert_eq!(console.unpack(TILES, 0, &colours(500)).words, [0x1111; 16]);
+
+    // Codes that are the start of others, also of 111111, and that are there twice
+    let mut codes = CODES;
+    codes.reverse();
+    let wrong = [(0b10, 2, 1, 1), (0b1011111, 7, 2, 2), (0b1111, 4, 3, 3), (0b11111111, 8, 3, 3)];
+    for codes in [[&codes[..], &wrong].concat(), [&wrong, &codes[..], &codes].concat()] {
+        for byte in [0x00, 0x55, 0x9C, 0xB7, 0xFF] {
+            let data = [pack_codes(3, &codes), vec![byte; 600]].concat();
+            let unpacked = console.unpack(TILES, 0, &data);
+            assert!(unpacked.words.len() <= 3 * 16, "{byte:X}");
+            assert!(unpacked.stack <= 64 + 2 * 128);
+        }
+    }
+}
