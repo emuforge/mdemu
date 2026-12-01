@@ -246,7 +246,29 @@ their games. Bytes and words gave them the same results, so the size in bytes is
 Death Bringer's console read from address `$200` on, through nearly all addresses. That first looked like a copy
 that had gone wrong. But it had read `$1A4`, where a cartridge's header says where its ROM ends, and added up every
 word up to there. Ours had 0 there, so the sum went on for nearly all addresses. With a real end, the game
-starts. What it does with the sum is not known.
+starts. After the sum, it reads `$18E`, where a cartridge's header has its checksum. With our BIOS's real sum there, with 0 (which
+ours has) and with six other values, its pictures at frames 600, 1,200 and 1,800 were the same without buttons. What it does with the sum is
+not known.
+
+### A list at address 0: Microcosm
+
+All three releases stopped with an exception before their first picture. A private copy of mdemu logged **each address of the BIOS that a game's own
+code reads as data,** without what it jumps to and the vectors that the processor itself reads. The log found what was known
+already: Death Bringer's `$1A4` and Ishii's `$1F0`. Just before it stops, Microcosm reads three entries of six bytes from address 0. It
+follows a pointer that is 0, which nothing had set.
+
+Then one place in the game was given other values at one address, and all else read what our BIOS has:
+
+| The word at `$0` (USA) | What happens |
+|---|---|
+| `$0001`, `$00FF` (ours was this) and `$7FFF` | Stops with exception 12 in frame 391, as before |
+| `$0000` | Stops with exception 3 in frame 431 |
+| `$8000`, `$FF00` and `$FFFF` | **Goes on to its logo, its title and its film** |
+
+So it looks like a negative word ends the list. `$00FF` was the upper half of our first vector, the stack at `$00FFFD00`. The 68000 only
+has 24 address lines, so `$FFFFFD00` is the same place, and its upper half is negative. That is now the vector, for all games. The European and Japanese
+releases stop with `$00FF` and `$7FFF` too, and go on with `$8000` and `$FFFF`. **That it is the word at `$0` is our own choice:** in the American
+release, a negative word at `$6` or `$C` also works. Why the pointer is 0 is not known.
 
 ### Music that never started: Lunar: The Silver Star
 
@@ -430,6 +452,30 @@ is right.**
   since the console has word RAM at the start. Why is not known.
 - **A failed build leaves the old program.** A test of a new version that did not build tests the old one.
 
+## What was found on 2026-12-01
+
+| What | How sure | What showed it |
+|---|---|---|
+| The console's first vector, its stack, is `$FFFFFD00` | That a negative word ends the list was **tested**. That it is the one at `$0` is **our own** | Microcosm (3): nothing before, and now its logo and film ([how](#a-list-at-address-0-microcosm)) |
+| `$1F0` is compared with `J` | **Tested** in a second game: of all 256 values, only `J` changes the pictures of Sega Classics (USA, 5-in-1) | It does not explain its scrambled menu |
+
+**All 419 discs were logged** for 1,500 frames (about 25 seconds) without buttons. The stack and the drive's state, which nearly all games read, were left out.
+What was tried, and did not get a game further:
+
+- **Links (USA, RE)** reads the byte at `$0` in the frame in which it stops. All 256 values stop in the same way. The other release was not seen to read there.
+- **Microcosm's** sub CPU reads the word at `$470`. 517 values did not change that it stops.
+- **The Ninja Warriors'** sub CPU reads the word at `$5E80`. With 517 values, those that were tried from `$1000` up take away its title, and the lower ones change
+  nothing. It is black after its title with all of them. This was only its first read, long before that. Night Striker, Illusion City and Sonic CD also read there. What it is for is not known.
+- **Dark Wizard (2)** sets its stack from the sub CPU's first vector, which is a guess from how it stops with some of the values. No value that was tried shows a picture.
+
+A test of a place that a game never gets to changes nothing, and that looks like a value that does not matter. It happened here with two
+games. So each test has to say how often its value was read, and one where that never happened does not count.
+
+All 419 discs were run with the new vector, for 5,401 frames without buttons, with a small picture each 300 frames. **In 416, all 18 pictures are the same as
+before. The three that differ are Microcosm's.**
+
+517 values are all 256 of each byte with 0 in the other one, each bit, and a few patterns. They are not all 65,536.
+
 ## What is not known
 
 Of 46 releases that showed 10 pictures or fewer with the old BIOS, **35 show more now, and 11 do not.** More pictures do
@@ -438,7 +484,7 @@ page in the [public results](https://emuforge.org/emulators/mdemu/compatibility/
 
 Still open:
 
-- **Games:** Microcosm (3), Links (2), Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
+- **Games:** Links (2), Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.

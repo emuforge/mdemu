@@ -30,7 +30,7 @@
 
         .text
         .org    0
-        .long   STACK, start
+        .long   0xFF000000 + STACK, start | The same place, but $0 is negative: Microcosm's list ends there
         .set    n, 2
         .rept   64 - 2
         .if     n == 26

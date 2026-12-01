@@ -67,6 +67,10 @@
 //!   100 to 20,000 are. 1,000 is our own.
 //! - $1A4 has the BIOS's last address. Death Bringer adds up all words from $200 to there, and with 0 that does not end
 //!   soon. $1FFFF is our own.
+//! - The console's first vector, its stack, is $FFFFFD00 and not $00FFFD00. Both are the same place, but the word at $0 is
+//!   then negative. All three releases of Microcosm follow a pointer that is 0, and read a list there. With $8000 or $FFFF
+//!   at $0 they go on, and with $00FF, $7FFF they stop with an exception. A negative word at $6 or $C does the same in
+//!   the American one, so that it is the one at $0 is our own.
 //! - The sub CPU cannot write below $5400, as Pitfall reads a sector that it does not want to address 0. How
 //!   much is protected is our own: it ends where our variables start.
 //! - The sub CPU's $1F0 is the region's letter. Ishii Hisaichi no Daiseikai stops without its J. That the others are U
@@ -209,6 +213,14 @@ mod tests {
                 assert_eq!(read(code + pc), 0x60FE, "{number}");
             }
         }
+    }
+
+    #[test]
+    fn the_stack_vector_is_negative_and_at_the_usual_place() {
+        // Microcosm reads a list at 0, and goes on with a word there that is negative
+        assert!(read(0) & 0x8000 != 0);
+        let stack = u32::from(read(0)) << 16 | u32::from(read(2));
+        assert_eq!(stack & 0xFF_FFFF, 0xFF_FD00);
     }
 
     #[test]

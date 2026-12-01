@@ -59,7 +59,7 @@ at level 2. What the fourth is for is not known.
 | `$000400` | Where it starts |
 | `$FF0000` | The game's program |
 | `$FFFB80` | 64 colours that are to be sent to the video chip |
-| `$FFFD00` | The stack, which grows down from here. The table of jumps starts here, and grows up |
+| `$FFFD00` | The stack, which grows down from here. The vector for it is `$FFFFFD00`, which is the same place: [Microcosm needs that](mega-cd-bios.md#a-list-at-address-0-microcosm). The table of jumps starts here, and grows up |
 | `$FFFD06`, `$FFFD0C`, `$FFFD12` | Jumps for level 6 (the picture), level 4 and level 2 |
 | `$FFFD18` | Jumps for TRAP 0 to 15 |
 | `$FFFDA8` | A jump that is called at each picture, which is a guess |
