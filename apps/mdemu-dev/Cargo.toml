@@ -12,6 +12,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# The `trace` command (docs/development.md).
+trace = ["mdemu-core/trace"]
+
 [dependencies]
 forge-app = { git = "https://github.com/emuforge/forge", rev = "ba5f11328cb89a528a8cf2cfc5218a2cedeb08d9" }
 forge-disc = { git = "https://github.com/emuforge/forge", rev = "ba5f11328cb89a528a8cf2cfc5218a2cedeb08d9" }

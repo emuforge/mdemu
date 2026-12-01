@@ -11,6 +11,9 @@ use forge_app::files;
 use mdemu_core::{MegaDrive, Pad, Region, Settings};
 use mdemu_disc::Disc;
 
+#[cfg(feature = "trace")]
+mod trace;
+
 const USAGE: &str = "\
 usage: mdemu-dev COMMAND GAME [options]
 
@@ -18,6 +21,7 @@ usage: mdemu-dev COMMAND GAME [options]
   verify   hashes of each frame's memory, picture, sound and state, 8 bytes each, to --out
   reload   loads states in the middle, after something else was run, and compares what follows
   shot     pictures after the frames --at (with commas), to --out-N.ppm
+  trace    what a Mega CD game reads and calls, as lines of JSON, only with `--features trace`
 
   --plays N       N frames: Start and A in turn for 2,400 frames, and then mostly to the right
   --random N      N frames: Start at first, and then buttons that look random, and are the same
@@ -28,6 +32,13 @@ usage: mdemu-dev COMMAND GAME [options]
   --region KIND   americas, japan or europe (default: what the game says)
   --32x           a disc gets a 32X, also when it does not say that it is for one
   --times N       `run` runs this often (default 1)
+
+Only for `trace` (docs/development.md). It also has a line for the picture after each frame of --at:
+  --bios-reads    what the game's own code reads as data where the BIOS is
+  --repeats A-B   what each place reads most often, from frame A to before frame B
+  --calls A-B     the game's BIOS calls in these frames
+  --value LIST    other values for one place at one address, as WHO:PLACE:ADDRESS=WORD in hex, with
+                  commas. WHO is console, window (the console, in the sub CPU's BIOS) or sub
 
 It ends with status 3 when the core refuses the game.
 ";
@@ -198,6 +209,9 @@ fn run(args: &[String]) -> Result<(), String> {
         };
         console.map_err(|e| format!("refused: {e}"))
     };
+    if cfg!(feature = "trace") && command == "run" {
+        return Err("this build has the `trace` feature, so its times mean nothing".into());
+    }
     match command.as_str() {
         "run" => {
             let skip = number("--skip", 0)?.min(frames);
@@ -242,6 +256,15 @@ fn run(args: &[String]) -> Result<(), String> {
                 }
             }
         }
+        #[cfg(feature = "trace")]
+        "trace" => {
+            let has = |name: &str| args.iter().any(|arg| arg == name);
+            let frames = trace::frames(get("--at"), frames)?;
+            let options = trace::options(has("--bios-reads"), get)?;
+            trace::run(&mut new()?, &play, &frames, options);
+        }
+        #[cfg(not(feature = "trace"))]
+        "trace" => return Err("`trace` needs a build with --features trace".into()),
         _ => return Err(USAGE.into()),
     }
     Ok(())

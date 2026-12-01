@@ -92,8 +92,9 @@
 //!   does. That it is the last track is the simplest reading of that. That the first track in byte 16 is a
 //!   plain number too is a guess.
 //! - After our code, the ROM has $FF up to $1FFFF. The Terminator reads a long at $1C800 before it copies its first
-//!   level. With 0 in its first word, as we had, or 1, it stops with an exception. With the 515 others that
-//!   were tried, it does not. $FF is our own.
+//!   level. With 0 in both words, as we had, it stops with an exception, and with $0001 and 0 too. With 0 in the second
+//!   word, the 515 other values that were tried for the first one do not stop it, and $0001 with $FFFF does not either.
+//!   $FF is our own.
 //! - A sector that just came can only be taken after the next level 4. Radical Rex's own level 5 handler calls
 //!   ours first, and then took the one that its main program waited for. Others take sectors in theirs, so
 //!   level 5 has to come. That it is level 4 is our own.
@@ -233,7 +234,7 @@ mod tests {
 
     #[test]
     fn after_the_code_all_bits_are_set() {
-        // The Terminator reads the first of these, and stops with 0 or 1 there
+        // The Terminator reads a long at $1C800, and stops when it is 0
         assert!(CODE.len() < 0x1_C800 && CODE.len().is_multiple_of(2));
         for address in [CODE.len() as u32, 0x1_C800, 0x1_FFFE] {
             assert_eq!(read(address), 0xFFFF);

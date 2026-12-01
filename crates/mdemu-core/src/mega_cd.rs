@@ -270,7 +270,16 @@ impl MegaCd {
                 (control_writes, self.bus.sub_used_more) = (false, true);
             }
             let (pc, opcode) = (self.sub_cpu.pc(), self.sub_cpu.next_opcode());
+            #[cfg(feature = "trace")]
+            crate::trace::before(crate::trace::Cpu::Sub, pc);
             self.sub_cpu_wait = self.sub_cpu.execute_instruction(&mut self.bus).into();
+            #[cfg(feature = "trace")]
+            crate::trace::after(
+                crate::trace::Cpu::Sub,
+                self.sub_cpu.pc(),
+                self.sub_cpu.data_registers(),
+                self.sub_cpu.address_registers(),
+            );
 
             if mem::take(&mut self.bus.sub_used_more) {
                 if mem::take(&mut self.bus.sub_changed_devices) {
@@ -407,7 +416,11 @@ impl MegaCd {
 
     /// The console's DMA reads $000000 to $3FFFFF. From word RAM it is late by a word.
     pub fn read_word_for_dma(&mut self, address: u32, open_bus: &mut u16) -> u16 {
+        #[cfg(feature = "trace")]
+        crate::trace::set_dma(true);
         let word = self.read::<true>(address);
+        #[cfg(feature = "trace")]
+        crate::trace::set_dma(false);
         let late = std::mem::replace(open_bus, word);
         if address & 0x200000 == 0 { word } else { late }
     }

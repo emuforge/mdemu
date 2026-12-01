@@ -20,6 +20,8 @@ mod s32x;
 mod sound;
 mod svp;
 mod timing;
+#[cfg(feature = "trace")]
+pub mod trace;
 mod vdp;
 mod video;
 mod waits;

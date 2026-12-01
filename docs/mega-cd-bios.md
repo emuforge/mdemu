@@ -94,6 +94,12 @@ These words are about what was seen. They do not say that the real BIOS does the
 
 ## Trying values in games
 
+**The tools for the first steps are in this repository.** `tools/bios.py` logs what games read, where they wait and what they
+call, and tries values ([how to use it](development.md#what-a-mega-cd-game-wants-from-the-bios)). It was written after the [work of
+2026-12-01](#what-was-found-on-2026-12-01), and gave the same results again for Microcosm and The Terminator. It also showed that what was first written
+about The Terminator's second word was wrong. The Ninja Warriors was not tried again, as the BIOS has its fix. Some of what is in the table below, such as marks in registers, was done with private copies
+of mdemu, and is not in it.
+
 Some of this was brute force: **when a game waits for an answer, give it all the possible answers, and see which one
 lets it go on.** This works on a game's own checks, while it runs in mdemu. It does not guess a key, or
 get around a disc's protection, and nothing is read from a BIOS.
@@ -348,13 +354,14 @@ read, long before that loop. It had no value that helped.** It is the loop that 
 Both releases stopped with an exception after START GAME. In the frame in which the console starts to copy data that was not all read
 yet, it reads the long at `$1C800`. That is in the BIOS's 128 KB, and our code is only 13 KB, so it read 0.
 
-| The word at `$1C800` (Europe) | What happens |
+| The word at `$1C800` (Europe), with 0 at `$1C802` | What happens |
 |---|---|
 | 0 | Stops with exception 3 in frame 1,247, as before |
 | 1 | Stops with exception 3 in frame 1,253 |
 | The 515 others that were tried | **It does not stop in 1,800 frames.** With each of the four that were looked at for longer, it gets into its first level |
 
-In the USA release, 0 and 1 stop it too, and the five others that were tried do not. The word at `$1C802` makes no difference. **Any value but 0 and 1 is enough,** so there is no special
+In the USA release, 0 and 1 stop it too, and the five others that were tried do not. The word at `$1C802` makes no difference when the first one is 0. With 1 there, it does: the
+Europe release stops with `$0001` and 0, and does not with `$0001` and `$FFFF`. **So it looks like the size of the whole long counts. Nearly all values are enough,** and there is no special
 number to find. Why the game reads there is not known. What our code does not use is now `$FF`, as in a ROM where nothing was written, up to
 `$1FFFF`. That is our own choice. In both releases, the same button presses as before now get into the first level, where the player runs and jumps. **Nobody has played it.**
 
@@ -489,7 +496,7 @@ is right.**
 | The console's first vector, its stack, is `$FFFFFD00` | That a negative word ends the list was **tested**. That it is the one at `$0` is **our own** | Microcosm (3): nothing before, and now its logo and film ([how](#a-list-at-address-0-microcosm)) |
 | The drive's state is at `$5E80`, where games also read it without asking | **Tested**: of all 256 values, only 1 lets The Ninja Warriors go on. `$5E91`, the last track, is its byte 17. That it is the same 32 bytes is **our own** reading of these two | The Ninja Warriors goes on after its title ([how](#the-same-state-in-another-place-the-ninja-warriors)) |
 | Bytes 16 and 17 are the first and last track, as plain numbers | The last one was **tested** in Lunar, as `$5E91`. The first one is a **guess** | |
-| After our code, the BIOS is `$FF` | **Tested** that 0 and 1 stop the game. `$FF` is **our own** | The Terminator (2) gets into its first level ([how](#what-is-after-the-end-of-our-code-the-terminator)) |
+| After our code, the BIOS is `$FF` | **Tested** that the long `0` and `$00010000` stop the game, and that nearly all others do not. `$FF` is **our own** | The Terminator (2) gets into its first level ([how](#what-is-after-the-end-of-our-code-the-terminator)) |
 | `$1F0` is compared with `J` | **Tested** in a second game: of all 256 values, only `J` changes the pictures of Sega Classics (USA, 5-in-1) | It does not explain its scrambled menu |
 
 **All 419 discs were logged** for 1,500 frames (about 25 seconds) without buttons. The stack and the drive's state, which nearly all games read, were left out.

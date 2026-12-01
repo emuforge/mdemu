@@ -309,7 +309,16 @@ impl MegaDrive {
             // While the VDP has the bus, nothing is run
             bus.stirred |= bus.vdp_has_bus();
             self.waits.before(&self.m68k);
+            #[cfg(feature = "trace")]
+            crate::trace::before(crate::trace::Cpu::Console, pc);
             let cycles = self.m68k.execute_instruction(bus);
+            #[cfg(feature = "trace")]
+            crate::trace::after(
+                crate::trace::Cpu::Console,
+                self.m68k.pc(),
+                self.m68k.data_registers(),
+                self.m68k.address_registers(),
+            );
             self.waits.after(pc, &self.m68k, cycles, bus.open_bus, &mut bus.stirred);
             cycles
         };

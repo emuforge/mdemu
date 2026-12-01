@@ -12,6 +12,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# For developers, and never in a build that is published or timed: what Mega CD games read, where
+# they wait and which BIOS calls they make (docs/development.md).
+trace = []
+
 [dependencies]
 forge-state = { git = "https://github.com/emuforge/forge", rev = "ba5f11328cb89a528a8cf2cfc5218a2cedeb08d9" }
 md-bits = { path = "../md-bits" }

@@ -763,11 +763,15 @@ fn check_for_long_dma_skip(vdp: &Vdp, cycles: &mut CycleCounters) {
 impl md_m68000::BusInterface for Bus {
     #[inline]
     fn read_byte(&mut self, address: u32) -> u8 {
+        #[cfg(feature = "trace")]
+        crate::trace::read(crate::trace::Cpu::Console, address);
         self.m68k_read::<false>(address) as u8
     }
 
     #[inline]
     fn read_word(&mut self, address: u32) -> u16 {
+        #[cfg(feature = "trace")]
+        crate::trace::read(crate::trace::Cpu::Console, address);
         self.m68k_read::<true>(address)
     }
 

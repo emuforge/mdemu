@@ -301,6 +301,16 @@ impl Bus {
                 address => boot::read(address),
             }
         };
+        #[cfg(feature = "trace")]
+        let word = {
+            use crate::trace::{Reader, SUB_BIOS_END, read_bios};
+            let window = self.registers.main_prg_ram_addr(address);
+            match address & 0x20000 {
+                0 => read_bios(Reader::Console, address & 0x1FFFF, word),
+                _ if window < SUB_BIOS_END => read_bios(Reader::Window, window, word),
+                _ => word,
+            }
+        };
         if WORD { word } else { word.be_byte(address & 1).into() }
     }
 
@@ -770,10 +780,18 @@ impl Bus {
     /// Nearly all of what the sub CPU reads is PRG RAM.
     #[inline]
     fn sub_read<const WORD: bool>(&mut self, address: u32) -> u16 {
+        #[cfg(feature = "trace")]
+        crate::trace::read(crate::trace::Cpu::Sub, address);
         if address & 0x80000 != 0 {
             return self.sub_read_other::<WORD>(address);
         }
         let word = self.prg_ram[(address >> 1) as usize % PRG_RAM_LEN_WORDS];
+        #[cfg(feature = "trace")]
+        let word = {
+            use crate::trace::{Reader, SUB_BIOS_END, read_bios};
+            let address = address & 0x7FFFF;
+            if address < SUB_BIOS_END { read_bios(Reader::Sub, address, word) } else { word }
+        };
         if WORD { word } else { word.be_byte(address & 1).into() }
     }
 

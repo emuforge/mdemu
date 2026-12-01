@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs every check that CI runs, and stops at the first that fails. Run it
-# before every push. Needs cargo-deny and forge-docs (docs/development.md).
+# before every push. Needs cargo-deny, forge-docs and Python (docs/development.md).
 #
 # With names, it runs only those parts: tools/check.sh format clippy. CI runs each
 # part by its name, so every part is here, and in no workflow.
@@ -8,9 +8,16 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 step() { echo "check: $*" >&2; "$@"; }
 format() { step cargo fmt --all --check; }
-clippy() { step cargo clippy --workspace --all-targets --locked -- -D warnings; }
+# The feature for developers, which is in no other build
+trace=(-p mdemu-core -p mdemu-dev --features mdemu-core/trace,mdemu-dev/trace)
+clippy() {
+  step cargo clippy --workspace --all-targets --locked -- -D warnings
+  step cargo clippy "${trace[@]}" --all-targets --locked -- -D warnings
+}
 tests() {
   step cargo test --workspace --locked
+  step cargo test "${trace[@]}" --locked trace
+  step python3 -B -m unittest discover -q -s tools
 }
 licenses() { step cargo deny check; }
 markdown() { step forge-docs check .; }
