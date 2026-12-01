@@ -41,6 +41,9 @@ cargo build --release -p mdemu-dev          # the new one: keep a copy as NEW
 
 - **Use a few games of each kind:** Mega Drive, with the SVP, 32X and Mega CD, in H32 and H40,
   with shadow and highlight, interlaced, and PAL. Each case is in the JSON with its own options.
+- **Run games without buttons too** (`--idle`), and look at pictures. The other buttons go past intros.
+  Final Fight CD's intro was black, and no comparison with buttons had shown it. The same output in two builds
+  does not say that it is right.
 - **Look at pictures of what is timed** (`mdemu-dev shot`). The buttons can leave a game paused,
   and then most of its time is spent waiting. `--start` can end that, and `--skip` leaves
   the menus out of the time.

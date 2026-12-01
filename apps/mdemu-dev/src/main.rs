@@ -22,6 +22,7 @@ usage: mdemu-dev COMMAND GAME [options]
   --plays N       N frames: Start and A in turn for 2,400 frames, and then mostly to the right
   --random N      N frames: Start at first, and then buttons that look random, and are the same
                   each time
+  --idle N        N frames without any buttons, for intros and demos
   --start A-B     holds only Start from frame A to before frame B, as for a game that is paused
   --skip N        `run` does not time the first N frames
   --region KIND   americas, japan or europe (default: what the game says)
@@ -35,6 +36,7 @@ const CARTRIDGES: &[&str] = &["md", "gen", "smd", "bin", "32x"];
 
 /// The buttons of each frame, and how many frames there are.
 struct Play {
+    idle: bool,
     random: bool,
     start: std::ops::Range<usize>,
     frames: usize,
@@ -44,6 +46,7 @@ impl Play {
     fn step(&self, console: &mut MegaDrive, frame: usize) {
         let pad = match frame {
             _ if self.start.contains(&frame) => Pad { start: true, ..Pad::default() },
+            _ if self.idle => Pad::default(),
             _ if self.random => random(frame),
             _ => plays(frame),
         };
@@ -173,8 +176,12 @@ fn run(args: &[String]) -> Result<(), String> {
         }
     };
     let random = number("--random", 0)?;
-    let frames = if random > 0 { random } else { number("--plays", 0)? };
-    let play = Play { random: random > 0, start, frames };
+    let idle = number("--idle", 0)?;
+    let frames = match (idle, random) {
+        (0, 0) => number("--plays", 0)?,
+        (0, frames) | (frames, _) => frames,
+    };
+    let play = Play { idle: idle > 0, random: random > 0, start, frames };
     let out = || get("--out").ok_or("--out is needed");
     let end = path.extension().unwrap_or_default();
     let disc = ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
@@ -269,7 +276,7 @@ mod tests {
         game[0x100..0x104].copy_from_slice(b"SEGA");
         game[0x200..0x208].copy_from_slice(&[0x52, 0xB9, 0, 0xFF, 0, 0, 0x60, 0xF8]);
         let new = || MegaDrive::load(&game, None, &Settings::default()).map_err(|e| e.to_string());
-        let play = Play { random: true, start: 0..0, frames: 500 };
+        let play = Play { idle: false, random: true, start: 0..0, frames: 500 };
         assert_eq!(reload(&play, &new), Ok(60));
         let (mut console, before) = (new().unwrap(), memory(&new().unwrap()));
         play.step(&mut console, 0);
