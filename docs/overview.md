@@ -1,0 +1,41 @@
+# The Mega Drive, the Mega CD and the 32X, in one emulator
+
+mdemu plays games for the Mega Drive, which is the Genesis in North America, and for both of its
+add-ons. It opens cartridges and discs (`.cue` or `.chd`) straight from their files, also in a
+`.zip`. **Your own game is the only file it needs.**
+
+It is early. Mega Drive and 32X games run. Many Mega CD games get into their intros, menus or
+the game, and others do not yet. [Status](status.md) says what works and what does not.
+
+## Where it comes from
+
+mdemu is ported from [jgenesis](https://github.com/jsgroth/jgenesis), by jsgroth and the others
+in its history. The processors, video, sound and most of the other hardware come from it, and
+mdemu rests on its authors' research. [The credits](../ATTRIBUTION.md) say what was ported,
+from which commit, and what else helped.
+
+The port was checked against it, frame by frame. With the same buttons, 84 Mega Drive files had
+the same main memory after each of 252,000 frames, and 25 32X games after each of 75,000.
+[Status](status.md#what-is-ported) has the rest, with what differs.
+
+## What we added
+
+- **Our own Mega CD BIOS.** A Mega CD game needs code that is in the console. We wrote a
+  replacement by working out what games expect as they run, without a Sega BIOS file. In a test of all
+  419 discs in our set, 406 showed more than ten different pictures. That does not say
+  that they can be played, and work on it goes on.
+  [How it was made](mega-cd-bios.md) says what each part rests on, and
+  [how it works](mega-cd-bios-internals.md) has the details.
+- **Our own 32X boot code,** in place of the console's boot ROMs. All 25 of the 32X games
+  that were compared show pictures of the game with it.
+- **Less work for each frame, with the same output.** Drawing, one of the sound chips and the Z80
+  do less. In 21 games for all three consoles, memory, picture, sound and state were the same in each of
+  3,000 frames as before. [Performance](performance.md) explains each change.
+- **The region comes from the game itself,** and not from a list of games: from what the cartridge's
+  header or the disc's security code says. A setting can change it.
+- **An app that is ready to play:** a menu for a gamepad or the keyboard, ten savestate slots
+  with pictures for each game, buttons that can be changed, fast forward and screenshots. It is
+  shared by emuforge's emulators.
+- **Games run in a lab.** Agents and people run whole collections without a window, look at what
+  stops games, and fix what they have in common. That is how much of the BIOS was found.
+  What each game did is [public](https://emuforge.org/emulators/mdemu/compatibility/), with pictures.
