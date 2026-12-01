@@ -490,6 +490,11 @@ impl CdDrive {
         self.loaded_audio_sector && self.reading(true, false)
     }
 
+    /// How many samples there are until its clock of 75 Hz.
+    pub fn samples_until_75hz(&self) -> u64 {
+        self.divider_75hz.into()
+    }
+
     pub fn set_fader_volume(&mut self, fader_volume: u16) {
         self.fader_volume = cmp::min(MAX_FADER_VOLUME, fader_volume);
     }

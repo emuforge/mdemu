@@ -39,6 +39,7 @@ macro_rules! impl_extend_op_method {
 
 macro_rules! impl_op_method {
     ($name:ident, $aname:ident, $xname:ident, $read_method:ident, $read_resolved_method:ident, $write_method:ident, $op_fn:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(
             &mut self,
             source: AddressingMode,
@@ -79,6 +80,7 @@ macro_rules! impl_op_method {
 
 macro_rules! impl_neg {
     ($name:ident, $read_method:ident, $write_method:ident, $sub_fn:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(
             &mut self,
             dest: AddressingMode,
@@ -106,6 +108,7 @@ macro_rules! impl_neg {
 
 macro_rules! impl_cmp {
     ($name:ident, $read_method:ident, $cmp_fn:ident, $cycles_fn:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(
             &mut self,
             source: AddressingMode,
@@ -128,7 +131,7 @@ macro_rules! impl_cmp {
 
 macro_rules! impl_cmp_cycles_byte_word {
     ($name:ident, $size:expr) => {
-        #[inline]
+        #[inline(always)]
         pub(super) fn $name(source: AddressingMode, dest: AddressingMode) -> u32 {
             match (source, dest) {
                 // CMPM.b / CMPM.w
@@ -149,7 +152,7 @@ macro_rules! impl_cmp_cycles_byte_word {
 impl_cmp_cycles_byte_word!(cmp_cycles_byte, OpSize::Byte);
 impl_cmp_cycles_byte_word!(cmp_cycles_word, OpSize::Word);
 
-#[inline]
+#[inline(always)]
 pub(super) fn cmp_cycles_long_word(source: AddressingMode, dest: AddressingMode) -> u32 {
     match (source, dest) {
         // CMPM.l
@@ -215,6 +218,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         }
     }
 
+    #[inline(always)]
     fn read_address_operand(&mut self, size: OpSize, source: AddressingMode) -> ExecuteResult<u32> {
         let value = match size {
             OpSize::Word => self.read_word(source)? as i16 as u32,
@@ -224,6 +228,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(value)
     }
 
+    #[inline(always)]
     fn adda(
         &mut self,
         size: OpSize,
@@ -292,6 +297,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         OpSize::LongWord
     );
 
+    #[inline(always)]
     fn suba(
         &mut self,
         size: OpSize,
@@ -386,6 +392,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         OpSize::LongWord
     );
 
+    #[inline(always)]
     fn cmpa(
         &mut self,
         size: OpSize,
@@ -400,6 +407,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(6 + source.address_calculation_cycles(size))
     }
 
+    #[inline(always)]
     pub(super) fn muls(
         &mut self,
         register: DataRegister,
@@ -419,19 +427,13 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
             ..self.cpu.registers.ccr
         };
 
-        let mut last_bit = false;
-        let mut alternating_bits = 0;
-        for i in 0..16 {
-            let bit = operand_l.bit(i);
-            if bit != last_bit {
-                alternating_bits += 1;
-            }
-            last_bit = bit;
-        }
+        // The bits that are not as the one to the right of them, where bit 0 has a 0
+        let alternating_bits = (operand_l ^ (operand_l << 1)).count_ones();
 
         Ok(38 + 2 * alternating_bits + source.address_calculation_cycles(OpSize::Word))
     }
 
+    #[inline(always)]
     pub(super) fn mulu(
         &mut self,
         register: DataRegister,
@@ -554,7 +556,8 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
             ..self.cpu.registers.ccr
         };
 
-        Ok(divu_cycle_count(operand_l, operand_r, source))
+        let cycles = divu_cycles(operand_l, operand_r, quotient);
+        Ok(cycles + source.address_calculation_cycles(OpSize::Word))
     }
 
     pub(super) fn abcd(
@@ -671,7 +674,17 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     }
 }
 
-fn divu_cycle_count(dividend: u32, divisor: u32, source: AddressingMode) -> u32 {
+/// How long DIVU takes without its operand, when the quotient has 16 bits.
+fn divu_cycles(dividend: u32, divisor: u32, quotient: u32) -> u32 {
+    if divisor > 0x8000 {
+        return divu_cycles_step_by_step(dividend, divisor);
+    }
+    // What is left of the dividend is always less than the divisor, so no 1 is ever shifted out.
+    // That is 2 cycles for each step, and 2 more for each 0 in the quotient
+    76 + 4 * 15 - 2 * (quotient >> 1).count_ones()
+}
+
+fn divu_cycles_step_by_step(dividend: u32, divisor: u32) -> u32 {
     let shifted_divisor = divisor << 16;
     let mut dividend = dividend;
 
@@ -693,21 +706,16 @@ fn divu_cycle_count(dividend: u32, divisor: u32, source: AddressingMode) -> u32 
         added_cycles += 2 * u32::from(!prev_msb && negative);
     }
 
-    76 + added_cycles + source.address_calculation_cycles(OpSize::Word)
+    76 + added_cycles
 }
 
 fn divs_cycle_count(dividend: i32, divisor: i32, quotient: i32, source: AddressingMode) -> u32 {
     // All DIVS instructions take at least 120 cycles for a non-negative dividend and 122 for negative
     let base_cycles = if dividend < 0 { 122 } else { 120 };
 
-    let mut added_cycles = 0;
-
     // Add 2 cycles for each 0 in the quotient's absolute value's most significant 15 bits
-    let mut absolute_quotient = quotient.wrapping_abs() as i16;
-    for _ in 0..15 {
-        added_cycles += 2 * u32::from(absolute_quotient >= 0);
-        absolute_quotient <<= 1;
-    }
+    let absolute_quotient = quotient.wrapping_abs() as u16;
+    let mut added_cycles = 2 * (15 - (absolute_quotient >> 1).count_ones());
 
     if divisor < 0 {
         // Add 2 cycles for a negative divisor
@@ -721,7 +729,8 @@ fn divs_cycle_count(dividend: i32, divisor: i32, quotient: i32, source: Addressi
 }
 
 macro_rules! impl_add_fn {
-    ($name:ident, $t:ty, $overflow_mask:expr) => {
+    ($name:ident, $t:ty) => {
+        #[inline(always)]
         fn $name(operand_l: $t, operand_r: $t, extend: bool) -> ($t, bool, bool) {
             let extend_operand = <$t>::from(extend);
             let (sum, carry) = match operand_l.overflowing_add(operand_r) {
@@ -729,22 +738,21 @@ macro_rules! impl_add_fn {
                 (sum, false) => sum.overflowing_add(extend_operand),
             };
 
-            let bit_m1_carry =
-                (operand_l & $overflow_mask) + (operand_r & $overflow_mask) + extend_operand
-                    > $overflow_mask;
-            let overflow = bit_m1_carry != carry;
+            // Both operands have a sign that the sum does not have
+            let overflow = ((operand_l ^ sum) & (operand_r ^ sum)).sign_bit();
 
             (sum, carry, overflow)
         }
     };
 }
 
-impl_add_fn!(add_bytes, u8, 0x7F);
-impl_add_fn!(add_words, u16, 0x7FFF);
-impl_add_fn!(add_long_words, u32, 0x7FFF_FFFF);
+impl_add_fn!(add_bytes, u8);
+impl_add_fn!(add_words, u16);
+impl_add_fn!(add_long_words, u32);
 
 macro_rules! impl_sub_fn {
-    ($name:ident, $t:ty, $overflow_mask:expr) => {
+    ($name:ident, $t:ty) => {
+        #[inline(always)]
         fn $name(operand_l: $t, operand_r: $t, extend: bool) -> ($t, bool, bool) {
             let extend_operand = <$t>::from(extend);
             let (difference, borrow) = match operand_l.overflowing_sub(operand_r) {
@@ -752,25 +760,24 @@ macro_rules! impl_sub_fn {
                 (difference, false) => difference.overflowing_sub(extend_operand),
             };
 
-            let bit_m1_borrow =
-                operand_l & $overflow_mask < (operand_r & $overflow_mask) + extend_operand;
-            let overflow = bit_m1_borrow != borrow;
+            // The operands have different signs, and the difference does not have the first one's
+            let overflow = ((operand_l ^ operand_r) & (operand_l ^ difference)).sign_bit();
 
             (difference, borrow, overflow)
         }
     };
 }
 
-impl_sub_fn!(sub_bytes, u8, 0x7F);
-impl_sub_fn!(sub_words, u16, 0x7FFF);
-impl_sub_fn!(sub_long_words, u32, 0x7FFF_FFFF);
+impl_sub_fn!(sub_bytes, u8);
+impl_sub_fn!(sub_words, u16);
+impl_sub_fn!(sub_long_words, u32);
 
 macro_rules! impl_compare_fn {
-    ($name:ident, $t:ty, $overflow_mask:expr) => {
+    ($name:ident, $t:ty, $signed_t:ty) => {
+        #[inline(always)]
         fn $name(source: $t, dest: $t, ccr: &mut ConditionCodes) {
             let (difference, borrow) = dest.overflowing_sub(source);
-            let bit_m1_borrow = dest & $overflow_mask < source & $overflow_mask;
-            let overflow = bit_m1_borrow != borrow;
+            let (_, overflow) = (dest as $signed_t).overflowing_sub(source as $signed_t);
 
             *ccr = ConditionCodes {
                 carry: borrow,
@@ -783,6 +790,26 @@ macro_rules! impl_compare_fn {
     };
 }
 
-impl_compare_fn!(compare_bytes, u8, 0x7F);
-impl_compare_fn!(compare_words, u16, 0x7FFF);
-impl_compare_fn!(compare_long_words, u32, 0x7FFF_FFFF);
+impl_compare_fn!(compare_bytes, u8, i8);
+impl_compare_fn!(compare_words, u16, i16);
+impl_compare_fn!(compare_long_words, u32, i32);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn divu_takes_as_long_as_its_steps_do() {
+        let mut random = 1_u32;
+        for n in 0..1_000_000 {
+            random = random.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // All divisors, and dividends for a quotient that has 16 bits
+            let divisor = n % 0xFFFF + 1;
+            let dividend = ((u64::from(random) * u64::from(divisor << 16)) >> 32) as u32;
+            let quotient = dividend / divisor;
+            assert!(quotient <= 0xFFFF);
+            let cycles = divu_cycles(dividend, divisor, quotient);
+            assert_eq!(cycles, divu_cycles_step_by_step(dividend, divisor));
+        }
+    }
+}

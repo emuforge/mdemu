@@ -596,7 +596,7 @@ impl Rchip {
     }
 
     pub fn clock_44100hz(&mut self, dma_args: RchipDmaArgs<'_>) {
-        if self.data_transfer_in_progress && self.device_destination.is_dma() {
+        if self.can_dma() {
             self.progress_dma(dma_args);
         }
 
@@ -605,6 +605,11 @@ impl Rchip {
         if self.cycles_44100hz_since_decode == 44100 / 75 * 4 / 10 {
             self.decoder_interrupt_pending = false;
         }
+    }
+
+    /// Whether it has DMA to do.
+    pub fn can_dma(&self) -> bool {
+        self.data_transfer_in_progress && self.device_destination.is_dma()
     }
 
     /// Whether its DMA writes to the sub CPU's memory, or does as soon as it can.

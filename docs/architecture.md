@@ -147,10 +147,10 @@ another part does:
 
 - **Sound:** before either processor writes to a sound chip, or the Z80 reads the YM2612, the chip is
   brought up to then ([Sound](hw/sound.md)).
-- **The Mega CD:** before the 68000 writes one of its registers, reads the decoder's data, or changes
-  program RAM while the sub CPU is in reset, the sub CPU and the devices catch up.
-- **The graphics chip:** when the sub CPU starts it, or hands over word RAM while it works, the
-  devices first get their time up to then.
+- **The Mega CD:** before the 68000 or DMA reads or writes any of its memory that the sub CPU can
+  change, or uses its registers, the sub CPU catches up, and the devices too where that can make a difference.
+- **The devices:** before an instruction of the sub CPU sees or changes something of theirs that
+  time changes, they get their time up to the end of that instruction's step.
 
 ## What runs late
 
@@ -165,9 +165,11 @@ first. This is now so for:
 | The YM2612 and the PSG | somebody writes to them (or reads the YM2612), or the frame ends |
 | The SVP | the 68000 or DMA uses its memory or registers, a state is saved, or it is too far behind |
 | The Mega CD's devices | one of them can have its next event, or somebody could see or change it |
-| A sub CPU that only waits | something could change what it reads, or interrupt it |
+| The sub CPU | the devices are due, or the 68000 or DMA could see or change what it does. That is at most 256 steps. One that only waits is left for longer, until something could change what it reads, or interrupt it |
+| The 32X, with both SH-2s | the 68000 writes to it or to the cartridge, or reads its registers or frame buffer. At most 256 steps, and never past the end of a frame |
 
-The SH-2s still run in each step, and so does a sub CPU that does not wait.
+**The sub CPU and the 32X then still go through the same steps,** one after the other, each with its
+own length. So their order is the one above, and what each processor sees of the others is the same.
 
 **Loops that only wait are passed, and not run.** A game's processors often do nothing but ask
 whether something has happened yet. The 68000, the Z80, the SH-2s, the sub CPU and the SVP each have

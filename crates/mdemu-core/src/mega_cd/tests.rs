@@ -56,6 +56,28 @@ fn a_disc_has_its_tracks_in_order_and_ends_where_one_can() {
 }
 
 #[test]
+fn the_sub_cpu_reads_the_same_words_together_as_one_after_another() {
+    use md_m68000::BusInterface as _;
+
+    let bus = &mut MegaCd::new(Some(inserted()), TimingMode::Ntsc).bus;
+    for address in (0..0x80000).step_by(2) {
+        bus.write_word(address, (address.wrapping_mul(0x9E37) >> 8) as u16);
+    }
+    let mut found = 0;
+    for address in (0..0x10_0000).chain(0xF_FFF0..0x10_0010).chain(0xFFF7_FFF0..0xFFF8_0010) {
+        bus.sub_did_more = false;
+        if let Some(words) = bus.ahead(address) {
+            assert!(!bus.sub_did_more && address & 1 == 0);
+            let mut word = |i: u32| u64::from(bus.read_word(address + 2 * i)) << (16 * i);
+            assert_eq!((0..4).map(&mut word).sum::<u64>(), words, "{address:X}");
+            assert!(!bus.sub_did_more);
+            found += 1;
+        }
+    }
+    assert!(found >= 0x40000 - 3, "{found}");
+}
+
+#[test]
 fn a_disc_has_sectors_before_and_after_its_tracks() {
     let mut disc = inserted();
     let mut sector = [0xAA; SECTOR];
@@ -912,8 +934,8 @@ fn values_that_it_cannot_have_are_found() {
     };
     assert!(valid(|_| {}));
     let damages: [fn(&mut MegaCd); 5] = [
-        |cd| cd.cycles = u64::MAX,
-        |cd| cd.cycles_left = cd.console_clock,
+        |cd| cd.bus.time.cycles = u64::MAX,
+        |cd| cd.bus.time.cycles_left = cd.bus.time.console_clock,
         |cd| cd.sub_cpu_wait = 1 << 20,
         |cd| cd.bus.registers.prg_ram_bank = 4,
         |cd| {

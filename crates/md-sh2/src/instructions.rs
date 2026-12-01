@@ -227,21 +227,21 @@ const fn decode_inner<Bus: BusInterface>(opcode: u16) -> OpcodeFn<Bus> {
 }
 
 #[inline(always)]
-fn rn(opcode: u16) -> usize {
+pub(crate) fn rn(opcode: u16) -> usize {
     ((opcode >> 8) & 0xF) as usize
 }
 
 #[inline(always)]
-fn rm(opcode: u16) -> usize {
+pub(crate) fn rm(opcode: u16) -> usize {
     ((opcode >> 4) & 0xF) as usize
 }
 
 #[inline(always)]
-fn extend_i8(value: u8) -> u32 {
+pub(crate) fn extend_i8(value: u8) -> u32 {
     value as i8 as u32
 }
 
 #[inline(always)]
-fn extend_i16(value: u16) -> u32 {
+pub(crate) fn extend_i16(value: u16) -> u32 {
     value as i16 as u32
 }

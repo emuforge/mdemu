@@ -255,6 +255,30 @@ impl WordRam {
         }
     }
 
+    /// Reads the word at an even address. Both of its bytes are always next to each other.
+    #[inline]
+    pub fn main_cpu_read_word(&self, address: u32) -> u16 {
+        self.main_cpu_map_address(address).map_or(0, |address| self.word(address))
+    }
+
+    /// The word at an even place in this memory.
+    fn word(&self, address: u32) -> u16 {
+        let at = (address as usize % WORD_RAM_LEN) & !1;
+        u16::from_be_bytes([self.ram[at], self.ram[at | 1]])
+    }
+
+    fn set_word(&mut self, address: u32, value: u16) {
+        let at = (address as usize % WORD_RAM_LEN) & !1;
+        [self.ram[at], self.ram[at | 1]] = value.to_be_bytes();
+    }
+
+    /// Writes the word at an even address.
+    pub fn main_cpu_write_word(&mut self, address: u32, value: u16) {
+        if let Some(address) = self.main_cpu_map_address(address) {
+            self.set_word(address, value);
+        }
+    }
+
     pub fn main_cpu_write_ram(&mut self, address: u32, value: u8) {
         match self.main_cpu_map_address(address) {
             None => {}
@@ -317,6 +341,27 @@ impl WordRam {
                 self.write_1m_pixel(pixel_addr, value & 0x0F);
             }
         }
+    }
+
+    /// Reads the word at an even address.
+    pub fn sub_cpu_read_word(&mut self, address: u32) -> u16 {
+        if let WordRamSubMapResult::Byte(at) = self.sub_cpu_map_address(address) {
+            self.sub_blocked_read |= self.is_sub_access_blocked();
+            return self.word(at);
+        }
+        u16::from_be_bytes([self.sub_cpu_read_ram(address), self.sub_cpu_read_ram(address + 1)])
+    }
+
+    /// Writes the word at an even address.
+    pub fn sub_cpu_write_word(&mut self, address: u32, value: u16) {
+        if let WordRamSubMapResult::Byte(at) = self.sub_cpu_map_address(address)
+            && !self.is_sub_access_blocked()
+        {
+            return self.set_word(at, value);
+        }
+        let [high, low] = value.to_be_bytes();
+        self.sub_cpu_write_ram(address, high);
+        self.sub_cpu_write_ram(address + 1, low);
     }
 
     /// Is sub CPU access to word RAM currently blocked (i.e. in 2M mode and main CPU owns word RAM)
@@ -434,6 +479,44 @@ fn map_cell_image_address(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_word_is_both_of_its_bytes_wherever_it_is() {
+        let mut word_ram = WordRam::new();
+        let mut seed = 1_u32;
+        let mut random = || {
+            seed ^= seed << 13;
+            seed ^= seed >> 17;
+            seed ^= seed << 5;
+            seed >> 8
+        };
+        for _ in 0..20_000 {
+            word_ram.sub_cpu_write_control(random() as u8);
+            word_ram.main_cpu_write_control(random() as u8);
+            word_ram.sub_blocked_read = false;
+            let value = random() as u16;
+            let [high, low] = value.to_be_bytes();
+            let mut bytes = word_ram.clone();
+
+            let address = 0x200000 | random() & 0x3FFFE;
+            word_ram.main_cpu_write_word(address, value);
+            bytes.main_cpu_write_ram(address, high);
+            bytes.main_cpu_write_ram(address + 1, low);
+            let read = [address, address + 1].map(|address| bytes.main_cpu_read_ram(address));
+            assert_eq!(word_ram.main_cpu_read_word(address).to_be_bytes(), read);
+
+            let address = 0x80000 + (random() % 0x30000) * 2;
+            word_ram.sub_cpu_write_word(address, value);
+            bytes.sub_cpu_write_ram(address, high);
+            bytes.sub_cpu_write_ram(address + 1, low);
+            let read = [address, address + 1].map(|address| bytes.sub_cpu_read_ram(address));
+            assert_eq!(word_ram.sub_cpu_read_word(address).to_be_bytes(), read);
+
+            assert_eq!(word_ram.sub_buffered_writes, bytes.sub_buffered_writes);
+            assert_eq!(word_ram.sub_blocked_read, bytes.sub_blocked_read);
+            assert!(word_ram.ram == bytes.ram);
+        }
+    }
 
     #[test]
     fn word_ram_main_cpu_2m_mapping() {

@@ -7,6 +7,7 @@
 
 mod bus;
 mod cache;
+mod decoded;
 mod divu;
 mod dma;
 mod frt;
@@ -57,11 +58,8 @@ pub struct Sh2 {
     /// An instruction changed or used what only this processor has, other than its registers.
     /// Not in a state, as only [`Wait`] uses it while it records.
     own_changes: bool,
-    /// An interrupt may have come, or `looped` was set. These two are not in a state, as they
-    /// are only used while a slice runs.
+    /// An interrupt may have come. Not in a state, as it is only used while a slice runs.
     look_again: bool,
-    /// A branch went back a little, so that the code may be a short loop.
-    looped: bool,
     /// Not in a state, and dropped when one is loaded.
     wait: Wait,
 }
@@ -80,7 +78,6 @@ impl forge_state::Stateful for Sh2 {
             reset_pending,
             own_changes: _,
             look_again: _,
-            looped: _,
             wait,
         } = self;
         if io.loading() {
@@ -120,7 +117,6 @@ impl Sh2 {
             reset_pending: true,
             own_changes: false,
             look_again: false,
-            looped: false,
             wait: Wait::default(),
         }
     }
@@ -214,25 +210,20 @@ impl Sh2 {
         // No interrupt is waiting now. Only what sets the flag can change that: an access to
         // anything but a line that is in the cache, or a write to SR.
         self.look_again = false;
-        let mut last_loop = None;
+        if ticks == 0 {
+            return;
+        }
+        if bus.can_pass() {
+            self.run_decoded(ticks, bus);
+            return;
+        }
         while ticks != 0 {
             self.execute_single_instruction(bus);
             ticks -= 1;
-            if bus.should_stop_execution() {
+            if bus.should_stop_execution()
+                || (mem::take(&mut self.look_again) && self.interrupted(bus))
+            {
                 return;
-            }
-            if self.look_again {
-                self.look_again = false;
-                if self.registers.sr.interrupt_mask < bus.interrupt_level()
-                    || self.registers.sr.interrupt_mask < self.sh7604.internal_interrupt.priority
-                {
-                    return;
-                }
-                // Each loop is looked at once
-                if mem::take(&mut self.looped) && last_loop != Some(self.registers.pc) {
-                    last_loop = Some(self.registers.pc);
-                    ticks -= self.pass_short_loop(ticks, bus);
-                }
             }
         }
     }
@@ -355,7 +346,7 @@ impl Sh2 {
                 0
             }
             3..=5 => 0,
-            6 if INSTRUCTION => self.cache.read_data_array_code(address),
+            6 if INSTRUCTION => self.cache.read_code(address).unwrap_or(0),
             6 => self.cache.read_data_array_u16(address),
             7 => {
                 self.own_changes = true;

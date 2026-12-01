@@ -7,6 +7,7 @@ mod eeprom;
 mod external;
 
 use crate::cartridge::external::ExternalMemory;
+use crate::memory::four_words;
 use crate::svp::Svp;
 use crate::{LoadError, Region};
 use forge_state::{StateIo, Stateful};
@@ -537,6 +538,12 @@ impl Cartridge {
     #[inline]
     pub fn program(&self, address: u32) -> Option<u16> {
         self.rom.read_word(address)
+    }
+
+    /// Four words of its program, if it is that long.
+    #[inline]
+    pub fn program_ahead(&self, address: u32) -> Option<u64> {
+        four_words(&self.rom.0, address)
     }
 
     /// Whether reading it can change something, or what is read can change without a write.

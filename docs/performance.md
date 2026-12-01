@@ -22,10 +22,13 @@ short loop until something happens. Each one has its own way to pass these loops
 |---|---|
 | **The VDP gets behind** until it could be seen: an interrupt, the Z80's interrupt line, the end of a picture, or an access. That can be many lines later. With something to copy or write (DMA and its FIFO), it goes step by step as before | With nothing to copy or write, only its events matter, and they come in the same order at the same pixels. A test with random registers and times compares it with small steps, and checks that nothing that can be seen changes before the time that it says |
 | **A wait of the 68000 is replayed.** When it goes back in its program, all of it is as it was the last time, and only memory that a write would change was read, the next time around is kept, step by step. Then each step's cycles and what it leaves on its bus come from there | Everything else still happens for each step: memory refresh, stalls, the Z80, and what is beside the console. The 68000 is put at the right step when there is an interrupt, when the VDP takes the bus, or when the Z80 writes to its memory |
-| **A Z80 that waits is parked,** and does nothing. Where it is only depends on how long it was parked | It ends with any change that it could see: its interrupt line, its bus and reset lines, and writes to its memory. R is moved on as often as it would be, and a loop that reads or writes R itself is not passed. Its time is brought up to date when the YM2612 needs it. Waits for the YM2612 are run |
+| **A Z80 that waits is parked,** and does nothing. Where it is only depends on how long it was parked | It ends with any change that it could see: its interrupt line, its bus and reset lines, and writes to its memory. R is moved on as often as it would be, and a loop that reads or writes R itself is not passed. Its time is brought up to date when the YM2612 needs it |
+| **A Z80 that waits for the YM2612 is parked too.** Music drivers often read its status again and again, for its timers or the end of its busy time. In Castlevania: Bloodlines, Ecco the Dolphin and Lunar, that was 84 to 96% of all the Z80's cycles that were run. In most of the 21 games that were counted, it was less than 10% | Without a write, the status only changes when the busy time ends or a timer overflows. The chip says how long that takes at least, and the Z80 goes on before then. Another value, or a write, ends the wait. A test goes tick by tick from random states of the timers. Another one compares a game that waits for both timers and for the busy time |
 | **When both wait,** and nothing else runs beside the console, only cycles are counted until something could be seen | The same sums are done in the same order, with refresh and stalls |
 | **The rest of a Z80 instruction is passed at once** | The instruction was run in its first cycle. The others only count down. While the Z80 is held for a DMA, it goes cycle by cycle as before |
-| **The 68000 reads its memory and most of the cartridge's program directly** | Nothing else is at these addresses: that is found when the game starts. With a 32X or a Mega CD, and in cartridges with banks, the program is read as before |
+| **The 68000 reads its memory and most of the cartridge's program directly** | Nothing else is at these addresses: that is found when the game starts. With a 32X or a Mega CD, and in cartridges with banks, the program is read as before, but for what comes next |
+| **The words of a 68000's instruction are read together:** up to four with one check, in the cartridge's plain part, in the console's main memory, and in the sub CPU's program RAM. Each opcode then has a handler that knows its size, its operands' modes and its condition | Nothing can change these words before the instruction has read them. Before it writes or jumps, it has read them all, and each is left on the bus in its turn. DMA from the decoder only writes when a sample is due, which is never in the middle of an instruction. Other code reads word by word. A test compares both ways for all opcodes. While it was made, it was compared with the old processor in 52 million steps. In the Mega CD's random test, the exact sub CPU reads its program word by word |
+| **Only time is added after a step** while nothing else has to run: nothing is in the slot, no timer of a controller counts, and the VDP is quiet. A loop that writes cannot be a wait, so no processor is copied for it | Each access that can change that says so, and it is found again |
 
 A test runs a game that waits in many ways beside a console that takes none of the shortcuts in this
 table, apart from the last two, on NTSC and on PAL. The state, the picture and sound are the same in each
@@ -52,10 +55,14 @@ frame, and it checks that waits of both processors were passed.
 
 | What is done | Why the result is the same |
 |---|---|
-| **The Mega CD's hardware runs at its next possible event,** and before what could show or change it: accesses, interrupts, resets and savestates. A sub CPU that waits is left where it is. One that does not wait still runs in each step | A wait has the same registers and writes nothing, and what it reads cannot change by itself. A test runs random programs on the sub CPU, with accesses by the console, interrupts, DMA, graphics, resets and states, and compares them with each step |
+| **The Mega CD's hardware runs at its next possible event,** and before what could show or change it: accesses, interrupts, resets and savestates. Samples and the stopwatch are only made when something uses them. A sub CPU that waits is left where it is | What a wait uses cannot change by itself. Its registers and all that it wrote are as they were the last time. An interrupt that is enabled ends it |
+| **The sub CPU gets behind, up to 256 steps,** also when it does not wait | The end of each step is kept, so each instruction sees the devices as they are at the end of its own step. Where it uses what time changes, they get that time first. Where it makes them due sooner, it stops at the last step before that. The console's accesses and DMA make it catch up first. A test runs 120 random programs, with accesses by the console, interrupts, the decoder and its DMA, PCM, the drive, graphics, saves, resets and states, and compares what the console sees and the states with going step by step |
 | **The SVP runs when the 68000 or DMA reaches its memory or registers,** for a savestate, and at least every 16,384 cycles. Its waits are passed. In Virtua Racing, 89% of its instructions were in two loops that wait | Nothing outside changes what it has while it runs on. So when it jumps back with the same registers and wrote nothing, it does the same again. A test compares random programs with each step |
 | **Waits of the SH-2s are passed.** A pass may not write, fill a line of the cache or change its order of use, or use what is in the SH7604. Interrupts, resets, DMA and everything that the pass read are looked at again before each run | It is counted as the exact code counts it, with slices and delay slots, so it stops at the same instruction. A communication port is only looked at when the other SH-2 is not behind |
+| **A loop that turns out to be no wait is left alone for longer each time,** from 12 up to 192 runs of the SH-2, until a wait is passed | This only decides when the processor looks for a wait, and not what a wait is |
 | **Loops that only count are passed too,** up to where a comparison could change or a number could wrap. In Chaotix, more than half of the SH-2 instructions that were left ran in such loops, and in Stellar Assault nearly 9 of 10 | Counters are only added to and compared, and nothing else uses them |
+| **The 32X gets up to 256 steps behind,** and then goes through the same steps one after the other. Most steps ran 256 at a time in the games that were timed | Anything that the 68000 could see or change makes it catch up first, and so does the end of a frame. Slices, the order of both SH-2s and where PWM sums are split stay the same. A test makes random accesses, and compares states with a 32X that never gets behind |
+| **An SH-2's code in its cache or data array is decoded once,** and runs to the end of the line with one check for each instruction. Comparisons run together with their branch, and branches with their delay slot | Anything that changes the line, or the order in which it is used, decodes it again: writes, fills, purges, the cache's settings, and loaded states. Cycles and the program counter are written before each access to the bus. Tests compare each kind of instruction, branches and limits with the plain code |
 | **An SH-2 remembers the line of its cache that its code is in,** and looks for interrupts after what can change them. The 32X's VDP, PWM and other parts do less in each step | Everything that can change that line makes it forget it. PWM sums keep their order and where they are split, as their last bits depend on both |
 
 Tests compare 25 kinds of SH-2 loops and 150 random programs with running them, with interrupts, DMA, resets and
@@ -63,8 +70,11 @@ loaded states.
 
 ## What was checked
 
-[Development](development.md#after-a-change-for-speed) has the tools. All of the above together was
-compared with the core from before it (`f5fe28a`).
+[Development](development.md#after-a-change-for-speed) has the tools. The work was done in two parts.
+Each was compared as a whole with the core from before it. Between them, some faults were fixed, which change
+what a few games do ([Status](status.md)).
+
+### The first part, compared with `f5fe28a`
 
 **67 games: 41 for the Mega Drive (one of them with the SVP), 17 for the Mega CD and 9 for the 32X.** All of them ran for 1,500
 frames with buttons that look random, and 21 of them also for 3,000 frames with buttons that get into many games.
@@ -72,7 +82,18 @@ In all 163,500 frames, **memory, the picture, sound and the state are the same.*
 the 68000s and the SH-2s, and the state has everything else, such as the Z80's and the video memory. Then
 states were loaded in the middle of the same 88 runs, after something else was run, and all went on the same.
 
-**Not checked in games:** whole games, interlaced pictures, programs that use the VDP's debug register,
+### The second part, compared with `51b5fd3`
+
+This part has the waits for the YM2612, the words that are read together, the single check after a step, and
+the Mega CD's sub CPU and the 32X that get behind. It also has the decoded SH-2 code, and longer pauses between looking
+for SH-2 waits. **The same 67 games were used, and five more for the Mega CD** that use the graphics chip a
+lot: Batman Returns, Battlecorps, BC Racers, Jaguar XJ220 and Night Striker. In 3,000 frames, they start it
+from 106 to 9,863 times. They ran for 3,000 frames with buttons that look random. In all 178,500 frames of the
+72 games, **memory, the picture, sound and the state are the same.** Then states were loaded in the middle of all 93 runs,
+and all went on the same. One change is not in these games, and is in [Status](status.md): what happens when a
+68000 divides $80000000.
+
+**Not checked in games, in both parts:** whole games, interlaced pictures, programs that use the VDP's debug register,
 other regions than each game's own, and a 32X with a Mega CD. Tests have some of these.
 
 ## What was tried and is not here
@@ -85,7 +106,12 @@ other regions than each game's own, and a 32X with a Mega CD. Tests have some of
 | Link-time optimization over everything, also with `panic = "abort"`, and a build for CPUs with AVX2 | no clear gain. The build for AVX2 was about 1% faster |
 | A larger table for the YM2612 | about 0.2% of a frame, for 12.8 KB of the CPU's cache |
 | Keeping a line that is drawn from the same things as in the frame before | not built: an estimate of 1 to 4% of a frame, before the work of knowing what changed |
-| Letting the 32X fall behind for a fixed time | memory changed in all six games where it was tried. It has to be until the next thing that can be seen |
+| Letting the 32X fall behind for a fixed time | memory changed in all six games where it was tried. It has to be until the next thing that can be seen, which is how it is now |
+| A 68000 with a handler for each opcode, and a table of 65,536 of them | as fast as reading the words together, but the developer tool had 20.6 MB instead of 14.7. A faster way to read single words, for programs in the Mega CD's word RAM, was taken from it |
+| A loop of its own for a 68000 that waits while the Z80 runs | no difference in three games |
+| A Z80 with each of its opcodes compiled by itself, and flags in one byte | 2 to 3% faster in three games by itself, and no difference in 11 games with all of the above |
+| Running steps together on the 32X while one SH-2 waits | slower. Only 4 to 7 steps could be joined at a time, and only 20 to 60% of them |
+| Remembering more waits of the SH-2s, or reading the next decoded instruction ahead | no gain, or slower |
 | Drawing with AVX2 instructions: planes, layers and colours | about 2.5% faster than the plain code in seven games, with everything above, and the output was the same in eight games. The limit that was set before the test was 3%. It needs a crate with `unsafe`, and a second version for other CPUs |
 
 ## Looking for more
@@ -96,5 +122,6 @@ other regions than each game's own, and a 32X with a Mega CD. Tests have some of
   Then most of the time is spent waiting, and nothing on the screen changes.
 - **Count before you build.** Counts do not depend on what else the computer does, as times do. They
   found the SVP's two loops and the SH-2s' loops that count.
-- **Ideas:** a sub CPU that does not wait still runs in each step, and so do the SH-2s. Games whose
-  68000 hardly waits, such as Final Fight CD, gain the least from what is here.
+- **What is left:** in 32X games that draw in 3D, nearly all of the time is in the SH-2s. Small tests
+  suggest that much of that is jumps from one kind of instruction to another that the CPU cannot
+  foresee. Elsewhere, no part is much larger than the others.

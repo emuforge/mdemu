@@ -3,7 +3,7 @@
 pub(crate) mod instructions;
 
 use crate::BusInterface;
-use crate::core::instructions::Instruction;
+use crate::core::instructions::{Instruction, handlers};
 use md_bits::GetBit;
 
 use forge_state::{StateIo, Stateful};
@@ -42,32 +42,32 @@ impl From<ConditionCodes> for u8 {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Registers {
-    data: [u32; 8],
-    address: [u32; 7],
-    usp: u32,
-    ssp: u32,
     pc: u32,
     prefetch: u16,
     ccr: ConditionCodes,
     interrupt_priority_mask: u8,
     pending_interrupt_level: Option<u8>,
+    /// Set with [`Registers::set_supervisor_mode`].
     supervisor_mode: bool,
     trace_enabled: bool,
     address_error: bool,
     last_instruction_was_muldiv: bool,
     stopped: bool,
     frozen: bool,
+    /// D0 to D7, and then A0 to A7, with the A7 of the mode that the processor is in.
+    general: [u32; 16],
+    /// A7 of the other mode.
+    other_sp: u32,
 }
 
 const DEFAULT_INTERRUPT_MASK: u8 = 7;
 
+/// Where A7 is in [`Registers::general`].
+const SP: usize = 15;
+
 impl Registers {
     pub fn new() -> Self {
         Self {
-            data: [0; 8],
-            address: [0; 7],
-            usp: 0,
-            ssp: 0,
             pc: 0,
             prefetch: 0,
             ccr: 0.into(),
@@ -79,6 +79,8 @@ impl Registers {
             last_instruction_was_muldiv: false,
             stopped: false,
             frozen: false,
+            general: [0; 16],
+            other_sp: 0,
         }
     }
 
@@ -95,22 +97,39 @@ impl Registers {
         let [msb, lsb] = value.to_be_bytes();
 
         self.interrupt_priority_mask = msb & 0x07;
-        self.supervisor_mode = msb.bit(5);
+        self.set_supervisor_mode(msb.bit(5));
         self.trace_enabled = msb.bit(7);
 
         self.ccr = lsb.into();
     }
 
-    fn sp(&self) -> u32 {
-        if self.supervisor_mode { self.ssp } else { self.usp }
+    /// Each mode has an A7 of its own.
+    fn set_supervisor_mode(&mut self, supervisor_mode: bool) {
+        if self.supervisor_mode != supervisor_mode {
+            self.supervisor_mode = supervisor_mode;
+            std::mem::swap(&mut self.general[SP], &mut self.other_sp);
+        }
     }
 
+    /// A7 of user mode, and of supervisor mode.
+    fn stack_pointers(&self) -> (u32, u32) {
+        let (sp, other) = (self.general[SP], self.other_sp);
+        if self.supervisor_mode { (other, sp) } else { (sp, other) }
+    }
+
+    fn set_stack_pointers(&mut self, usp: u32, ssp: u32) {
+        let (sp, other) = if self.supervisor_mode { (ssp, usp) } else { (usp, ssp) };
+        (self.general[SP], self.other_sp) = (sp, other);
+    }
+
+    #[inline(always)]
+    fn sp(&self) -> u32 {
+        self.general[SP]
+    }
+
+    #[inline(always)]
     fn set_sp(&mut self, sp: u32) {
-        if self.supervisor_mode {
-            self.ssp = sp;
-        } else {
-            self.usp = sp;
-        }
+        self.general[SP] = sp;
     }
 }
 
@@ -120,22 +139,31 @@ pub struct DataRegister(pub(crate) u8);
 impl DataRegister {
     const ALL: [Self; 8] = [Self(0), Self(1), Self(2), Self(3), Self(4), Self(5), Self(6), Self(7)];
 
+    #[inline(always)]
+    fn index(self) -> usize {
+        usize::from(self.0 & 7)
+    }
+
+    #[inline(always)]
     fn read_from(self, registers: &Registers) -> u32 {
-        registers.data[self.0 as usize]
+        registers.general[self.index()]
     }
 
+    #[inline(always)]
     fn write_byte_to(self, registers: &mut Registers, value: u8) {
-        let existing_value = registers.data[self.0 as usize];
-        registers.data[self.0 as usize] = (existing_value & 0xFFFF_FF00) | u32::from(value);
+        let register = &mut registers.general[self.index()];
+        *register = (*register & 0xFFFF_FF00) | u32::from(value);
     }
 
+    #[inline(always)]
     fn write_word_to(self, registers: &mut Registers, value: u16) {
-        let existing_value = registers.data[self.0 as usize];
-        registers.data[self.0 as usize] = (existing_value & 0xFFFF_0000) | u32::from(value);
+        let register = &mut registers.general[self.index()];
+        *register = (*register & 0xFFFF_0000) | u32::from(value);
     }
 
+    #[inline(always)]
     fn write_long_word_to(self, registers: &mut Registers, value: u32) {
-        registers.data[self.0 as usize] = value;
+        registers.general[self.index()] = value;
     }
 }
 
@@ -151,16 +179,19 @@ pub struct AddressRegister(pub(crate) u8);
 impl AddressRegister {
     const ALL: [Self; 8] = [Self(0), Self(1), Self(2), Self(3), Self(4), Self(5), Self(6), Self(7)];
 
-    fn is_stack_pointer(self) -> bool {
-        self.0 == 7
+    #[inline(always)]
+    fn index(self) -> usize {
+        usize::from(self.0 & 7 | 8)
     }
 
+    #[inline(always)]
+    fn is_stack_pointer(self) -> bool {
+        self.index() == SP
+    }
+
+    #[inline(always)]
     fn read_from(self, registers: &Registers) -> u32 {
-        match (self.0, registers.supervisor_mode) {
-            (7, false) => registers.usp,
-            (7, true) => registers.ssp,
-            (register, _) => registers.address[register as usize],
-        }
+        registers.general[self.index()]
     }
 
     #[allow(clippy::unused_self)]
@@ -168,23 +199,15 @@ impl AddressRegister {
         panic!("Writing a byte to an address register is not supported");
     }
 
+    #[inline(always)]
     fn write_word_to(self, registers: &mut Registers, value: u16) {
         // Address register writes are always sign extended to 32 bits
         self.write_long_word_to(registers, value as i16 as u32);
     }
 
+    #[inline(always)]
     fn write_long_word_to(self, registers: &mut Registers, value: u32) {
-        match (self.0, registers.supervisor_mode) {
-            (7, false) => {
-                registers.usp = value;
-            }
-            (7, true) => {
-                registers.ssp = value;
-            }
-            (register, _) => {
-                registers.address[register as usize] = value;
-            }
-        }
+        registers.general[self.index()] = value;
     }
 }
 
@@ -204,6 +227,7 @@ pub enum OpSize {
 impl OpSize {
     pub(crate) const ALL: [Self; 3] = [Self::Byte, Self::Word, Self::LongWord];
 
+    #[inline(always)]
     fn increment_step_for(self, register: AddressRegister) -> u32 {
         match self {
             Self::Byte => {
@@ -295,14 +319,17 @@ pub enum AddressingMode {
 }
 
 impl AddressingMode {
+    #[inline(always)]
     fn is_data_direct(self) -> bool {
         matches!(self, Self::DataDirect(..))
     }
 
+    #[inline(always)]
     fn is_address_direct(self) -> bool {
         matches!(self, Self::AddressDirect(..))
     }
 
+    #[inline(always)]
     fn is_memory(self) -> bool {
         matches!(
             self,
@@ -318,6 +345,7 @@ impl AddressingMode {
         )
     }
 
+    #[inline(always)]
     fn address_calculation_cycles(self, size: OpSize) -> u32 {
         use AddressingMode::{
             AbsoluteLong, AbsoluteShort, AddressDirect, AddressIndirect,
@@ -359,6 +387,7 @@ enum ResolvedAddress {
 }
 
 impl ResolvedAddress {
+    #[inline(always)]
     fn apply_post(self, registers: &mut Registers) {
         if let ResolvedAddress::MemoryPostincrement { address, register, increment } = self {
             register.write_long_word_to(registers, address.wrapping_add(increment));
@@ -371,7 +400,12 @@ struct InstructionExecutor<'cpu, 'bus, B> {
     cpu: &'cpu mut M68000,
     bus: &'bus mut B,
     opcode: u16,
+    /// What runs, when it has to be known.
     instruction: Option<Instruction>,
+    /// Words of the program that were read together ([`BusInterface::ahead`]), the next one in
+    /// the lowest bits, and how many are left. The next one is also the prefetched one.
+    ahead: u64,
+    ahead_left: u32,
 }
 
 const ADDRESS_ERROR_VECTOR: u32 = 3;
@@ -385,10 +419,11 @@ const AUTO_VECTORED_INTERRUPT_BASE_ADDRESS: u32 = 0x60;
 
 impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     fn new(cpu: &'cpu mut M68000, bus: &'bus mut B) -> Self {
-        Self { cpu, bus, opcode: 0, instruction: None }
+        Self { cpu, bus, opcode: 0, instruction: None, ahead: 0, ahead_left: 0 }
     }
 
     // Read a word from the bus; returns an address error if address is odd
+    #[inline(always)]
     fn read_bus_word(&mut self, address: u32) -> ExecuteResult<u16> {
         if address & 1 != 0 {
             return Err(Exception::AddressError(address, BusOpType::Read));
@@ -398,6 +433,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Write a word to the bus; returns an address error if address is odd
+    #[inline(always)]
     fn write_bus_word(&mut self, address: u32, value: u16) -> ExecuteResult<()> {
         if address & 1 != 0 {
             return Err(Exception::AddressError(address, BusOpType::Write));
@@ -409,6 +445,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Read a long word from the bus; returns an address error if address is odd
+    #[inline(always)]
     fn read_bus_long_word(&mut self, address: u32) -> ExecuteResult<u32> {
         if address & 1 != 0 {
             return Err(Exception::AddressError(address, BusOpType::Read));
@@ -418,6 +455,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Write a long word to the bus; returns an address error if address is odd
+    #[inline(always)]
     fn write_bus_long_word(&mut self, address: u32, value: u32) -> ExecuteResult<()> {
         if address & 1 != 0 {
             return Err(Exception::AddressError(address, BusOpType::Write));
@@ -429,14 +467,31 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Fetch a word from the current PC and increment PC; returns an address error if PC is odd
+    #[inline(always)]
     fn fetch_operand(&mut self) -> ExecuteResult<u16> {
         let prefetch_addr = self.cpu.registers.pc.wrapping_add(2);
+        if self.ahead_left != 0 {
+            // The program counter is even
+            let operand = self.ahead as u16;
+            self.ahead >>= 16;
+            self.ahead_left -= 1;
+            self.cpu.registers.pc = prefetch_addr;
+            self.cpu.registers.prefetch = if self.ahead_left != 0 {
+                let word = self.ahead as u16;
+                self.bus.reads_ahead(word);
+                word
+            } else {
+                self.bus.read_program(prefetch_addr)
+            };
+            return Ok(operand);
+        }
+
         if self.cpu.registers.pc & 1 != 0 {
             return Err(Exception::AddressError(prefetch_addr, BusOpType::Read));
         }
 
         let operand = self.cpu.registers.prefetch;
-        self.cpu.registers.prefetch = self.bus.read_word(prefetch_addr);
+        self.cpu.registers.prefetch = self.bus.read_program(prefetch_addr);
         self.cpu.registers.pc = prefetch_addr;
 
         Ok(operand)
@@ -444,6 +499,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
 
     // Resolve the given addressing mode to a concrete register, memory location, or immediate value,
     // which may require fetching extension words
+    #[inline(always)]
     fn resolve_address(
         &mut self,
         addressing_mode: AddressingMode,
@@ -532,6 +588,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Resolve the given address and, if it is a postincrement address, apply the increment
+    #[inline(always)]
     fn resolve_address_with_post(
         &mut self,
         addressing_mode: AddressingMode,
@@ -542,6 +599,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(resolved)
     }
 
+    #[inline(always)]
     fn read_byte_resolved(&mut self, resolved_address: ResolvedAddress) -> u8 {
         match resolved_address {
             ResolvedAddress::DataRegister(register) => {
@@ -558,7 +616,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
 
     // Exists for ease of use in macros
     #[allow(clippy::unnecessary_wraps)]
-    #[inline]
+    #[inline(always)]
     fn read_byte_resolved_as_result(
         &mut self,
         resolved_address: ResolvedAddress,
@@ -567,6 +625,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Read a word from the given location; will return an address error if the location is an odd memory address
+    #[inline(always)]
     fn read_word_resolved(&mut self, resolved_address: ResolvedAddress) -> ExecuteResult<u16> {
         match resolved_address {
             ResolvedAddress::DataRegister(register) => {
@@ -582,6 +641,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     }
 
     // Read a long word from the given location; will return an address error if the location is an odd memory address
+    #[inline(always)]
     fn read_long_word_resolved(&mut self, resolved_address: ResolvedAddress) -> ExecuteResult<u32> {
         match resolved_address {
             ResolvedAddress::DataRegister(register) => Ok(register.read_from(&self.cpu.registers)),
@@ -596,24 +656,28 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         }
     }
 
+    #[inline(always)]
     fn read_byte(&mut self, source: AddressingMode) -> ExecuteResult<u8> {
         let resolved_address = self.resolve_address_with_post(source, OpSize::Byte)?;
         let value = self.read_byte_resolved(resolved_address);
         Ok(value)
     }
 
+    #[inline(always)]
     fn read_word(&mut self, source: AddressingMode) -> ExecuteResult<u16> {
         let resolved_address = self.resolve_address_with_post(source, OpSize::Word)?;
         let value = self.read_word_resolved(resolved_address)?;
         Ok(value)
     }
 
+    #[inline(always)]
     fn read_long_word(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         let resolved_address = self.resolve_address_with_post(source, OpSize::LongWord)?;
         let value = self.read_long_word_resolved(resolved_address)?;
         Ok(value)
     }
 
+    #[inline(always)]
     fn write_byte_resolved(&mut self, resolved_address: ResolvedAddress, value: u8) {
         match resolved_address {
             ResolvedAddress::DataRegister(register) => {
@@ -632,7 +696,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
 
     // Exists for ease of use in macros
     #[allow(clippy::unnecessary_wraps)]
-    #[inline]
+    #[inline(always)]
     fn write_byte_resolved_as_result(
         &mut self,
         resolved_address: ResolvedAddress,
@@ -642,6 +706,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_word_resolved(
         &mut self,
         resolved_address: ResolvedAddress,
@@ -664,6 +729,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_long_word_resolved(
         &mut self,
         resolved_address: ResolvedAddress,
@@ -686,6 +752,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_byte(&mut self, dest: AddressingMode, value: u8) -> ExecuteResult<()> {
         let resolved_address = self.resolve_address(dest, OpSize::Byte)?;
         self.write_byte_resolved(resolved_address, value);
@@ -694,6 +761,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_word(&mut self, dest: AddressingMode, value: u16) -> ExecuteResult<()> {
         let resolved_address = self.resolve_address(dest, OpSize::Word)?;
         self.write_word_resolved(resolved_address, value)?;
@@ -702,6 +770,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn write_long_word(&mut self, dest: AddressingMode, value: u32) -> ExecuteResult<()> {
         let resolved_address = self.resolve_address(dest, OpSize::LongWord)?;
         self.write_long_word_resolved(resolved_address, value)?;
@@ -710,6 +779,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn push_stack_u16(&mut self, value: u16) -> ExecuteResult<()> {
         let sp = self.cpu.registers.sp().wrapping_sub(2);
         self.cpu.registers.set_sp(sp);
@@ -719,6 +789,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn push_stack_u32(&mut self, value: u32) -> ExecuteResult<()> {
         let high_word = (value >> 16) as u16;
         let low_word = value as u16;
@@ -732,6 +803,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(())
     }
 
+    #[inline(always)]
     fn pop_stack_u16(&mut self) -> ExecuteResult<u16> {
         let sp = self.cpu.registers.sp();
         let value = self.read_bus_word(sp)?;
@@ -741,6 +813,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(value)
     }
 
+    #[inline(always)]
     fn pop_stack_u32(&mut self) -> ExecuteResult<u32> {
         let sp = self.cpu.registers.sp();
         let value = self.read_bus_long_word(sp)?;
@@ -755,7 +828,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         let supervisor_mode = self.cpu.registers.supervisor_mode;
 
         self.cpu.registers.trace_enabled = false;
-        self.cpu.registers.supervisor_mode = true;
+        self.cpu.registers.set_supervisor_mode(true);
 
         let dest = self.instruction.and_then(Instruction::dest_addressing_mode);
         let source = self.instruction.and_then(Instruction::source_addressing_mode);
@@ -811,7 +884,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     fn handle_trap(&mut self, vector: u32, pc: u32) -> ExecuteResult<()> {
         let sr = self.cpu.registers.status_register();
         self.cpu.registers.trace_enabled = false;
-        self.cpu.registers.supervisor_mode = true;
+        self.cpu.registers.set_supervisor_mode(true);
 
         self.push_stack_u32(pc)?;
         self.push_stack_u16(sr)?;
@@ -825,7 +898,7 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
     fn handle_auto_vectored_interrupt(&mut self, interrupt_level: u8) -> ExecuteResult<u32> {
         let sr = self.cpu.registers.status_register();
         self.cpu.registers.trace_enabled = false;
-        self.cpu.registers.supervisor_mode = true;
+        self.cpu.registers.set_supervisor_mode(true);
         self.cpu.registers.interrupt_priority_mask = interrupt_level;
 
         self.push_stack_u32(self.cpu.registers.pc)?;
@@ -842,8 +915,10 @@ impl<'cpu, 'bus, B: BusInterface> InstructionExecutor<'cpu, 'bus, B> {
         Ok(44)
     }
 
+    #[inline(always)]
     fn jump_to_address(&mut self, address: u32) -> ExecuteResult<()> {
         self.cpu.registers.pc = address.wrapping_sub(2);
+        self.ahead_left = 0;
 
         if address & 1 != 0 {
             return Err(Exception::AddressError(address, BusOpType::Jump));
@@ -980,7 +1055,7 @@ impl M68000 {
 
     fn reset(&mut self, bus: &mut impl BusInterface) {
         // Reset the upper word of the status register
-        self.registers.supervisor_mode = true;
+        self.registers.set_supervisor_mode(true);
         self.registers.trace_enabled = false;
         self.registers.interrupt_priority_mask = DEFAULT_INTERRUPT_MASK;
 
@@ -988,7 +1063,7 @@ impl M68000 {
         self.registers.frozen = false;
 
         // Read SSP from $000000 and PC from $000004
-        self.registers.ssp = bus.read_long_word(0);
+        self.registers.set_sp(bus.read_long_word(0));
         self.registers.pc = bus.read_long_word(4);
 
         self.populate_prefetch(bus);
@@ -1004,48 +1079,48 @@ impl M68000 {
     /// D0 to D7.
     #[must_use]
     pub fn data_registers(&self) -> [u32; 8] {
-        self.registers.data
+        *self.registers.general.first_chunk().expect("there are 16")
     }
 
     /// Sets D0 to D7.
     pub fn set_data_registers(&mut self, registers: [u32; 8]) {
-        self.registers.data = registers;
+        self.registers.general[..8].copy_from_slice(&registers);
     }
 
     /// A0 to A6.
     #[must_use]
     pub fn address_registers(&self) -> [u32; 7] {
-        self.registers.address
+        *self.registers.general[8..].first_chunk().expect("there are 16")
     }
 
     /// A7 in user mode.
     #[must_use]
     pub fn user_stack_pointer(&self) -> u32 {
-        self.registers.usp
+        self.registers.stack_pointers().0
     }
 
     /// A7 in supervisor mode.
     #[must_use]
     pub fn supervisor_stack_pointer(&self) -> u32 {
-        self.registers.ssp
+        self.registers.stack_pointers().1
     }
 
     /// A7, in the mode that the processor is in.
     #[must_use]
     pub fn stack_pointer(&self) -> u32 {
-        if self.registers.supervisor_mode { self.registers.ssp } else { self.registers.usp }
+        self.registers.sp()
     }
 
     /// Sets A7 of supervisor mode.
     pub fn set_supervisor_stack_pointer(&mut self, ssp: u32) {
-        self.registers.ssp = ssp;
+        let (usp, _) = self.registers.stack_pointers();
+        self.registers.set_stack_pointers(usp, ssp);
     }
 
     /// Sets A0 to A6, and A7 of both modes.
     pub fn set_address_registers(&mut self, registers: [u32; 7], usp: u32, ssp: u32) {
-        self.registers.address = registers;
-        self.registers.usp = usp;
-        self.registers.ssp = ssp;
+        self.registers.general[8..SP].copy_from_slice(&registers);
+        self.registers.set_stack_pointers(usp, ssp);
     }
 
     /// The status register.
@@ -1118,6 +1193,23 @@ impl M68000 {
             return 1;
         }
 
+        if self.registers.pending_interrupt_level.is_none()
+            && !self.registers.stopped
+            && bus.interrupt_level() & 7 <= self.registers.interrupt_priority_mask
+            && let Some(ahead) = bus.ahead(self.registers.pc.wrapping_add(2))
+        {
+            self.registers.address_error = false;
+            self.registers.last_instruction_was_muldiv = false;
+            return handlers::run(self, bus, ahead);
+        }
+
+        self.execute_alone(bus)
+    }
+
+    /// Runs an instruction whose words are not read together, or a step of an interrupt.
+    #[cold]
+    #[inline(never)]
+    fn execute_alone<B: BusInterface>(&mut self, bus: &mut B) -> u32 {
         InstructionExecutor::new(self, bus).execute()
     }
 
@@ -1125,31 +1217,7 @@ impl M68000 {
     /// they read the same.
     #[must_use]
     pub fn is_same(&self, other: &Self) -> bool {
-        let all = |cpu: &Self| {
-            let Registers {
-                data,
-                address,
-                usp,
-                ssp,
-                pc,
-                prefetch,
-                ccr,
-                interrupt_priority_mask,
-                pending_interrupt_level,
-                supervisor_mode,
-                trace_enabled,
-                address_error,
-                last_instruction_was_muldiv,
-                stopped,
-                frozen,
-            } = cpu.registers;
-            let words = (data, address, usp, ssp, pc, prefetch, u8::from(ccr));
-            let interrupts = (interrupt_priority_mask, pending_interrupt_level);
-            let modes = (supervisor_mode, trace_enabled, address_error);
-            let others = (last_instruction_was_muldiv, stopped, frozen, cpu.halted);
-            (words, interrupts, modes, others)
-        };
-        all(self) == all(other)
+        self.registers == other.registers && self.halted == other.halted
     }
 }
 
@@ -1165,11 +1233,12 @@ impl Stateful for ConditionCodes {
 
 impl Stateful for Registers {
     fn state(&mut self, io: &mut StateIo) {
-        for register in self.data.iter_mut().chain(&mut self.address) {
+        for register in &mut self.general[..SP] {
             register.state(io);
         }
-        self.usp.state(io);
-        self.ssp.state(io);
+        let (mut usp, mut ssp) = self.stack_pointers();
+        usp.state(io);
+        ssp.state(io);
         self.pc.state(io);
         self.prefetch.state(io);
         self.ccr.state(io);
@@ -1182,6 +1251,7 @@ impl Stateful for Registers {
         self.stopped.state(io);
         self.frozen.state(io);
         if io.loading() {
+            self.set_stack_pointers(usp, ssp);
             // Both have three bits. A damaged state must not give a vector that is not there.
             self.interrupt_priority_mask &= 7;
             self.pending_interrupt_level = self.pending_interrupt_level.map(|level| level & 7);

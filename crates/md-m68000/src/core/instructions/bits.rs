@@ -10,6 +10,7 @@ use md_bits::{GetBit, SignBit};
 
 macro_rules! impl_bit_op {
     ($name:ident, $operator:tt, $read_method:ident, $read_resolved_method:ident, $write_method:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(&mut self, source: AddressingMode, dest: AddressingMode) -> ExecuteResult<u32> {
             let operand_l = self.$read_method(source)?;
 
@@ -92,6 +93,7 @@ macro_rules! impl_bit_op_to_sr {
 
 macro_rules! impl_not {
     ($name:ident, $read_method:ident, $write_method:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(&mut self, dest: AddressingMode) -> ExecuteResult<u32> {
             let dest_resolved = self.resolve_address_with_post(dest, $size)?;
             let value = self.$read_method(dest_resolved)?;
@@ -114,6 +116,7 @@ macro_rules! impl_not {
 
 macro_rules! impl_clr {
     ($name:ident, $read_method:ident, $write_method:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(&mut self, dest: AddressingMode) -> ExecuteResult<u32> {
             let dest_resolved = self.resolve_address_with_post(dest, $size)?;
             // No-op read
@@ -152,6 +155,7 @@ macro_rules! impl_bit_test_op {
         }
     };
     ($name:ident, |$value:ident, $bit:ident| $body:block $(, extra_d_write_cycles: $extra_d_write_cycles:expr)?) => {
+        #[inline(always)]
         pub(super) fn $name(&mut self, source: AddressingMode, dest: AddressingMode) -> ExecuteResult<u32> {
             let bit_index = self.read_byte(source)?;
 
@@ -181,61 +185,80 @@ macro_rules! impl_bit_test_op {
     };
 }
 
+/// Each size's bits are at the top of 64 for a shift to the left, and at the bottom for one to the
+/// right, with its sign or zeros above them. A shift by up to 63 is then one instruction, and the
+/// last bit that goes out is beside them.
 macro_rules! impl_shift_register_op {
+    (@shift left, $value:ident, $t:ty, $shifts:ident) => {{
+        let all = u64::from($value) << (64 - <$t>::BITS);
+        let carry = $shifts != 0 && (all << ($shifts - 1)).sign_bit();
+        (((all << $shifts) >> (64 - <$t>::BITS)) as $t, carry)
+    }};
+    (@shift $right:ident, $value:ident, $t:ty, $shifts:ident) => {{
+        let all = i64::from($value);
+        let carry = $shifts != 0 && (all >> ($shifts - 1)) & 1 != 0;
+        ((all >> $shifts) as $t, carry)
+    }};
+    // Whether the sign changes at any time
+    (@overflow left, $value:ident, $t:ty, $shifts:ident) => {{
+        let all = (u64::from($value) << (64 - <$t>::BITS)) as i64;
+        (all << $shifts) >> $shifts != all
+    }};
+    (@overflow $other:ident, $value:ident, $t:ty, $shifts:ident) => {
+        false
+    };
     (
         $name:ident,
-        $operator:tt,
-        $signed_t:ty,
-        $unsigned_t:ty,
+        $direction:ident,
+        $value_t:ty,
+        $t:ty,
         $register_write_method:ident,
-        carry: $carry_bit:expr
-        $(, set $overflow:ident)?
+        overflow: $overflow:ident
     ) => {
+        #[inline(always)]
         fn $name(&mut self, register: DataRegister, count: ShiftCount) -> u32 {
-            let shifts = count.get(&self.cpu.registers) % 64;
+            let shifts = u32::from(count.get(&self.cpu.registers) % 64);
+            let value = register.read_from(&self.cpu.registers) as $value_t;
+            let (shifted, carry) =
+                impl_shift_register_op!(@shift $direction, value, $t, shifts);
+            register.$register_write_method(&mut self.cpu.registers, shifted);
 
-            self.cpu.registers.ccr.carry = false;
-            self.cpu.registers.ccr.overflow = false;
+            self.cpu.registers.ccr = ConditionCodes {
+                carry,
+                overflow: impl_shift_register_op!(@overflow $overflow, value, $t, shifts),
+                zero: shifted == 0,
+                negative: shifted.sign_bit(),
+                extend: if shifts != 0 { carry } else { self.cpu.registers.ccr.extend },
+            };
 
-            let mut value = register.read_from(&self.cpu.registers) as $signed_t;
-
-            for _ in 0..shifts {
-                let carry = value.bit($carry_bit);
-                self.cpu.registers.ccr.carry = carry;
-                self.cpu.registers.ccr.extend = carry;
-
-                $(
-                    if value.sign_bit() != (value $operator 1).sign_bit() {
-                        self.cpu.registers.ccr.$overflow = true;
-                    }
-                )?
-
-                value = value $operator 1;
-            }
-
-            register.$register_write_method(&mut self.cpu.registers, value as $unsigned_t);
-
-            self.cpu.registers.ccr.zero = value == 0;
-            self.cpu.registers.ccr.negative = value.sign_bit();
-
-            shifts.into()
+            shifts
         }
     }
 }
 
+/// The last bit that goes out is also the last one that comes in, in bit `$carry_bit`.
 macro_rules! impl_rotate_register_op {
-    (@set_initial_carry) => {
-        false
+    ($name:ident, $rotate:ident, $t:ty, $register_write_method:ident, carry: $carry_bit:expr) => {
+        #[inline(always)]
+        fn $name(&mut self, register: DataRegister, count: ShiftCount) -> u32 {
+            let rotates = u32::from(count.get(&self.cpu.registers) % 64);
+            let value = (register.read_from(&self.cpu.registers) as $t).$rotate(rotates);
+            register.$register_write_method(&mut self.cpu.registers, value);
+
+            self.cpu.registers.ccr = ConditionCodes {
+                carry: rotates != 0 && value.bit($carry_bit),
+                overflow: false,
+                zero: value == 0,
+                negative: value.sign_bit(),
+                ..self.cpu.registers.ccr
+            };
+
+            rotates
+        }
     };
-    (@set_initial_carry $extend:expr) => {
-        $extend
-    };
-    (@set_carry $carry:expr) => {
-        $carry
-    };
-    (@set_carry $carry:expr, $extend:expr) => {
-        $extend
-    };
+}
+
+macro_rules! impl_rotate_thru_extend_register_op {
     (
         $name:ident,
         $operator:tt,
@@ -243,31 +266,27 @@ macro_rules! impl_rotate_register_op {
         $register_write_method:ident,
         carry: $carry_bit:expr
         $(, rotate_in: $opposite_op:tt $opposite_shift:expr)?
-        $(, thru $extend:ident)?
     ) => {
         fn $name(&mut self, register: DataRegister, count: ShiftCount) -> u32 {
             let rotates = count.get(&self.cpu.registers) % 64;
 
-            self.cpu.registers.ccr.overflow = false;
-            self.cpu.registers.ccr.carry = impl_rotate_register_op!(@set_initial_carry $( self.cpu.registers.ccr.$extend )?);
-
+            let mut extend = self.cpu.registers.ccr.extend;
             let mut value = register.read_from(&self.cpu.registers) as $t;
             for _ in 0..rotates {
                 let carry = value.bit($carry_bit);
-                let rotating_in = impl_rotate_register_op!(@set_carry carry $(, self.cpu.registers.ccr.$extend )?);
-
-                value = (value $operator 1) | (<$t>::from(rotating_in) $( $opposite_op $opposite_shift )? );
-
-                self.cpu.registers.ccr.carry = carry;
-                $(
-                    self.cpu.registers.ccr.$extend = carry;
-                )?
+                value = (value $operator 1) | (<$t>::from(extend) $( $opposite_op $opposite_shift )? );
+                extend = carry;
             }
 
             register.$register_write_method(&mut self.cpu.registers, value);
 
-            self.cpu.registers.ccr.zero = value == 0;
-            self.cpu.registers.ccr.negative = value.sign_bit();
+            self.cpu.registers.ccr = ConditionCodes {
+                carry: extend,
+                overflow: false,
+                zero: value == 0,
+                negative: value.sign_bit(),
+                extend,
+            };
 
             rotates.into()
         }
@@ -276,6 +295,7 @@ macro_rules! impl_rotate_register_op {
 
 macro_rules! impl_tst {
     ($name:ident, $read_method:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
             let value = self.$read_method(source)?;
 
@@ -306,6 +326,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     impl_bit_op_to_sr!(ori_to_sr, |);
     impl_bit_op_to_sr!(eori_to_sr, ^);
 
+    #[inline(always)]
     pub(super) fn btst(
         &mut self,
         source: AddressingMode,
@@ -347,37 +368,35 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         if value.bit(bit) { value & !(1 << bit) } else { value | (1 << bit) }
     });
 
-    impl_shift_register_op!(asl_register_u8, <<, i8, u8, write_byte_to, carry: 7, set overflow);
-    impl_shift_register_op!(asl_register_u16, <<, i16, u16, write_word_to, carry: 15, set overflow);
-    impl_shift_register_op!(asl_register_u32, <<, i32, u32, write_long_word_to, carry: 31, set overflow);
+    impl_shift_register_op!(asl_register_u8, left, u8, u8, write_byte_to, overflow: left);
+    impl_shift_register_op!(asr_register_u8, right, i8, u8, write_byte_to, overflow: none);
+    impl_shift_register_op!(lsl_register_u8, left, u8, u8, write_byte_to, overflow: none);
+    impl_shift_register_op!(lsr_register_u8, right, u8, u8, write_byte_to, overflow: none);
 
-    impl_shift_register_op!(asr_register_u8, >>, i8, u8, write_byte_to, carry: 0, set overflow);
-    impl_shift_register_op!(asr_register_u16, >>, i16, u16, write_word_to, carry: 0, set overflow);
-    impl_shift_register_op!(asr_register_u32, >>, i32, u32, write_long_word_to, carry: 0, set overflow);
+    impl_shift_register_op!(asl_register_u16, left, u16, u16, write_word_to, overflow: left);
+    impl_shift_register_op!(asr_register_u16, right, i16, u16, write_word_to, overflow: none);
+    impl_shift_register_op!(lsl_register_u16, left, u16, u16, write_word_to, overflow: none);
+    impl_shift_register_op!(lsr_register_u16, right, u16, u16, write_word_to, overflow: none);
 
-    impl_shift_register_op!(lsl_register_u8, <<, u8, u8, write_byte_to, carry: 7);
-    impl_shift_register_op!(lsl_register_u16, <<, u16, u16, write_word_to, carry: 15);
-    impl_shift_register_op!(lsl_register_u32, <<, u32, u32, write_long_word_to, carry: 31);
+    impl_shift_register_op!(asl_register_u32, left, u32, u32, write_long_word_to, overflow: left);
+    impl_shift_register_op!(asr_register_u32, right, i32, u32, write_long_word_to, overflow: none);
+    impl_shift_register_op!(lsl_register_u32, left, u32, u32, write_long_word_to, overflow: none);
+    impl_shift_register_op!(lsr_register_u32, right, u32, u32, write_long_word_to, overflow: none);
 
-    impl_shift_register_op!(lsr_register_u8, >>, u8, u8, write_byte_to, carry: 0);
-    impl_shift_register_op!(lsr_register_u16, >>, u16, u16, write_word_to, carry: 0);
-    impl_shift_register_op!(lsr_register_u32, >>, u32, u32, write_long_word_to, carry: 0);
+    impl_rotate_register_op!(rol_register_u8, rotate_left, u8, write_byte_to, carry: 0);
+    impl_rotate_register_op!(ror_register_u8, rotate_right, u8, write_byte_to, carry: 7);
+    impl_rotate_register_op!(rol_register_u16, rotate_left, u16, write_word_to, carry: 0);
+    impl_rotate_register_op!(ror_register_u16, rotate_right, u16, write_word_to, carry: 15);
+    impl_rotate_register_op!(rol_register_u32, rotate_left, u32, write_long_word_to, carry: 0);
+    impl_rotate_register_op!(ror_register_u32, rotate_right, u32, write_long_word_to, carry: 31);
 
-    impl_rotate_register_op!(rol_register_u8, <<, u8, write_byte_to, carry: 7);
-    impl_rotate_register_op!(rol_register_u16, <<, u16, write_word_to, carry: 15);
-    impl_rotate_register_op!(rol_register_u32, <<, u32, write_long_word_to, carry: 31);
+    impl_rotate_thru_extend_register_op!(roxl_register_u8, <<, u8, write_byte_to, carry: 7);
+    impl_rotate_thru_extend_register_op!(roxl_register_u16, <<, u16, write_word_to, carry: 15);
+    impl_rotate_thru_extend_register_op!(roxl_register_u32, <<, u32, write_long_word_to, carry: 31);
 
-    impl_rotate_register_op!(ror_register_u8, >>, u8, write_byte_to, carry: 0, rotate_in: << 7);
-    impl_rotate_register_op!(ror_register_u16, >>, u16, write_word_to, carry: 0, rotate_in: << 15);
-    impl_rotate_register_op!(ror_register_u32, >>, u32, write_long_word_to, carry: 0, rotate_in: << 31);
-
-    impl_rotate_register_op!(roxl_register_u8, <<, u8, write_byte_to, carry: 7, thru extend);
-    impl_rotate_register_op!(roxl_register_u16, <<, u16, write_word_to, carry: 15, thru extend);
-    impl_rotate_register_op!(roxl_register_u32, <<, u32, write_long_word_to, carry: 31, thru extend);
-
-    impl_rotate_register_op!(roxr_register_u8, >>, u8, write_byte_to, carry: 0, rotate_in: << 7, thru extend);
-    impl_rotate_register_op!(roxr_register_u16, >>, u16, write_word_to, carry: 0, rotate_in: << 15, thru extend);
-    impl_rotate_register_op!(roxr_register_u32, >>, u32, write_long_word_to, carry: 0, rotate_in: << 31, thru extend);
+    impl_rotate_thru_extend_register_op!(roxr_register_u8, >>, u8, write_byte_to, carry: 0, rotate_in: << 7);
+    impl_rotate_thru_extend_register_op!(roxr_register_u16, >>, u16, write_word_to, carry: 0, rotate_in: << 15);
+    impl_rotate_thru_extend_register_op!(roxr_register_u32, >>, u32, write_long_word_to, carry: 0, rotate_in: << 31);
 
     impl_not!(not_byte, read_byte_resolved_as_result, write_byte_resolved_as_result, OpSize::Byte);
     impl_not!(not_word, read_word_resolved, write_word_resolved, OpSize::Word);
@@ -387,6 +406,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     impl_clr!(clr_word, read_word_resolved, write_word_resolved, OpSize::Word);
     impl_clr!(clr_long_word, read_long_word_resolved, write_long_word_resolved, OpSize::LongWord);
 
+    #[inline(always)]
     pub(super) fn ext(&mut self, size: OpSize, register: DataRegister) -> u32 {
         let (zero, sign) = match size {
             OpSize::Word => {
@@ -415,6 +435,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         4
     }
 
+    #[inline(always)]
     pub(super) fn swap(&mut self, register: DataRegister) -> u32 {
         let [b3, b2, b1, b0] = register.read_from(&self.cpu.registers).to_be_bytes();
         let value = u32::from_be_bytes([b1, b0, b3, b2]);
@@ -431,6 +452,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         4
     }
 
+    #[inline(always)]
     pub(super) fn asd_register(
         &mut self,
         size: OpSize,
@@ -478,6 +500,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(shift_memory_cycles(dest))
     }
 
+    #[inline(always)]
     pub(super) fn lsd_register(
         &mut self,
         size: OpSize,
@@ -523,6 +546,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(shift_memory_cycles(dest))
     }
 
+    #[inline(always)]
     pub(super) fn rod_register(
         &mut self,
         size: OpSize,
@@ -572,6 +596,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(shift_memory_cycles(dest))
     }
 
+    #[inline(always)]
     pub(super) fn roxd_register(
         &mut self,
         size: OpSize,
@@ -646,6 +671,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     }
 }
 
+#[inline(always)]
 fn shift_register_cycles(size: OpSize, shifts: u32) -> u32 {
     let base_cycles = match size {
         OpSize::Byte | OpSize::Word => 6,

@@ -14,6 +14,7 @@
 //!   objects/"sprites" that are partially offscreen will not display at all until they are entirely
 //!   onscreen.
 
+use crate::decoded::Op;
 use md_bits::{GetBit, U16Ext};
 use std::array;
 
@@ -159,15 +160,17 @@ pub struct CpuCache {
     tags: Box<Tags>,
     lru_bits: [u8; CACHE_ENTRIES],
     control: CacheControlRegister,
-    /// Not in a state, and dropped when one is loaded.
+    /// This and the next are not in a state, and dropped when one is loaded.
     code: CodeLine,
+    decoded: Box<Decoded>,
 }
 
 impl forge_state::Stateful for CpuCache {
     fn state(&mut self, io: &mut forge_state::StateIo) {
-        let Self { ram, tags, lru_bits, control, code } = self;
+        let Self { ram, tags, lru_bits, control, code, decoded } = self;
         if io.loading() {
             *code = CodeLine::NONE;
+            decoded.lines.fill(false);
         }
         ram.state(io);
         tags.state(io);
@@ -185,8 +188,6 @@ impl forge_state::Stateful for CpuCache {
 struct CodeLine {
     /// The highest 28 bits of its address.
     line: u32,
-    /// Its words, as they are in `ram`.
-    words: [u16; 8],
     /// Where its first word is in `ram`.
     start: usize,
     /// Where its tag is, or [`Self::NO_TAG`]. The way is the one that was used last of this
@@ -196,8 +197,25 @@ struct CodeLine {
 
 impl CodeLine {
     /// No address has these 28 bits.
-    const NONE: Self = Self { line: !0, words: [0; 8], start: 0, tag: Self::NO_TAG };
+    const NONE: Self = Self { line: !0, start: 0, tag: Self::NO_TAG };
     const NO_TAG: (usize, usize) = (WAYS, CACHE_ENTRIES);
+}
+
+/// Instructions that were decoded, next to `ram`. Not in a state.
+#[derive(Debug, Clone)]
+struct Decoded {
+    ops: [Op; CACHE_RAM_LEN_WORDS],
+    /// Which lines have all of their words decoded as they are now.
+    lines: [bool; CACHE_RAM_LEN_WORDS / 8],
+}
+
+impl Decoded {
+    fn new() -> Box<Self> {
+        Box::new(Self {
+            ops: [Op::NOP; CACHE_RAM_LEN_WORDS],
+            lines: [false; CACHE_RAM_LEN_WORDS / 8],
+        })
+    }
 }
 
 impl CpuCache {
@@ -208,6 +226,7 @@ impl CpuCache {
             lru_bits: array::from_fn(|_| 0),
             control: CacheControlRegister::default(),
             code: CodeLine::NONE,
+            decoded: Decoded::new(),
         }
     }
 
@@ -235,20 +254,15 @@ impl CpuCache {
         if self.code.line != address >> 4 {
             return None;
         }
-        Some(self.code.words[(address as usize >> 1) & 7])
-    }
-
-    /// Remembers a line, and gives a word of it.
-    #[inline(always)]
-    fn remember(&mut self, address: u32, start: usize, tag: (usize, usize)) -> u16 {
-        let words: [u16; 8] = array::from_fn(|i| self.ram[(start + i) & (CACHE_RAM_LEN_WORDS - 1)]);
-        self.code = CodeLine { line: address >> 4, words, start, tag };
-        words[(address as usize >> 1) & 7]
+        Some(
+            self.ram[(self.code.start + ((address as usize >> 1) & 7)) & (CACHE_RAM_LEN_WORDS - 1)],
+        )
     }
 
     /// A word of `ram` was written.
     #[inline(always)]
     fn written(&mut self, word: usize) {
+        self.decoded.lines[(word >> 3) & (CACHE_RAM_LEN_WORDS / 8 - 1)] = false;
         if self.code.start == word & !7 {
             self.code.line = !0;
         }
@@ -258,15 +272,69 @@ impl CpuCache {
     /// changes nothing.
     #[inline(always)]
     pub fn code_line(&self) -> Option<(u32, &[u16; 8])> {
-        let CodeLine { line, words, .. } = &self.code;
-        if *line == CodeLine::NONE.line { None } else { Some((line << 4, words)) }
+        let CodeLine { line, start, .. } = self.code;
+        if line == CodeLine::NONE.line {
+            return None;
+        }
+        Some((line << 4, self.ram[start..].first_chunk()?))
     }
 
-    /// Reads an instruction as [`Self::read_u16`] does, and remembers its line. The highest three
-    /// bits of the address are 0.
+    /// Whether this is in the same line as the last instruction, for any address.
+    #[inline(always)]
+    pub fn is_code_line(&self, address: u32) -> bool {
+        self.code.line == address >> 4
+    }
+
+    /// Whether the line of the last instruction has to be found again.
+    #[inline(always)]
+    pub fn code_is_gone(&self) -> bool {
+        self.code.line == CodeLine::NONE.line
+    }
+
+    /// Where the line of the last instruction starts in `ram`.
+    #[inline(always)]
+    pub fn code_start(&self) -> usize {
+        self.code.start
+    }
+
+    /// The decoded instruction at this address, in the line that starts at `start`.
+    #[inline(always)]
+    pub fn op(&self, start: usize, address: u32) -> Op {
+        self.decoded.ops[(start + ((address as usize >> 1) & 7)) & (CACHE_RAM_LEN_WORDS - 1)]
+    }
+
+    /// Finds the line of an instruction as [`Self::read_u16`] does, or the data array does, and
+    /// remembers it. Its instructions are decoded. Gives where it starts in `ram`.
+    #[inline(always)]
+    pub fn find_code(&mut self, address: u32) -> Option<usize> {
+        let (start, tag) = match address >> 29 {
+            0 => {
+                let tag = self.cache_read(address, |_, way_idx, entry_idx| (way_idx, entry_idx))?;
+                (cache_ram_addr(tag.0, tag.1) >> 1, tag)
+            }
+            6 => ((address as usize >> 1) & (CACHE_RAM_LEN_WORDS - 1) & !7, CodeLine::NO_TAG),
+            _ => return None,
+        };
+        self.code = CodeLine { line: address >> 4, start, tag };
+        if !self.decoded.lines[(start >> 3) & (CACHE_RAM_LEN_WORDS / 8 - 1)] {
+            self.decode_line(start);
+        }
+        Some(start)
+    }
+
+    #[inline(never)]
+    fn decode_line(&mut self, start: usize) {
+        let words = &self.ram[start..][..8];
+        let mut ops = array::from_fn(|i| Op::decode(words[i]));
+        Op::combine(&mut ops);
+        self.decoded.ops[start..][..8].copy_from_slice(&ops);
+        self.decoded.lines[start >> 3] = true;
+    }
+
+    /// Reads an instruction from a line that is found as [`Self::find_code`] does.
     pub fn read_code(&mut self, address: u32) -> Option<u16> {
-        let tag = self.cache_read(address, |_, way_idx, entry_idx| (way_idx, entry_idx))?;
-        Some(self.remember(address, cache_ram_addr(tag.0, tag.1) >> 1, tag))
+        let start = self.find_code(address)?;
+        Some(self.ram[(start + ((address as usize >> 1) & 7)) & (CACHE_RAM_LEN_WORDS - 1)])
     }
 
     #[inline(always)]
@@ -340,6 +408,7 @@ impl CpuCache {
 
         let ram_addr = cache_ram_addr(way_idx, entry_idx) >> 1;
         self.ram[ram_addr..ram_addr + 8].copy_from_slice(&cache_line);
+        self.decoded.lines[ram_addr >> 3] = false;
 
         let cache_line_addr = ((address >> 1) & 7 & !1) as usize;
         let high: u32 = cache_line[cache_line_addr].into();
@@ -463,13 +532,6 @@ impl CpuCache {
     pub fn read_data_array_u8(&self, address: u32) -> u8 {
         let word = self.ram[((address >> 1) as usize) & (CACHE_RAM_LEN_WORDS - 1)];
         word.to_be_bytes()[(address & 1) as usize]
-    }
-
-    /// Reads an instruction as [`Self::read_data_array_u16`] does, and remembers its line. The
-    /// highest three bits of the address are 6. Reading the data array uses no way.
-    pub fn read_data_array_code(&mut self, address: u32) -> u16 {
-        let start = (address as usize >> 1) & (CACHE_RAM_LEN_WORDS - 1) & !7;
-        self.remember(address, start, CodeLine::NO_TAG)
     }
 
     // A29-31 = 110

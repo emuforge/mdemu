@@ -84,6 +84,19 @@ impl TimerA {
         self.overflow_flag &= !clear_overflow_flag;
     }
 
+    /// How many ticks it takes at least until the flag can change. Without a write, they only set it.
+    pub fn quiet_ticks(&self) -> u32 {
+        if self.overflow_flag || !self.overflow_flag_enabled {
+            u32::MAX
+        } else if self.enabled {
+            1024 - u32::from(self.counter)
+        } else if self.enabled_next {
+            1
+        } else {
+            u32::MAX
+        }
+    }
+
     pub fn write_interval_high(&mut self, value: u8) {
         self.interval = (self.interval & 3) | (u16::from(value) << 2);
     }
@@ -153,6 +166,19 @@ impl TimerB {
             self.counter = self.interval;
         }
         self.enabled = self.enabled_next;
+    }
+
+    /// How many ticks it takes at least until the flag can change. Without a write, they only set it.
+    pub fn quiet_ticks(&self) -> u32 {
+        if self.overflow_flag || !self.overflow_flag_enabled {
+            u32::MAX
+        } else if self.enabled {
+            u32::from(self.divider) + u32::from(Self::DIVIDER) * (255 - u32::from(self.counter))
+        } else if self.enabled_next {
+            1
+        } else {
+            u32::MAX
+        }
     }
 
     pub fn overflow_flag(&self) -> bool {

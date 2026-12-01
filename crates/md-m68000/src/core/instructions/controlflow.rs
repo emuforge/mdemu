@@ -11,6 +11,7 @@ const TRAP_VECTOR_OFFSET: u32 = 32;
 const OVERFLOW_VECTOR: u32 = 7;
 
 impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
+    #[inline(always)]
     fn resolve_to_memory_address(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         let resolved = self.resolve_address(source, OpSize::LongWord)?;
         let ResolvedAddress::Memory(address) = resolved else {
@@ -22,6 +23,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(address)
     }
 
+    #[inline(always)]
     pub(super) fn lea(
         &mut self,
         source: AddressingMode,
@@ -33,6 +35,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(effective_address_cycles(source))
     }
 
+    #[inline(always)]
     pub(super) fn pea(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         let address = self.resolve_to_memory_address(source)?;
         self.push_stack_u32(address)?;
@@ -40,6 +43,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(8 + effective_address_cycles(source))
     }
 
+    #[inline(always)]
     pub(super) fn jmp(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         let address = self.resolve_to_memory_address(source)?;
         self.jump_to_address(address)?;
@@ -47,6 +51,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(jump_cycles(source))
     }
 
+    #[inline(always)]
     pub(super) fn jsr(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         let address = self.resolve_to_memory_address(source)?;
         let old_pc = self.cpu.registers.pc;
@@ -56,6 +61,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(8 + jump_cycles(source))
     }
 
+    #[inline(always)]
     pub(super) fn link(&mut self, register: AddressRegister) -> ExecuteResult<u32> {
         let extension = self.fetch_operand()?;
         let displacement = extension as i16;
@@ -73,6 +79,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(16)
     }
 
+    #[inline(always)]
     pub(super) fn unlk(&mut self, register: AddressRegister) -> ExecuteResult<u32> {
         self.cpu.registers.set_sp(register.read_from(&self.cpu.registers));
 
@@ -82,6 +89,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(12)
     }
 
+    #[inline(always)]
     pub(super) fn ret(&mut self, restore_ccr: bool) -> ExecuteResult<u32> {
         if restore_ccr {
             let word = self.pop_stack_u16()?;
@@ -94,6 +102,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(if restore_ccr { 20 } else { 16 })
     }
 
+    #[inline(always)]
     pub(super) fn rte(&mut self) -> ExecuteResult<u32> {
         if !self.cpu.registers.supervisor_mode {
             return Err(Exception::PrivilegeViolation);
@@ -137,13 +146,13 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         }
     }
 
-    fn fetch_branch_displacement(&mut self, displacement: i8) -> ExecuteResult<(i16, bool)> {
-        Ok(if displacement == 0 {
-            let extension = self.fetch_operand()?;
-            (extension as i16, true)
-        } else {
-            (displacement.into(), false)
-        })
+    /// `displacement` is the one of the opcode. When that is none, it is the word after it.
+    #[inline(always)]
+    fn fetch_branch_displacement(&mut self, displacement: Option<i8>) -> ExecuteResult<i16> {
+        match displacement {
+            Some(displacement) => Ok(displacement.into()),
+            None => Ok(self.fetch_operand()? as i16),
+        }
     }
 
     pub(super) fn branch(
@@ -151,15 +160,24 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         condition: BranchCondition,
         displacement: i8,
     ) -> ExecuteResult<u32> {
+        self.branch_by(condition, (displacement != 0).then_some(displacement))
+    }
+
+    #[inline(always)]
+    pub(super) fn branch_by(
+        &mut self,
+        condition: BranchCondition,
+        in_opcode: Option<i8>,
+    ) -> ExecuteResult<u32> {
         let pc = self.cpu.registers.pc;
-        let (displacement, fetched_extension) = self.fetch_branch_displacement(displacement)?;
+        let displacement = self.fetch_branch_displacement(in_opcode)?;
 
         if condition.check(self.cpu.registers.ccr) {
             let address = pc.wrapping_add(displacement as u32);
             self.jump_to_address(address)?;
 
             Ok(10)
-        } else if fetched_extension {
+        } else if in_opcode.is_none() {
             Ok(12)
         } else {
             Ok(8)
@@ -167,8 +185,13 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     }
 
     pub(super) fn bsr(&mut self, displacement: i8) -> ExecuteResult<u32> {
+        self.bsr_by((displacement != 0).then_some(displacement))
+    }
+
+    #[inline(always)]
+    pub(super) fn bsr_by(&mut self, in_opcode: Option<i8>) -> ExecuteResult<u32> {
         let pc = self.cpu.registers.pc;
-        let (displacement, _) = self.fetch_branch_displacement(displacement)?;
+        let displacement = self.fetch_branch_displacement(in_opcode)?;
 
         self.push_stack_u32(self.cpu.registers.pc)?;
 
@@ -178,6 +201,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(18)
     }
 
+    #[inline(always)]
     pub(super) fn dbcc(
         &mut self,
         condition: BranchCondition,
@@ -203,6 +227,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         }
     }
 
+    #[inline(always)]
     pub(super) fn scc(
         &mut self,
         condition: BranchCondition,
@@ -244,6 +269,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     }
 }
 
+#[inline(always)]
 fn jump_cycles(addressing_mode: AddressingMode) -> u32 {
     match addressing_mode {
         AddressingMode::AddressIndirect(..) => 8,
@@ -256,6 +282,7 @@ fn jump_cycles(addressing_mode: AddressingMode) -> u32 {
     }
 }
 
+#[inline(always)]
 fn effective_address_cycles(addressing_mode: AddressingMode) -> u32 {
     match addressing_mode {
         AddressingMode::AddressIndirectIndexed(..) | AddressingMode::PcRelativeIndexed => 12,

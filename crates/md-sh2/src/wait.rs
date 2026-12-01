@@ -39,8 +39,9 @@ const MOST_READS: usize = 8;
 const FEWEST_PASSES: u64 = 16;
 /// How many runs have to stop close to each other before a pass is recorded.
 const CLOSE_RUNS: u8 = 2;
-/// How many runs nothing is recorded for after a loop that was no wait.
-const PAUSE: u8 = 12;
+/// How many runs nothing is recorded for after a loop that was no wait. It doubles each time, up
+/// to the second number, until one is.
+const PAUSE: (u8, u8) = (12, 192);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub(crate) enum Mode {
@@ -183,6 +184,8 @@ pub struct Wait {
     last_pc: u32,
     close: u8,
     pause: u8,
+    /// How long the last pause was, or 0 after a wait.
+    last_pause: u8,
 }
 
 impl Wait {
@@ -569,6 +572,7 @@ impl Sh2 {
         if self.wait.mode == Mode::Known {
             let left = bus.cycles_left();
             if self.wait.is_long_enough(left) && self.nothing_can_end_the_wait(bus) {
+                self.wait.last_pause = 0;
                 let passed = self.wait.count(slice, left);
                 bus.increment_cycle_counter(passed);
                 self.wait.write_registers(&mut self.registers);
@@ -593,7 +597,8 @@ impl Sh2 {
         self.wait = recorder.wait;
         if failed {
             self.wait.mode = Mode::Off;
-            self.wait.pause = PAUSE;
+            let pause = self.wait.last_pause.saturating_mul(2).clamp(PAUSE.0, PAUSE.1);
+            (self.wait.pause, self.wait.last_pause) = (pause, pause);
         }
         true
     }

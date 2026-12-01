@@ -321,7 +321,8 @@ impl MegaDrive {
         let mclk_cycles = bus.cycles.record_68k_instruction(pc, m68k_cycles, wait, halted);
 
         bus.running_mclk = mclk_cycles;
-        if bus.cycles.z80_parked && bus.z80_stirred {
+        // This step's time is already in the cycles
+        if bus.z80_stirred && bus.cycles.z80_parked || bus.cycles.ends_z80_wait(0) {
             self.leave_z80_wait();
         }
         let bus = &mut self.bus;
@@ -332,8 +333,14 @@ impl MegaDrive {
                     self.z80_waits.before(&self.z80);
                     self.z80.tick(bus);
                     bus.z80_stirred |= bus.is_exact();
-                    let stirred = &mut bus.z80_stirred;
-                    bus.cycles.z80_parked = self.z80_waits.after(pc, at, &mut self.z80, stirred);
+                    let (stirred, ym2612) = (&mut bus.z80_stirred, &mut bus.z80_read_ym2612);
+                    if let Some(ym2612) =
+                        self.z80_waits.after(pc, at, &mut self.z80, stirred, ym2612)
+                    {
+                        let end = bus.z80_wait_end(ym2612);
+                        bus.cycles.z80_parked_until = end;
+                        bus.cycles.z80_parked = end > bus.cycles.m68k_mclk_cycles;
+                    }
                 } else {
                     self.z80.tick(bus);
                 }

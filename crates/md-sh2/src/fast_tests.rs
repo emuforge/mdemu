@@ -1,6 +1,6 @@
 //! Tests that compare what is fast with the exact rules: random programs run on two processors.
-//! One uses [`Sh2::run`]. The other runs each slice, looks for each instruction with its tag, and
-//! looks at interrupts after each one.
+//! One uses [`Sh2::run`]. The other runs each slice, looks for each instruction with its tag, runs
+//! its function, and looks at interrupts after each one.
 
 use crate::wait::Mode;
 use crate::{BusInterface, Sh2};
@@ -391,6 +391,61 @@ fn a_short_loop_is_passed_until_the_branch_is_not_taken_or_a_slice_could_stop() 
             assert_eq!(passed, 3 * most);
             assert_eq!(both.fast.registers.gpr[3], count - most as u32);
             assert_eq!(both.fast.registers.gpr[7], 2 * (delayed * most) as u32);
+        }
+    }
+}
+
+#[test]
+fn each_instruction_that_is_decoded_does_what_its_function_does() {
+    let mut random = Random(0x0BAD_CAFE);
+    for i in 0..0x3000_u32 {
+        // Each of bits 15 to 12 and 7 to 0 three times, with a random register. After it comes a
+        // conditional branch, or another random instruction, and so on
+        let opcode = ((i & 0xF00) << 4 | (random.next() & 0xF) << 8 | i & 0xFF) as u16;
+        let mut bytes: Vec<u8> = (0..Outside::LEN).map(|_| random.next() as u8).collect();
+        let start = 0x400 + 2 * random.below(8) as usize;
+        let mut program = vec![opcode];
+        for _ in 0..6 {
+            program.push(match random.below(4) {
+                0 => 0x8900 | (random.below(4) << 9 | random.below(32)) as u16,
+                1 => 0x0009,
+                2 => 0x7000 | (random.next() as u16 & 0xFFF),
+                _ => random.next() as u16,
+            });
+        }
+        for (at, word) in (start..).step_by(2).zip(program) {
+            bytes[at..at + 2].copy_from_slice(&word.to_be_bytes());
+        }
+        let registers: [u32; 16] = std::array::from_fn(|_| match random.below(4) {
+            0 => random.next(),
+            region => ([0, 0, 1, 6][region as usize] << 29) | (0x400 + random.below(0x100)),
+        });
+        let (pr, gbr, mac) = (random.below(0x800) * 2, 0x400 + random.below(0x80), random.next());
+        let (sr, in_array) = (random.next() & 0x3F3, random.below(4) == 0);
+        let warm = random.below(2) == 0;
+        let mut both = Both::new(bytes.clone(), |cpu, bus| {
+            cpu.cache.write_control(1);
+            if warm {
+                // The code and what is near it are in the cache
+                for address in (0x400..0x500).step_by(16) {
+                    cpu.read_longword(address, bus);
+                }
+            }
+            cpu.registers.gpr = registers;
+            (cpu.registers.pr, cpu.registers.gbr) = (pr, gbr);
+            (cpu.registers.mach, cpu.registers.macl) = (mac, mac ^ 0x5555);
+            cpu.registers.sr = sr.into();
+            let mut pc = start as u32;
+            if in_array {
+                for (at, pair) in (0xC000_0000..).step_by(2).zip(bytes[..0x1000].as_chunks().0) {
+                    cpu.cache.write_data_array_u16(at, u16::from_be_bytes(*pair));
+                }
+                pc |= 0xC000_0000;
+            }
+            (cpu.registers.pc, cpu.registers.next_pc) = (pc, pc + 2);
+        });
+        for _ in 0..4 {
+            both.run(1 + u64::from(random.below(10)), 1 + u64::from(random.below(50)));
         }
     }
 }

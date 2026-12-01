@@ -48,14 +48,17 @@ impl Machine {
         for _ in 0..mclk / 70 {
             self.s32x.tick(70, 262, &mut self.cartridge);
         }
+        self.s32x.catch_up(&mut self.cartridge);
     }
 
     fn write(&mut self, address: u32, value: u16) {
-        self.s32x.m68k_write_register::<true>(address, value);
+        self.s32x.m68k_write_register::<true>(address, value, &mut self.cartridge);
     }
 
     fn port(&mut self, address: u32) -> u32 {
-        let mut word = |address| u32::from(self.s32x.m68k_read_register::<true>(address, 0));
+        let mut word = |address| {
+            u32::from(self.s32x.m68k_read_register::<true>(address, 0, &mut self.cartridge))
+        };
         (word(address) << 16) | word(address + 2)
     }
 
@@ -136,7 +139,7 @@ fn the_68000_can_be_done_with_the_ports_before_the_copy_is() {
 #[test]
 fn an_sh2_that_starts_again_has_its_cache_on_and_no_reset_to_handle() {
     let mut machine = Machine::new(1);
-    machine.s32x.reset();
+    machine.s32x.reset(&mut machine.cartridge);
     machine.write(0xA15100, 1);
     machine.run(1_000);
     machine.write(0xA15100, 3);
@@ -371,5 +374,82 @@ fn a_transfer_that_was_stopped_in_the_middle_leaves_the_next_one_in_step() {
         }
         assert!(!fifo.sh2_is_empty(), "{pushed} {popped}");
         assert_eq!([0; 4].map(|_: u16| fifo.pop()), [0, 1, 2, 3]);
+    }
+}
+
+#[test]
+fn getting_behind_is_the_same_as_running_in_each_step() {
+    let mut random = 0x1234_5678_u32;
+    let mut below = |end: u32| {
+        random ^= random << 13;
+        random ^= random >> 17;
+        random ^= random << 5;
+        (random >> 8) % end
+    };
+    for round in 0..8 {
+        let mut behind = Machine::new(0);
+        let mut exact = Machine::new(0);
+        let mut most_behind = 0;
+        for step in 0..40_000 {
+            let mclk = 7 * u64::from(4 + below(40));
+            let scanlines = if step % 10_000 < 5_000 { 262 } else { 263 };
+            behind.s32x.tick(mclk, scanlines, &mut behind.cartridge);
+            exact.s32x.tick(mclk, scanlines, &mut exact.cartridge);
+            exact.s32x.catch_up(&mut exact.cartridge);
+            most_behind = most_behind.max(behind.s32x.pending.len());
+
+            let (event, value) = (below(2_000), below(0x1_0000) as u16);
+            let word = 2 * below(0x40);
+            let outputs = [&mut behind, &mut exact].map(|Machine { s32x, cartridge }| {
+                match event {
+                    0..20 => s32x.m68k_read_register::<true>(0xA15100 + word, 0, cartridge),
+                    20..24 => s32x.m68k_read_register::<true>(0xA15180 + word % 16, 0, cartridge),
+                    24..28 => s32x.m68k_read_memory::<true>(0x840000 + word, 0, cartridge),
+                    28..32 => s32x.m68k_read_memory::<true>(0x880000 + word, 0, cartridge),
+                    _ => {
+                        match event {
+                            32..36 => {
+                                s32x.m68k_write_memory::<true>(0x840000 + word, value, cartridge);
+                            }
+                            36..44 => {
+                                let address = 0xA15120 + word % 16;
+                                s32x.m68k_write_register::<true>(address, value, cartridge);
+                            }
+                            44..48 => {
+                                let address = 0xA15130 + word % 16;
+                                s32x.m68k_write_register::<true>(address, value, cartridge);
+                            }
+                            // Who has the frame buffer, and RV and the DMA to the SH-2s
+                            48 => {
+                                let value = 3 | value & 0x8000;
+                                s32x.m68k_write_register::<true>(0xA15100, value, cartridge);
+                            }
+                            49 => {
+                                let value = value & 7;
+                                s32x.m68k_write_register::<true>(0xA15106, value, cartridge);
+                            }
+                            50 => s32x.reset(cartridge),
+                            51 => drop(s32x.sound(cartridge).pop()),
+                            _ => {}
+                        }
+                        0
+                    }
+                }
+            });
+            assert_eq!(outputs[0], outputs[1], "round {round}, step {step}");
+
+            if below(1_000) == 0 {
+                let states = [&mut behind, &mut exact].map(|Machine { s32x, cartridge }| {
+                    s32x.catch_up(cartridge);
+                    let mut io = StateIo::save();
+                    s32x.state(&mut io);
+                    io.into_bytes()
+                });
+                assert!(states[0] == states[1], "round {round}, step {step}");
+                while behind.s32x.sound(&mut behind.cartridge).pop().is_some() {}
+                while exact.s32x.sound(&mut exact.cartridge).pop().is_some() {}
+            }
+        }
+        assert!(most_behind > 100, "{most_behind}");
     }
 }

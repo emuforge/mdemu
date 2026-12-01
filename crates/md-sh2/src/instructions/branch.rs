@@ -17,7 +17,6 @@ macro_rules! impl_conditional_branch {
                 self.registers.next_pc = self.registers.pc.wrapping_add(2);
 
                 bus.increment_cycle_counter(2);
-                self.note_loop(opcode);
             }
         }
     }
@@ -32,23 +31,12 @@ macro_rules! impl_delayed_conditional_branch {
                 self.registers.next_op_in_delay_slot = true;
 
                 bus.increment_cycle_counter(1);
-                self.note_loop(opcode);
             }
         }
     }
 }
 
 impl Sh2 {
-    /// A branch was taken. Notes it if it could be the end of a short loop, all of which is in one
-    /// line of the cache.
-    #[inline(always)]
-    fn note_loop(&mut self, opcode: u16) {
-        if opcode as u8 >= 0xF6 {
-            self.looped = true;
-            self.look_again = true;
-        }
-    }
-
     // JMP @Rm
     // Unconditional jump
     pub(crate) fn jmp(&mut self, opcode: u16, bus: &mut impl BusInterface) {

@@ -300,21 +300,26 @@ This says what each one can see:
   with word RAM as it was.
 - **A sub CPU that word RAM stops** loses that time. The devices go on, but for the graphics chip.
 
-**What cannot be seen can be done later.** The devices can be left while they only count, and the
-sub CPU while it waits in a loop that changes nothing. [Performance](../performance.md) says why the
-result is the same. These bring them up to date:
+**What cannot be seen can be done later.** The devices can be left while they only count. The sub
+CPU can be up to 256 steps behind, and is left for longer while it waits. The ends of these steps
+are kept, so that each instruction still sees the devices as they are at the end of its own step.
+[Performance](../performance.md) says why the result is the same. These bring them up to date:
 
 | What | Why |
 |---|---|
-| The next sample of the disc or PCM, the timer's next count, or the graphics chip's end | it can change something. The decoder and its DMA go on with the disc's samples |
+| The drive's clock of 75 Hz, the timer's end, the graphics chip's end, or each of the disc's samples while the decoder can use DMA | it can change something. All else that time changes is only brought up to date when it is used |
+| The sub CPU uses something of the devices that time changes, such as PCM, the decoder or the stopwatch | it sees them at the end of its step. If it can make them due sooner, its batch ends at the last step before that |
 | The sub CPU starts the graphics chip, or hands over word RAM while it works | both depend on when it does that |
 | An interrupt that the sub CPU can take, or DMA to PRG RAM | it can end a wait. First, the sub CPU is put where it would be |
+| The main CPU reads or writes word RAM, or its DMA reads it | both processors use it. Only the sub CPU has to catch up |
+| The main CPU reads PRG RAM through its window | the same, and a wait is put where it is now, as it can write there |
 | The main CPU writes a register from `$A12000` on, or PRG RAM while the sub CPU is in reset | the sub CPU can wait for it, be held by it, or start with it |
-| The main CPU reads `$A12008` | this takes the word, and the next one comes |
+| The main CPU reads a register | the sub CPU may have written it. `$A1200C` is the stopwatch, so the devices catch up too. `$A12008` takes the word, and the next one comes |
 | Reset, loading a save, or making a savestate | everything has to be at the same time |
 
-The main CPU's other reads need nothing: devices that only count show nothing new, and a sub CPU
-that waits writes nothing.
+**A wait may call subroutines and write to PRG RAM,** if its registers and all that it wrote are as
+they were the last time. It ends when something could change what it reads, or when an interrupt that
+is enabled comes. Between frames, all of this is up to date.
 
 ## With a 32X
 

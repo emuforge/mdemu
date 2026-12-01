@@ -1,5 +1,6 @@
 //! What the Mega CD's own 68000 (the sub CPU) is connected to, and what the console sees of it.
 
+use crate::bus::Exact;
 use crate::mega_cd::cdc::{self, DeviceDestination, Rchip, RchipDmaArgs};
 use crate::mega_cd::cdd::CdDrive;
 use crate::mega_cd::disc::Inserted;
@@ -10,8 +11,10 @@ use crate::mega_cd::memory::{
 };
 use crate::mega_cd::rf5c164::Rf5c164;
 use crate::mega_cd::sound::Sound;
+use crate::mega_cd::time::Time;
 use crate::mega_cd::wordram::WordRam;
-use crate::mega_cd::{MASTER_CLOCK, SUB_CPU_DIVIDER, ScdCpu, backup, boot};
+use crate::mega_cd::{MASTER_CLOCK, ScdCpu, backup, boot};
+use crate::memory::four_words;
 use crate::video::TimingMode;
 use md_bits::{GetBit, U16Ext};
 use std::mem;
@@ -26,8 +29,8 @@ const RAM_CARTRIDGE_SIZE_BYTE: u8 = 0x04;
 
 const TIMER_DIVIDER: u64 = 1536;
 
-/// The PCM chip has a sample for each of this many of the sub CPU's cycles.
-const PCM_DIVIDER: u64 = 384;
+/// How many writes of the sub CPU are kept.
+const MOST_OLD_WORDS: usize = 64;
 
 const SUB_REGISTER_ADDRESS_MASK: u32 = 0x1FF;
 
@@ -51,16 +54,27 @@ pub struct Bus {
     /// What was written to the control of word RAM: where, what, and whether it is a word.
     control_writes: Vec<(u32, u16, bool)>,
     pub sound: Sound,
-    /// How many of the sub CPU's cycles there are until the PCM chip's next sample. It is only
-    /// known after its first one.
-    pcm_left: Option<u64>,
+    /// The time of all of this and of the sub CPU.
+    pub time: Time,
+    /// What was in PRG RAM before the sub CPU's first writes since [`Bus::watch_prg_ram`], and how
+    /// many writes there were.
+    old_words: [(u32, u16); MOST_OLD_WORDS],
+    prg_ram_writes: usize,
     /// The sub CPU did something else than to read what only the console, its own writes and DMA
-    /// change. These three are only used while it runs.
+    /// change, and to write to PRG RAM. All of these are only used while it runs.
     pub sub_did_more: bool,
-    /// It started the graphics chip.
-    pub graphics_started: bool,
+    /// It changed something that can make the devices due sooner. They had the time of its step
+    /// before that.
+    pub sub_changed_devices: bool,
+    /// It used something else than PRG RAM. Only then it can have changed the devices, be
+    /// blocked by word RAM, or have written to its control.
+    pub sub_used_more: bool,
+    /// The level of its interrupt ([`Bus::find_interrupt`]).
+    interrupt: u8,
     /// It cannot see interrupts now, as it is at a time before they were there.
     pub interrupts_held: bool,
+    /// Only tests can change this. Then the sub CPU reads each word of its program by itself.
+    pub exact: Exact,
 }
 
 forge_state::state_struct!(Bus {
@@ -79,7 +93,9 @@ forge_state::state_struct!(Bus {
     timer_divider,
     control_writes,
     sound,
-} skip { pcm_left, sub_did_more, graphics_started, interrupts_held });
+} skip {
+    time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact
+});
 
 impl Bus {
     pub fn new(disc: Option<Inserted>, timing: TimingMode) -> Self {
@@ -99,9 +115,14 @@ impl Bus {
             timer_divider: TIMER_DIVIDER,
             control_writes: Vec::with_capacity(5),
             sound: Sound::new(timing),
-            pcm_left: None,
+            time: Time::new(timing.master_clock(), 0, 0),
+            old_words: [(0, 0); MOST_OLD_WORDS],
+            prg_ram_writes: 0,
             sub_did_more: false,
-            graphics_started: false,
+            sub_changed_devices: false,
+            sub_used_more: false,
+            exact: Exact::default(),
+            interrupt: 0,
             interrupts_held: false,
         }
     }
@@ -118,6 +139,8 @@ impl Bus {
             && self.registers.prg_ram_bank < 4
             && (1..=TIMER_DIVIDER).contains(&self.timer_divider)
             && self.control_writes.len() < 1024
+            && self.time.cycles < 1 << 62
+            && self.time.cycles_left < self.time.console_clock
     }
 
     /// What keeps saves.
@@ -161,11 +184,26 @@ impl Bus {
         self.tick_pcm(sub_cycles);
     }
 
-    /// The same without the graphics chip.
-    pub fn tick_others(&mut self, cycles: u64, sub_cycles: u64) {
-        self.tick_drive(cycles);
-        self.tick_timers(cycles);
-        self.tick_pcm(sub_cycles);
+    /// Gives the devices the time until then.
+    pub fn advance(&mut self, end: u64) {
+        let (cycles, sub_cycles) = self.time.advance(end);
+        self.tick(cycles, sub_cycles);
+    }
+
+    /// The sub CPU is about to see or change something of the devices that their time changes also
+    /// when they are not due: they have the time of this step first. All of its instructions
+    /// in a step see them as they are at its end.
+    #[inline]
+    fn sync(&mut self) {
+        if let Some(end) = self.time.end_of_instruction_step() {
+            self.advance(end);
+        }
+    }
+
+    /// The same before something that can make them due sooner.
+    fn sync_and_change(&mut self) {
+        self.sync();
+        self.sub_changed_devices = true;
     }
 
     fn tick_drive(&mut self, cycles: u64) {
@@ -187,37 +225,33 @@ impl Bus {
         }
     }
 
-    fn tick_pcm(&mut self, mut cycles: u64) {
+    fn tick_pcm(&mut self, cycles: u64) {
         let sound = &mut self.sound;
-        // To know when its samples are, it goes cycle by cycle up to the first one
-        while self.pcm_left.is_none() && cycles != 0 {
-            self.pcm.tick(1, |(left, right)| {
-                sound.push_pcm([left, right]);
-                self.pcm_left = Some(PCM_DIVIDER);
-            });
-            cycles -= 1;
-        }
         self.pcm.tick(cycles, |(left, right)| sound.push_pcm([left, right]));
-        self.pcm_left = self.pcm_left.map(|left| {
-            if cycles < left { left - cycles } else { PCM_DIVIDER - (cycles - left) % PCM_DIVIDER }
-        });
     }
 
     /// Nothing that is not in a state is known after one was loaded.
     pub fn loaded(&mut self) {
-        self.pcm_left = None;
+        let Time { console_clock, cycles, cycles_left, .. } = self.time;
+        self.time = Time::new(console_clock, cycles, cycles_left);
         self.sub_did_more = true;
-        self.graphics_started = false;
+        self.sub_changed_devices = false;
     }
 
-    /// How many cycles there are until something may happen in [`Bus::tick`], and not only less
-    /// is left until then. `now` is how many there were in all. What the processors do cannot
-    /// bring it forward, except that the sub CPU can start the graphics chip.
-    pub fn cycles_until_due(&self, now: u64) -> u64 {
-        let sample = (MASTER_CLOCK - self.sample_cycles).div_ceil(CD_SAMPLES);
-        let pcm =
-            self.pcm_left.map_or(0, |left| (now / SUB_CPU_DIVIDER + left) * SUB_CPU_DIVIDER - now);
-        sample.min(pcm).min(self.timer_divider).min(self.graphics.cycles_until_due())
+    /// Finds when the devices are due, when they just had their time: when the drive's clock of
+    /// 75 Hz or DMA goes on, or when a timer or the graphics chip may end. All else is only
+    /// seen after [`Bus::sync`] or the console's catching up, as samples, the stopwatch and how
+    /// long the decoder's interrupt lasts.
+    pub fn find_due(&mut self) {
+        let samples = if self.cdc.can_dma() { 1 } else { self.drive.samples_until_75hz() };
+        let drive = (samples * MASTER_CLOCK - self.sample_cycles).div_ceil(CD_SAMPLES);
+        let timer = match (self.registers.timer_counter, self.registers.timer_interval) {
+            (0, 0) => None,
+            (0, interval) => Some(u64::from(interval)),
+            (counter, _) => Some(u64::from(counter) - 1),
+        };
+        let timer = timer.map_or(u64::MAX, |more| self.timer_divider + more * TIMER_DIVIDER);
+        self.time.set_due_in(drive.min(timer).min(self.graphics.cycles_until_due()));
     }
 
     fn tick_timers(&mut self, mut cycles: u64) {
@@ -251,11 +285,10 @@ impl Bus {
     // repeatedly. After that is word RAM
     pub fn main_read<const WORD: bool>(&self, address: u32) -> u16 {
         if address & 0x200000 != 0 {
-            let byte = |address| self.word_ram.main_cpu_read_ram(address);
             return if WORD {
-                u16::from_be_bytes([byte(address), byte(address + 1)])
+                self.word_ram.main_cpu_read_word(address)
             } else {
-                byte(address).into()
+                self.word_ram.main_cpu_read_ram(address).into()
             };
         }
         let word = if address & 0x20000 != 0 {
@@ -274,8 +307,7 @@ impl Bus {
     pub fn main_write<const WORD: bool>(&mut self, address: u32, value: u16) {
         if address & 0x200000 != 0 {
             if WORD {
-                self.word_ram.main_cpu_write_ram(address, value.msb());
-                self.word_ram.main_cpu_write_ram(address + 1, value.lsb());
+                self.word_ram.main_cpu_write_word(address, value);
             } else {
                 self.word_ram.main_cpu_write_ram(address, value as u8);
             }
@@ -295,7 +327,11 @@ impl Bus {
         // PRG RAM write protection applies in multiples of $200, and only to the sub CPU
         let write_protection_boundary = u32::from(self.registers.prg_ram_write_protect) * 0x200;
         if cpu == ScdCpu::Main || address >= write_protection_boundary {
-            let word = &mut self.prg_ram[(address >> 1) as usize];
+            let word = &mut self.prg_ram[(address >> 1) as usize % PRG_RAM_LEN_WORDS];
+            if let Some(old) = self.old_words.get_mut(self.prg_ram_writes) {
+                *old = (address >> 1, *word);
+            }
+            self.prg_ram_writes += 1;
             match (WORD, address.bit(0)) {
                 (true, _) => *word = value,
                 (false, false) => word.set_msb(value as u8),
@@ -461,6 +497,10 @@ impl Bus {
             0x000..=0x003 | 0x00E..=0x033 | 0x042..=0x057
         );
         self.sub_did_more |= !simple;
+        // The decoder's registers and data, and the stopwatch
+        if matches!(address & SUB_REGISTER_ADDRESS_MASK, 0x006..=0x00D) {
+            self.sync();
+        }
 
         let word = match address & SUB_REGISTER_ADDRESS_MASK {
             0x000 | 0x001 => {
@@ -581,6 +621,16 @@ impl Bus {
     fn sub_write_register<const WORD: bool>(&mut self, address: u32, value: u16) {
         let value_msb = if WORD { value.msb() } else { value as u8 };
         let value_lsb = value.lsb();
+
+        match address & SUB_REGISTER_ADDRESS_MASK {
+            // The decoder and its DMA, the stopwatch and the timer, and the chip's start
+            0x004..=0x00D | 0x030..=0x031 | 0x066..=0x067 => self.sync_and_change(),
+            // What the drive plays
+            0x000..=0x001 | 0x034..=0x035 | 0x042..=0x04B => self.sync(),
+            // The graphics chip only works while the sub CPU can use word RAM
+            0x002..=0x003 if self.graphics.is_working() => self.sync_and_change(),
+            _ => {}
+        }
 
         match address & SUB_REGISTER_ADDRESS_MASK {
             0x000 | 0x001 => {
@@ -707,8 +757,6 @@ impl Bus {
             }
             0x058..=0x067 => {
                 // Graphics coprocessor
-                let register = address & SUB_REGISTER_ADDRESS_MASK;
-                self.graphics_started |= matches!(register, 0x066 | 0x067);
                 if WORD {
                     self.graphics.write_register_word(address, value);
                 } else {
@@ -719,23 +767,28 @@ impl Bus {
         }
     }
 
+    /// Nearly all of what the sub CPU reads is PRG RAM.
+    #[inline]
     fn sub_read<const WORD: bool>(&mut self, address: u32) -> u16 {
+        if address & 0x80000 != 0 {
+            return self.sub_read_other::<WORD>(address);
+        }
+        let word = self.prg_ram[(address >> 1) as usize % PRG_RAM_LEN_WORDS];
+        if WORD { word } else { word.be_byte(address & 1).into() }
+    }
+
+    #[inline(never)]
+    fn sub_read_other<const WORD: bool>(&mut self, address: u32) -> u16 {
+        self.sub_used_more = true;
         // Only A0-A19 are connected for the sub CPU:
         //   https://gendev.spritesmind.net/forum/viewtopic.php?p=18935#p18935
         let address = address & 0xFFFFF;
         match address {
-            0x00000..=0x7FFFF => {
-                // PRG RAM
-                let word = self.prg_ram[(address >> 1) as usize];
-                if WORD { word } else { word.be_byte(address & 1).into() }
-            }
             0x80000..=0xDFFFF => {
                 // Word RAM
                 self.sub_did_more = true;
                 if WORD {
-                    let msb = self.word_ram.sub_cpu_read_ram(address);
-                    let lsb = self.word_ram.sub_cpu_read_ram(address + 1);
-                    u16::from_be_bytes([msb, lsb])
+                    self.word_ram.sub_cpu_read_word(address)
                 } else {
                     self.word_ram.sub_cpu_read_ram(address).into()
                 }
@@ -754,6 +807,7 @@ impl Bus {
                 // PCM sound chip (odd addresses)
                 // Canonically located at $F0000-$F3FFF, mirrored at $F4000-$F7FFF
                 self.sub_did_more = true;
+                self.sync();
                 if WORD || address.bit(0) {
                     self.pcm.read((address & 0x3FFF) >> 1).into()
                 } else {
@@ -763,27 +817,34 @@ impl Bus {
             0xF8000..=0xFFFFF => {
                 // Sub CPU registers
                 // Canonically located at $F8000-$F81FF, mirrored up to $FFFFF
-                self.sub_read_register::<WORD>(address)
+                let value = self.sub_read_register::<WORD>(address);
+                self.find_interrupt();
+                value
             }
-            _ => unreachable!("Value & 0xFFFFF is always <= 0xFFFFF"),
+            _ => unreachable!("PRG RAM is read in another place"),
         }
     }
 
+    /// So is most of what it writes.
+    #[inline]
     fn sub_write<const WORD: bool>(&mut self, address: u32, value: u16) {
+        if address & 0x80000 == 0 {
+            self.write_prg_ram::<WORD>(address & 0x7FFFF, value, ScdCpu::Sub);
+        } else {
+            self.sub_write_other::<WORD>(address, value);
+        }
+    }
+
+    #[inline(never)]
+    fn sub_write_other<const WORD: bool>(&mut self, address: u32, value: u16) {
         self.sub_did_more = true;
-        // Only A0-A19 are connected for the sub CPU:
-        //   https://gendev.spritesmind.net/forum/viewtopic.php?p=18935#p18935
+        self.sub_used_more = true;
         let address = address & 0xFFFFF;
         match address {
-            0x00000..=0x7FFFF => {
-                // PRG RAM
-                self.write_prg_ram::<WORD>(address, value, ScdCpu::Sub);
-            }
             0x80000..=0xDFFFF => {
                 // Word RAM
                 if WORD {
-                    self.word_ram.sub_cpu_write_ram(address, value.msb());
-                    self.word_ram.sub_cpu_write_ram(address + 1, value.lsb());
+                    self.word_ram.sub_cpu_write_word(address, value);
                 } else {
                     self.word_ram.sub_cpu_write_ram(address, value as u8);
                 }
@@ -800,6 +861,7 @@ impl Bus {
             0xF0000..=0xF7FFF => {
                 // PCM sound chip (odd addresses)
                 // Canonically located at $F0000-$F3FFF, mirrored at $F4000-$F7FFF
+                self.sync();
                 if WORD || address.bit(0) {
                     self.pcm.write((address & 0x3FFF) >> 1, value as u8);
                 }
@@ -814,9 +876,61 @@ impl Bus {
                     self.control_writes.push((address, value, WORD));
                 } else {
                     self.sub_write_register::<WORD>(address, value);
+                    self.find_interrupt();
                 }
             }
-            _ => unreachable!("value & 0xFFFFF is always <= 0xFFFFF"),
+            _ => unreachable!("PRG RAM is written in another place"),
+        }
+    }
+
+    /// From now on, the sub CPU's writes to PRG RAM are kept.
+    pub fn watch_prg_ram(&mut self) {
+        self.prg_ram_writes = 0;
+    }
+
+    /// Whether what the sub CPU wrote to since then is as it was. When it wrote too often to keep
+    /// all of it, this says that it is not.
+    pub fn prg_ram_is_as_it_was(&self) -> bool {
+        let Some(old) = self.old_words.get(..self.prg_ram_writes) else { return false };
+        // Only the first write to a word had what was there
+        old.iter().enumerate().all(|(n, &(at, word))| {
+            self.prg_ram[at as usize % PRG_RAM_LEN_WORDS] == word
+                || old[..n].iter().any(|other| other.0 == at)
+        })
+    }
+
+    /// The level of the sub CPU's interrupt.
+    pub fn interrupt(&self) -> u8 {
+        self.interrupt
+    }
+
+    /// Finds the level of the sub CPU's interrupt, before it runs. While it does, only what it does
+    /// itself can change it, and that finds it again.
+    pub fn find_interrupt(&mut self) {
+        self.interrupt = if self.interrupts_held { 0 } else { self.pending_interrupt() };
+    }
+
+    /// The highest level of interrupt that is there, without what holds it.
+    pub fn pending_interrupt(&self) -> u8 {
+        if self.registers.cdc_interrupt_enabled && self.cdc.interrupt_pending() {
+            // INT5: CDC interrupt
+            5
+        } else if self.registers.cdd_interrupt_enabled && self.drive.interrupt_pending() {
+            // INT4: CDD interrupt
+            4
+        } else if self.registers.timer_interrupt_enabled && self.registers.timer_interrupt_pending {
+            // INT3: Timer interrupt
+            3
+        } else if self.registers.software_interrupt_enabled
+            && self.registers.software_interrupt_pending
+        {
+            // INT2: Software interrupt from main CPU
+            2
+        } else if self.registers.graphics_interrupt_enabled && self.graphics.interrupt_pending() {
+            // INT1: Graphics interrupt
+            1
+        } else {
+            0
         }
     }
 
@@ -845,45 +959,38 @@ fn ram_cartridge(address: u32) -> usize {
 }
 
 impl md_m68000::BusInterface for Bus {
+    #[inline]
     fn read_byte(&mut self, address: u32) -> u8 {
         self.sub_read::<false>(address) as u8
     }
 
+    #[inline]
     fn read_word(&mut self, address: u32) -> u16 {
         self.sub_read::<true>(address)
     }
 
+    #[inline]
     fn write_byte(&mut self, address: u32, value: u8) {
         self.sub_write::<false>(address, value.into());
     }
 
+    #[inline]
     fn write_word(&mut self, address: u32, value: u16) {
         self.sub_write::<true>(address, value);
     }
 
-    fn interrupt_level(&self) -> u8 {
-        if self.interrupts_held {
-            0
-        } else if self.registers.cdc_interrupt_enabled && self.cdc.interrupt_pending() {
-            // INT5: CDC interrupt
-            5
-        } else if self.registers.cdd_interrupt_enabled && self.drive.interrupt_pending() {
-            // INT4: CDD interrupt
-            4
-        } else if self.registers.timer_interrupt_enabled && self.registers.timer_interrupt_pending {
-            // INT3: Timer interrupt
-            3
-        } else if self.registers.software_interrupt_enabled
-            && self.registers.software_interrupt_pending
-        {
-            // INT2: Software interrupt from main CPU
-            2
-        } else if self.registers.graphics_interrupt_enabled && self.graphics.interrupt_pending() {
-            // INT1: Graphics interrupt
-            1
-        } else {
-            0
+    #[inline]
+    fn ahead(&mut self, address: u32) -> Option<u64> {
+        // Only DMA could change PRG RAM while an instruction reads. Where the devices can do that,
+        // they are due, and they had their time before the step. So a sync does not do it
+        if self.exact.is_on() {
+            return None;
         }
+        four_words(&self.prg_ram[..], address & 0xFFFFF)
+    }
+
+    fn interrupt_level(&self) -> u8 {
+        self.interrupt
     }
 
     fn acknowledge_interrupt(&mut self, interrupt_level: u8) {
@@ -909,12 +1016,15 @@ impl md_m68000::BusInterface for Bus {
             }
             _ => {}
         }
+        self.find_interrupt();
     }
 
+    #[inline]
     fn halt(&self) -> bool {
         self.registers.sub_cpu_busreq
     }
 
+    #[inline]
     fn reset(&self) -> bool {
         self.registers.sub_cpu_reset
     }

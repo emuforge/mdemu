@@ -725,6 +725,20 @@ impl Ym2612 {
             | u8::from(self.timer_a.overflow_flag())
     }
 
+    /// How many ticks it takes at least until [`Ym2612::read_register`] can give something else, if
+    /// nothing is written.
+    pub fn quiet_ticks(&self) -> u32 {
+        let samples = self.timer_a.quiet_ticks().min(self.timer_b.quiet_ticks());
+        // The first sample is after what is left of the divider
+        let flags = (samples - 1)
+            .saturating_mul(FM_SAMPLE_DIVIDER.into())
+            .saturating_add(self.sample_divider.into());
+        match self.busy_cycles_remaining {
+            0 => flags,
+            busy => flags.min(busy.into()),
+        }
+    }
+
     #[inline]
     pub fn tick(&mut self, mut ticks: u32) {
         self.busy_cycles_remaining =
@@ -967,6 +981,49 @@ mod tests {
         assert_eq!(chip.read_register(), 0x80);
         chip.tick(1);
         assert_eq!(chip.read_register(), 0);
+    }
+
+    /// The Z80 is parked for as long as this says, so it must never be too long.
+    #[test]
+    fn what_is_read_does_not_change_before_the_quiet_ticks_have_passed() {
+        let mut seed = 0x2612_u64;
+        let mut random = |below: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed % below
+        };
+        let (mut changes, mut at_once) = (0, 0);
+        for _ in 0..3000 {
+            let mut chip = Ym2612::new();
+            for _ in 0..random(8) {
+                // Short intervals, all bits that control the timers, and some time between
+                let (address, value) = match random(4) {
+                    0 => (0x24, 0xF8 | random(8) as u8),
+                    1 => (0x25, random(4) as u8),
+                    2 => (0x26, 0xF0 | random(16) as u8),
+                    _ => (0x27, random(64) as u8),
+                };
+                chip.write_address_1(address);
+                chip.write_data(value);
+                chip.tick(random(900) as u32);
+            }
+            chip.write_address_1(0x27);
+            chip.write_data(random(64) as u8);
+            chip.tick(random(200) as u32);
+            let (before, quiet) = (chip.read_register(), chip.quiet_ticks());
+            assert!(quiet > 0);
+            for tick in 1..quiet.min(6000) {
+                chip.tick(1);
+                assert_eq!(chip.read_register(), before, "{tick} of {quiet}");
+            }
+            if quiet < 6000 {
+                chip.tick(1);
+                changes += 1;
+                at_once += u32::from(chip.read_register() != before);
+            }
+        }
+        assert!(changes > 500 && at_once > 300, "{changes} {at_once}");
     }
 
     /// The tables are made with functions that can differ between machines. What is kept of them

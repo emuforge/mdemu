@@ -7,6 +7,16 @@ use md_bits::U16Ext;
 const MAIN_WORDS: usize = 0x8000;
 const SOUND_BYTES: usize = 0x2000;
 
+/// The four words from this address on, the first one in the lowest bits. There are none at an odd
+/// address.
+#[inline(always)]
+pub fn four_words(words: &[u16], address: u32) -> Option<u64> {
+    // An odd address is far beyond the end
+    let start = address.rotate_right(1) as usize;
+    let four: &[u16; 4] = words.get(start..start + 4)?.try_into().ok()?;
+    Some(four.iter().rev().fold(0, |all, &word| all << 16 | u64::from(word)))
+}
+
 #[derive(Debug)]
 pub struct Memory {
     main: Box<[u16; MAIN_WORDS]>,
@@ -33,6 +43,12 @@ impl Memory {
     pub fn read_main<const WORD: bool>(&self, address: u32) -> u16 {
         let word = self.main[((address & 0xFFFF) >> 1) as usize];
         if WORD { word } else { word.be_byte(address & 1).into() }
+    }
+
+    /// Four words of the 68000's memory, if they are one after another.
+    #[inline]
+    pub fn main_ahead(&self, address: u32) -> Option<u64> {
+        four_words(&self.main[..], address & 0xFFFF)
     }
 
     #[inline]

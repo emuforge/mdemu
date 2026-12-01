@@ -21,6 +21,8 @@ use crate::video::{Color, FrameSize, TimingMode};
 use md_bits::{GetBit, U16Ext};
 use md_sh2::Sh2;
 
+/// How many steps of the 68000 the 32X can be behind.
+const MOST_PENDING: usize = 256;
 const M68K_DIVIDER: u64 = crate::timing::M68K_DIVIDER;
 /// The SH-2s' cycles for each one of the 68000's.
 const SH2_MULTIPLIER: u64 = 3;
@@ -51,6 +53,11 @@ pub struct Sega32X {
     hardware: Hardware,
     /// The 68000's vector for the horizontal interrupt, which is all that it can write of them.
     hint_vector: [u8; 4],
+    /// How long each step of the 68000 took that has not passed here yet, in order. It is empty
+    /// between frames, so it is not in a state.
+    pending: Vec<u32>,
+    /// How many lines the console's frame had in these steps.
+    scanlines: u16,
 }
 
 forge_state::state_struct!(Sega32X {
@@ -62,7 +69,7 @@ forge_state::state_struct!(Sega32X {
     slave_cycles,
     hardware,
     hint_vector,
-});
+} skip { pending, scanlines });
 
 impl Sega32X {
     pub fn new(timing: TimingMode, cartridge_present: bool) -> Self {
@@ -75,6 +82,8 @@ impl Sega32X {
             slave_cycles: 0,
             hardware: Hardware::new(timing, cartridge_present),
             hint_vector: [0; 4],
+            pending: Vec::new(),
+            scanlines: 0,
         }
     }
 
@@ -95,14 +104,34 @@ impl Sega32X {
     }
 
     /// The reset button.
-    pub fn reset(&mut self) {
+    pub fn reset(&mut self, cartridge: &mut Cartridge) {
+        self.catch_up(cartridge);
         self.hardware.registers.reset();
     }
 
     /// Runs it for as long as the console's VDP just did. `scanlines` is how many lines that
-    /// VDP's frame has.
+    /// VDP's frame has. It gets behind, until something outside could see or change what is here.
+    /// Then it goes through the same steps one after the other.
     #[inline]
-    pub fn tick(&mut self, mut mclk_cycles: u64, scanlines: u16, cartridge: &mut Cartridge) {
+    pub fn tick(&mut self, mclk_cycles: u64, scanlines: u16, cartridge: &mut Cartridge) {
+        if self.scanlines != scanlines || self.pending.len() >= MOST_PENDING {
+            self.catch_up(cartridge);
+            self.scanlines = scanlines;
+        }
+        self.pending.push(mclk_cycles as u32);
+    }
+
+    /// Runs the steps that it is behind.
+    pub fn catch_up(&mut self, cartridge: &mut Cartridge) {
+        let mut pending = std::mem::take(&mut self.pending);
+        for &mclk_cycles in &pending {
+            self.step(mclk_cycles.into(), self.scanlines, cartridge);
+        }
+        pending.clear();
+        self.pending = pending;
+    }
+
+    fn step(&mut self, mut mclk_cycles: u64, scanlines: u16, cartridge: &mut Cartridge) {
         while mclk_cycles > 0 {
             let hardware = &mut self.hardware;
             // If an SH-2 is stalled on a cartridge ROM access, it unstalls when RV=0
@@ -197,12 +226,14 @@ impl Sega32X {
     }
 
     /// What the chip for PWM sound put out, for the mixer.
-    pub fn sound(&mut self) -> &mut Sound {
+    pub fn sound(&mut self, cartridge: &mut Cartridge) -> &mut Sound {
+        self.catch_up(cartridge);
         &mut self.hardware.pwm.sound
     }
 
     /// Puts its picture and the console's together, when the frame is complete.
-    pub fn composite_frame(&mut self, vdp: &mut crate::vdp::Vdp) {
+    pub fn composite_frame(&mut self, vdp: &mut crate::vdp::Vdp, cartridge: &mut Cartridge) {
+        self.catch_up(cartridge);
         if self.adapter_enabled() {
             self.hardware.vdp.composite_frame(vdp);
         }
@@ -254,6 +285,7 @@ impl Sega32X {
                 self.hint_vector[i] = value as u8;
             }
         } else if self.rom_to_vram() {
+            self.catch_up(cartridge);
             cartridge.write::<WORD>(address, value);
         }
     }
@@ -281,6 +313,7 @@ impl Sega32X {
         cartridge: &mut Cartridge,
     ) -> u16 {
         if (0x840000..=0x87FFFF).contains(&address) {
+            self.catch_up(cartridge);
             return match self.hardware.registers.vdp_access {
                 Access::M68k => part::<WORD>(address, self.hardware.vdp.read_frame_buffer(address)),
                 Access::Sh2 => 0xFFFF,
@@ -299,6 +332,7 @@ impl Sega32X {
         value: u16,
         cartridge: &mut Cartridge,
     ) {
+        self.catch_up(cartridge);
         if (0x840000..=0x87FFFF).contains(&address) {
             let vdp = &mut self.hardware.vdp;
             match self.hardware.registers.vdp_access {
@@ -314,7 +348,13 @@ impl Sega32X {
     }
 
     /// The 68000 reads $A15000 to $A15FFF: registers and the palette.
-    pub fn m68k_read_register<const WORD: bool>(&mut self, address: u32, open_bus: u16) -> u16 {
+    pub fn m68k_read_register<const WORD: bool>(
+        &mut self,
+        address: u32,
+        open_bus: u16,
+        cartridge: &mut Cartridge,
+    ) -> u16 {
+        self.catch_up(cartridge);
         let Hardware { registers, vdp, pwm, .. } = &mut self.hardware;
         let vdp_access = registers.vdp_access == Access::M68k;
         let word = match address & !1 {
@@ -329,7 +369,13 @@ impl Sega32X {
     }
 
     /// The 68000 writes there.
-    pub fn m68k_write_register<const WORD: bool>(&mut self, address: u32, value: u16) {
+    pub fn m68k_write_register<const WORD: bool>(
+        &mut self,
+        address: u32,
+        value: u16,
+        cartridge: &mut Cartridge,
+    ) {
+        self.catch_up(cartridge);
         let Hardware { registers, vdp, pwm, .. } = &mut self.hardware;
         let vdp_access = registers.vdp_access == Access::M68k;
         // A byte is put into what the register has

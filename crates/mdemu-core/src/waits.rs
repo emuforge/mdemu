@@ -40,8 +40,9 @@ enum Found {
 /// What was found of the program so far. None of it is saved.
 #[derive(Debug)]
 pub struct Waits {
-    /// The 68000 when it last went back.
+    /// The 68000 when it last went back, if `has_last`.
     last: M68000,
+    has_last: bool,
     found: Found,
     steps: Vec<Step>,
 }
@@ -49,12 +50,12 @@ pub struct Waits {
 impl Waits {
     pub fn new() -> Self {
         let steps = Vec::with_capacity(MOST_STEPS);
-        Self { last: M68000::new(false), found: Found::Nothing, steps }
+        Self { last: M68000::new(false), has_last: false, found: Found::Nothing, steps }
     }
 
     /// Forgets all, as something else than running the console can have changed it.
     pub fn forget(&mut self) {
-        self.found = Found::Nothing;
+        (self.found, self.has_last) = (Found::Nothing, false);
     }
 
     /// Before a step.
@@ -82,9 +83,12 @@ impl Waits {
         if cpu.pc() > pc {
             return;
         }
-        if std::mem::take(stirred) || *cpu != self.last {
+        if std::mem::take(stirred) {
+            // Many loops write each time, and this is all that they cost
+            (self.found, self.has_last) = (Found::Nothing, false);
+        } else if !self.has_last || *cpu != self.last {
             self.last.clone_from(cpu);
-            self.found = Found::Nothing;
+            (self.found, self.has_last) = (Found::Nothing, true);
         } else if self.found == Found::Keeping {
             self.found = Found::Loop;
         } else {
@@ -119,8 +123,9 @@ struct Z80Step {
 /// What was found of the Z80's program so far. None of it is saved.
 #[derive(Debug)]
 pub struct Z80Waits {
-    /// The processor when it last went back.
+    /// The processor when it last went back, if `has_last`.
     last: Z80,
+    has_last: bool,
     found: Found,
     steps: Vec<Z80Step>,
     /// When the loop began, in master clock cycles.
@@ -133,12 +138,20 @@ pub struct Z80Waits {
 impl Z80Waits {
     pub fn new() -> Self {
         let steps = Vec::with_capacity(MOST_STEPS);
-        Self { last: Z80::new(), found: Found::Nothing, steps, began: 0, cycles: 0, r: 0 }
+        Self {
+            last: Z80::new(),
+            has_last: false,
+            found: Found::Nothing,
+            steps,
+            began: 0,
+            cycles: 0,
+            r: 0,
+        }
     }
 
     /// Forgets all. The Z80 is not parked.
     pub fn forget(&mut self) {
-        self.found = Found::Nothing;
+        (self.found, self.has_last) = (Found::Nothing, false);
     }
 
     /// Before a step.
@@ -154,10 +167,18 @@ impl Z80Waits {
         self.steps.push(Z80Step { cpu: cpu.clone(), cycles: 0 });
     }
 
-    /// After the first cycle of a step, which was at `at`, and began at `pc`. Says whether the Z80
-    /// is to be parked. `stirred` is taken each time that it goes back.
+    /// After the first cycle of a step, which was at `at`, and began at `pc`. When the Z80 can be
+    /// parked, says whether its loop reads the YM2612. `stirred` and `ym2612`, which says whether it
+    /// was read, are taken each time that the Z80 goes back.
     #[inline]
-    pub fn after(&mut self, pc: u16, at: u64, cpu: &mut Z80, stirred: &mut bool) -> bool {
+    pub fn after(
+        &mut self,
+        pc: u16,
+        at: u64,
+        cpu: &mut Z80,
+        stirred: &mut bool,
+        ym2612: &mut bool,
+    ) -> Option<bool> {
         let cycles = u64::from(cpu.t_cycles_left()) + 1;
         if self.found == Found::Keeping
             && let Some(step) = self.steps.last_mut()
@@ -165,23 +186,26 @@ impl Z80Waits {
             step.cycles = cycles;
         }
         if cpu.pc() > pc {
-            return false;
+            return None;
         }
-        if std::mem::take(stirred) | cpu.take_used_r() || !cpu.goes_on_as(&self.last) {
+        let ym2612 = std::mem::take(ym2612);
+        if std::mem::take(stirred) | cpu.take_used_r() {
+            (self.found, self.has_last) = (Found::Nothing, false);
+        } else if !self.has_last || !cpu.goes_on_as(&self.last) {
             self.last.clone_from(cpu);
-            self.found = Found::Nothing;
+            (self.found, self.has_last) = (Found::Nothing, true);
         } else if self.found == Found::Keeping {
             self.found = Found::Loop;
             self.cycles = self.steps.iter().map(|step| step.cycles).sum();
             self.began = at + cycles * Z80_DIVIDER - self.cycles * Z80_DIVIDER;
             let r = |cpu: &Z80| cpu.registers().r;
             self.r = u64::from(r(cpu).wrapping_sub(r(&self.steps[0].cpu)) & 0x7F);
-            return true;
+            return Some(ym2612);
         } else {
             self.steps.clear();
             self.found = Found::Keeping;
         }
-        false
+        None
     }
 
     /// The Z80 as it is at this time, and the time of its next cycle. It is not parked any more.

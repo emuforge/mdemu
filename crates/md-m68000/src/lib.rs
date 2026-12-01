@@ -19,6 +19,13 @@ pub trait BusInterface {
     /// Reads a word. The address is even.
     fn read_word(&mut self, address: u32) -> u16;
 
+    /// Reads a word of the program, which does the same as [`BusInterface::read_word`]. Only
+    /// where it looks first can be different.
+    #[inline]
+    fn read_program(&mut self, address: u32) -> u16 {
+        self.read_word(address)
+    }
+
     /// Writes a byte.
     fn write_byte(&mut self, address: u32, value: u8);
 
@@ -36,6 +43,25 @@ pub trait BusInterface {
     fn write_long_word(&mut self, address: u32, value: u32) {
         self.write_word(address, (value >> 16) as u16);
         self.write_word(address.wrapping_add(2), value as u16);
+    }
+
+    /// The four words of the program from this address on, the first one in the lowest bits, when
+    /// the address is even and they can be read together. Reading each of them has to do nothing
+    /// but to leave it on the bus, and they have to stay as they are until the instruction that
+    /// they are for has read all of them, whatever else it reads. A processor does that before it
+    /// writes or jumps.
+    ///
+    /// This is a bus that cannot do it. Everything is then read by itself.
+    #[inline(always)]
+    fn ahead(&mut self, address: u32) -> Option<u64> {
+        let _ = address;
+        None
+    }
+
+    /// The processor now reads this word of those that [`BusInterface::ahead`] gave.
+    #[inline(always)]
+    fn reads_ahead(&mut self, word: u16) {
+        let _ = word;
     }
 
     /// The level of the interrupt that is asked for, from 1 to 7, or 0 for none.

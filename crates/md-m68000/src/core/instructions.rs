@@ -3,6 +3,7 @@
 mod arithmetic;
 mod bits;
 mod controlflow;
+pub(super) mod handlers;
 mod load;
 mod table;
 
@@ -85,6 +86,7 @@ impl BranchCondition {
         Self::LessOrEqual,
     ];
 
+    #[inline(always)]
     fn check(self, ccr: ConditionCodes) -> bool {
         match self {
             Self::True => true,
@@ -465,6 +467,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     }
 }
 
+#[inline(always)]
 fn unary_op_cycles(size: OpSize, dest: AddressingMode) -> u32 {
     let mut cycles = match size {
         OpSize::Byte | OpSize::Word => 4,
@@ -486,7 +489,7 @@ fn unary_op_cycles(size: OpSize, dest: AddressingMode) -> u32 {
     cycles
 }
 
-#[inline]
+#[inline(always)]
 fn binary_op_cycles(size: OpSize, source: AddressingMode, dest: AddressingMode) -> u32 {
     let mut cycles = match size {
         OpSize::Byte | OpSize::Word => 4,

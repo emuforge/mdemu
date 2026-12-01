@@ -242,7 +242,7 @@ Where the Mega Drive is not as in the base, or not done:
   the chip does is not known.
 - **The YM2612** answers at each of its addresses as a YM3438 does, as in the base.
 - **The wait for the YM2612:** the base brings it up to date after each instruction, and
-  mdemu once a line and at each access. The results above are with that.
+  mdemu at each access and at the end of a frame. Each access sees the same time as before.
 - **Not there:** mice, adapters for more players (and J-Carts), light guns and other
   devices, and cartridges that lock onto another file.
 - **The time of the 68000's accesses** within an instruction is not emulated, as in

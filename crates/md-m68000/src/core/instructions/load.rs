@@ -4,12 +4,13 @@ use crate::BusInterface;
 use crate::core::instructions::{Direction, UspDirection};
 use crate::core::{
     AddressRegister, AddressingMode, ConditionCodes, DataRegister, Exception, ExecuteResult,
-    InstructionExecutor, OpSize, Registers, ResolvedAddress,
+    InstructionExecutor, OpSize, ResolvedAddress,
 };
-use md_bits::{GetBit, SignBit};
+use md_bits::SignBit;
 
 macro_rules! impl_move {
     ($name:ident, $read_method:ident, $write_method:ident, $size:expr) => {
+        #[inline(always)]
         pub(super) fn $name(
             &mut self,
             source: AddressingMode,
@@ -57,7 +58,7 @@ macro_rules! impl_exg {
 }
 
 impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
-    #[inline]
+    #[inline(always)]
     fn write_long_word_for_move(&mut self, dest: AddressingMode, value: u32) -> ExecuteResult<()> {
         match dest {
             AddressingMode::AddressIndirectPredecrement(register) => {
@@ -101,6 +102,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(12 + source.address_calculation_cycles(OpSize::Word))
     }
 
+    #[inline(always)]
     pub(super) fn move_to_sr(&mut self, source: AddressingMode) -> ExecuteResult<u32> {
         if !self.cpu.registers.supervisor_mode {
             return Err(Exception::PrivilegeViolation);
@@ -113,6 +115,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(12 + source.address_calculation_cycles(OpSize::Word))
     }
 
+    #[inline(always)]
     pub(super) fn moveq(&mut self, data: i8, register: DataRegister) -> u32 {
         register.write_long_word_to(&mut self.cpu.registers, data as u32);
 
@@ -139,10 +142,11 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         match direction {
             UspDirection::RegisterToUsp => {
                 let value = register.read_from(&self.cpu.registers);
-                self.cpu.registers.usp = value;
+                // This is supervisor mode, so the other one is A7 of user mode
+                self.cpu.registers.other_sp = value;
             }
             UspDirection::UspToRegister => {
-                let usp = self.cpu.registers.usp;
+                let usp = self.cpu.registers.other_sp;
                 register.write_long_word_to(&mut self.cpu.registers, usp);
             }
         }
@@ -150,20 +154,27 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
         Ok(4)
     }
 
+    #[inline(always)]
     pub(super) fn movem(
         &mut self,
         size: OpSize,
         addressing_mode: AddressingMode,
         direction: Direction,
     ) -> ExecuteResult<u32> {
-        let extension = self.fetch_operand()?;
+        let mut registers = self.fetch_operand()?;
+        let count = registers.count_ones();
+        let count_cycles = match size {
+            OpSize::Word => 4 * count,
+            OpSize::LongWord => 8 * count,
+            OpSize::Byte => panic!("MOVEM does not support size byte"),
+        };
         if let AddressingMode::AddressIndirectPredecrement(register) = addressing_mode {
-            return self.movem_predecrement(size, register, extension);
+            self.movem_predecrement(size, register, registers)?;
+            return Ok(8 + count_cycles);
         }
 
         let resolved_address = self.resolve_address(addressing_mode, size)?;
 
-        let iter = MultipleRegisterIter::new(extension);
         let (mut address, postinc_register) = match resolved_address {
             ResolvedAddress::Memory(address) => (address, None),
             ResolvedAddress::MemoryPostincrement { address, register, .. } => {
@@ -172,138 +183,76 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
             _ => panic!("MOVEM only supports addressing modes that resolve to a memory address"),
         };
 
-        let mut count = 0;
         match direction {
             Direction::RegisterToMemory => {
-                for register in iter {
-                    let value = register.read_from(&self.cpu.registers);
-                    match size {
-                        OpSize::Word => {
-                            self.write_bus_word(address, value as u16)?;
-                            address = address.wrapping_add(2);
-                        }
-                        OpSize::LongWord => {
-                            self.write_bus_long_word(address, value)?;
-                            address = address.wrapping_add(4);
-                        }
-                        OpSize::Byte => panic!("MOVEM does not support size byte"),
+                while registers != 0 {
+                    let value = self.cpu.registers.general[next_register(&mut registers)];
+                    if size == OpSize::Word {
+                        self.write_bus_word(address, value as u16)?;
+                        address = address.wrapping_add(2);
+                    } else {
+                        self.write_bus_long_word(address, value)?;
+                        address = address.wrapping_add(4);
                     }
-
-                    count += 1;
                 }
+
+                Ok(4 + addressing_mode.address_calculation_cycles(OpSize::Word) + count_cycles)
             }
             Direction::MemoryToRegister => {
-                for register in iter {
-                    match size {
-                        OpSize::Word => {
-                            if let Some(postinc_register) = postinc_register {
-                                postinc_register.write_long_word_to(
-                                    &mut self.cpu.registers,
-                                    address.wrapping_add(2),
-                                );
-                            }
+                if let Some(register) = postinc_register
+                    && registers != 0
+                {
+                    // Only the first read can end in an address error, which leaves it like this
+                    register.write_long_word_to(&mut self.cpu.registers, address.wrapping_add(2));
+                }
 
-                            let value = self.read_bus_word(address)? as i16 as u32;
-                            match register {
-                                Register::Address(register)
-                                    if Some(register) == postinc_register => {}
-                                _ => {
-                                    register.write_to(&mut self.cpu.registers, value);
-                                }
-                            }
-
-                            address = address.wrapping_add(2);
-                        }
-                        OpSize::LongWord => {
-                            if let Some(postinc_register) = postinc_register {
-                                postinc_register.write_long_word_to(
-                                    &mut self.cpu.registers,
-                                    address.wrapping_add(2),
-                                );
-                            }
-
-                            let value = self.read_bus_long_word(address)?;
-                            match register {
-                                Register::Address(register)
-                                    if Some(register) == postinc_register => {}
-                                _ => {
-                                    register.write_to(&mut self.cpu.registers, value);
-                                }
-                            }
-
-                            address = address.wrapping_add(4);
-                        }
-                        OpSize::Byte => panic!("MOVEM does not support size byte"),
-                    }
-
-                    count += 1;
+                while registers != 0 {
+                    let register = next_register(&mut registers);
+                    let value = if size == OpSize::Word {
+                        self.read_bus_word(address)? as i16 as u32
+                    } else {
+                        self.read_bus_long_word(address)?
+                    };
+                    self.cpu.registers.general[register] = value;
+                    address = address.wrapping_add(if size == OpSize::Word { 2 } else { 4 });
                 }
 
                 // Spurious read at the end of memory-to-register MOVEM (based on test ROM)
                 self.read_bus_word(address)?;
 
-                if let Some(postinc_register) = postinc_register {
-                    postinc_register.write_long_word_to(&mut self.cpu.registers, address);
+                // This is also so when it was one of the registers
+                if let Some(register) = postinc_register {
+                    register.write_long_word_to(&mut self.cpu.registers, address);
                 }
+
+                Ok(8 + addressing_mode.address_calculation_cycles(OpSize::Word) + count_cycles)
             }
         }
-
-        let count_cycles = match size {
-            OpSize::Word => 4 * count,
-            OpSize::LongWord => 8 * count,
-            OpSize::Byte => panic!("MOVEM does not support size byte"),
-        };
-        Ok(match direction {
-            Direction::MemoryToRegister => {
-                8 + addressing_mode.address_calculation_cycles(OpSize::Word) + count_cycles
-            }
-            Direction::RegisterToMemory => {
-                4 + addressing_mode.address_calculation_cycles(OpSize::Word) + count_cycles
-            }
-        })
     }
 
+    /// The bits are in the other order, so that the last register is the first one.
+    #[inline(always)]
     fn movem_predecrement(
         &mut self,
         size: OpSize,
         predec_register: AddressRegister,
-        extension: u16,
-    ) -> ExecuteResult<u32> {
-        let iter = MultipleRegisterIter::new_reverse(extension);
+        mut registers: u16,
+    ) -> ExecuteResult<()> {
         let mut address = predec_register.read_from(&self.cpu.registers);
 
-        let mut count = 0;
-        for register in iter {
-            match size {
-                OpSize::Word => {
-                    address = address.wrapping_sub(2);
-                    let value = register.read_from(&self.cpu.registers) as u16;
-                    self.write_bus_word(address, value)?;
-                }
-                OpSize::LongWord => {
-                    let value = register.read_from(&self.cpu.registers);
-                    let high_word = (value >> 16) as u16;
-                    let low_word = value as u16;
-
-                    address = address.wrapping_sub(2);
-                    self.write_bus_word(address, low_word)?;
-
-                    address = address.wrapping_sub(2);
-                    self.write_bus_word(address, high_word)?;
-                }
-                OpSize::Byte => panic!("MOVEM does not support size byte"),
+        while registers != 0 {
+            let value = self.cpu.registers.general[15 - next_register(&mut registers)];
+            address = address.wrapping_sub(2);
+            self.write_bus_word(address, value as u16)?;
+            if size == OpSize::LongWord {
+                address = address.wrapping_sub(2);
+                self.write_bus_word(address, (value >> 16) as u16)?;
             }
-
-            count += 1;
         }
 
         predec_register.write_long_word_to(&mut self.cpu.registers, address);
 
-        Ok(8 + match size {
-            OpSize::Word => 4 * count,
-            OpSize::LongWord => 8 * count,
-            OpSize::Byte => panic!("MOVEM does not support size byte"),
-        })
+        Ok(())
     }
 
     pub(super) fn movep(
@@ -360,72 +309,10 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
     impl_exg!(exg_data_address, DataRegister, AddressRegister);
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Register {
-    Data(DataRegister),
-    Address(AddressRegister),
-}
-
-impl Register {
-    fn read_from(self, registers: &Registers) -> u32 {
-        match self {
-            Self::Data(register) => register.read_from(registers),
-            Self::Address(register) => register.read_from(registers),
-        }
-    }
-
-    fn write_to(self, registers: &mut Registers, value: u32) {
-        match self {
-            Self::Data(register) => {
-                register.write_long_word_to(registers, value);
-            }
-            Self::Address(register) => {
-                register.write_long_word_to(registers, value);
-            }
-        }
-    }
-}
-
-#[derive(Debug, Clone)]
-struct MultipleRegisterIter {
-    mask: u16,
-    i: u8,
-    reverse: bool,
-}
-
-impl MultipleRegisterIter {
-    fn new(extension: u16) -> Self {
-        Self { mask: extension, i: 0, reverse: false }
-    }
-
-    fn new_reverse(extension: u16) -> Self {
-        Self { mask: extension, i: 0, reverse: true }
-    }
-}
-
-impl Iterator for MultipleRegisterIter {
-    type Item = Register;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        while self.i < 16 {
-            let i = self.i;
-            let bit = self.mask.bit(i);
-            self.i += 1;
-
-            if bit {
-                let i = if self.reverse { 15 - i } else { i };
-                return Some(to_register(i));
-            }
-        }
-
-        None
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        (0, Some(16))
-    }
-}
-
-fn to_register(i: u8) -> Register {
-    if i < 8 { Register::Data(DataRegister(i)) } else { Register::Address(AddressRegister(i - 8)) }
+/// Takes the lowest bit away, and gives its number, which is the one of a register.
+#[inline(always)]
+fn next_register(registers: &mut u16) -> usize {
+    let register = registers.trailing_zeros() as usize;
+    *registers &= *registers - 1;
+    register & 15
 }

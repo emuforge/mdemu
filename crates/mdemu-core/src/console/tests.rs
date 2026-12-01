@@ -175,6 +175,32 @@ fn sound_that_waits_for_the_end_of_a_frame_is_the_same() {
 }
 
 #[test]
+fn words_that_are_read_together_are_those_that_are_read_one_after_another() {
+    use md_m68000::BusInterface as _;
+
+    let bus = &mut start().bus;
+    for address in 0..0x10000 {
+        bus.memory.write_main::<false>(address, (address.wrapping_mul(0x9E37) >> 8) as u16 & 0xFF);
+    }
+    let mut found = 0;
+    let program = (0..0x2010).chain(0x1F_FFF0..0x20_0010);
+    for address in program.chain(0xDF_FFF0..0xE0_0010).chain(0xFE_FFF0..0x100_0010) {
+        (bus.open_bus, bus.stirred) = (0x1234, false);
+        let Some(words) = bus.ahead(address) else { continue };
+        found += 1;
+        assert_eq!((bus.open_bus, bus.stirred, address & 1), (0x1234, false, 0));
+        for i in 0..4 {
+            let word = (words >> (16 * i)) as u16;
+            bus.reads_ahead(word);
+            assert_eq!(bus.open_bus, word);
+            assert_eq!(bus.read_word(address + 2 * i), word, "{address:X}");
+            assert_eq!((bus.open_bus, bus.stirred), (word, false));
+        }
+    }
+    assert!(found > 0x8000, "{found}");
+}
+
+#[test]
 fn two_consoles_do_the_same() {
     let (mut one, mut two) = (start(), start());
     assert!(run(&mut one, 0..30) == run(&mut two, 0..30));
@@ -347,6 +373,48 @@ fn waiting_game() -> Vec<u8> {
     rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
     rom[0x1F0..0x1F3].copy_from_slice(b"JUE");
     rom
+}
+
+/// The same, but the Z80 waits for the YM2612: for its timers, for the end of its busy time, and
+/// with a loop that only keeps what it reads for a moment. It counts at $1F01, and writes to the YM2612.
+fn game_that_waits_for_the_ym2612() -> Vec<u8> {
+    let mut rom = waiting_game();
+    #[rustfmt::skip]
+    let z80 = [
+        0xF3, 0x31, 0xF0, 0x1F, 0x21, 0x00, 0x40,       // DI, LD SP, and LD HL, $4000
+        0x36, 0x24, 0x23, 0x36, 0xE0, 0x2B,             // Timer A: $24 is $E0
+        0x36, 0x26, 0x23, 0x36, 0xF0, 0x2B,             // Timer B: $26 is $F0
+        // The loop, at $13
+        0x36, 0x27, 0x23, 0x36, 0x3F, 0x2B,             // Both start, and their flags are cleared
+        0x7E, 0xE6, 0x80, 0x20, 0xFB,                   // LD A, (HL), AND $80, and JR NZ: busy
+        0x7E, 0xE6, 0x01, 0x28, 0xFB,                   // AND $01, and JR Z: timer A
+        0xCB, 0x4E, 0x28, 0xFC,                         // BIT 1, (HL), and JR Z: timer B
+        0x3A, 0x01, 0x1F, 0x3C, 0x32, 0x01, 0x1F,       // One more at $1F01
+        0x36, 0x2A, 0x23, 0x77, 0x2B,                   // It goes to the DAC
+        0x18, 0xDE,                                     // JR back to the loop
+    ];
+    rom[0x1000..0x1050].fill(0);
+    rom[0x1000..0x1000 + z80.len()].copy_from_slice(&z80);
+    rom
+}
+
+#[test]
+fn a_z80_that_waits_for_the_ym2612_does_the_same_as_an_exact_one() {
+    for region in [Region::Americas, Region::Europe] {
+        let game = game_that_waits_for_the_ym2612();
+        let settings = Settings { region: Some(region), ..Settings::default() };
+        let load = || MegaDrive::load(&game, None, &settings).unwrap();
+        let (mut fast, mut exact) = (load(), load());
+        exact.bus.exact.on = true;
+        for frame in 0..90 {
+            fast.run_frame(pads(frame));
+            exact.run_frame(pads(frame));
+            assert!(fast.sound() == exact.sound());
+            assert!(fast.save_state() == exact.save_state(), "frame {frame}");
+        }
+        let (parked, count) = (fast.waits_passed.1, fast.bus.memory.read_sound(0x1F01));
+        assert!(parked > 200 && count > 50, "{parked} {count}");
+    }
 }
 
 #[test]

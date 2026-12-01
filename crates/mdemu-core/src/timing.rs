@@ -27,6 +27,8 @@ pub struct CycleCounters {
     pub z80_halt: bool,
     /// The Z80 waits ([`crate::waits::Z80Waits`]), and `z80_mclk_cycles` can be behind.
     pub z80_parked: bool,
+    /// While it is parked, nothing that its loop reads changes by itself before this time.
+    pub z80_parked_until: u64,
 }
 
 forge_state::state_struct!(CycleCounters {
@@ -40,7 +42,7 @@ forge_state::state_struct!(CycleCounters {
     m68k_refresh_counter,
     vdp_owns_bus,
     z80_halt
-} skip { z80_parked });
+} skip { z80_parked, z80_parked_until });
 
 impl CycleCounters {
     #[inline]
@@ -57,6 +59,7 @@ impl CycleCounters {
             vdp_owns_bus: false,
             z80_halt: false,
             z80_parked: false,
+            z80_parked_until: 0,
         }
     }
 
@@ -173,12 +176,24 @@ impl CycleCounters {
         (self.m68k_mclk_cycles.saturating_sub(self.z80_mclk_cycles) / Z80_DIVIDER) as u32
     }
 
+    /// Whether what a parked Z80 waits for can change before the end of a step that takes so long.
+    #[inline]
+    pub fn ends_z80_wait(&self, mclk_cycles: u64) -> bool {
+        self.z80_parked && self.m68k_mclk_cycles + mclk_cycles >= self.z80_parked_until
+    }
+
     /// While the Z80 is parked, brings its time up to now.
     #[inline]
     pub fn pass_parked_z80(&mut self) {
         if self.z80_parked {
             self.pass_z80_cycles(self.z80_cycles_due());
         }
+    }
+
+    /// Before which of the Z80's times the YM2612 does not take so many more ticks.
+    #[inline]
+    pub fn ym2612_ticks_end(&self, ticks: u32) -> u64 {
+        self.ym2612_mclk_cycles + u64::from(ticks) * YM2612_DIVIDER
     }
 
     /// The Z80 passed these cycles.
