@@ -162,7 +162,7 @@ how:
   to the memory for saves, and why is not known: it does not use our calls for that. The change
   to `$344` by itself changed no game. Of 207 discs (a random sample, and the games that the
   changes affect), none became black. The Terminator now stops with an exception, where it was black
-  before. **Nobody has played any of these.** What stops the others that show nothing is open.
+  before. **Nobody had played any of these then,** and since then only The Terminator is known to have been played, with a later version. What stops the others that show nothing is open.
 - **More of these releases run after five further changes,** which `boot.rs` explains: the state after
   `$18`, the console's program at $FFFF0000, a sub CPU's program from the start of its sector, $364's time
   on a Japanese console, and a little time before the game's level 2. In runs of 2,500 frames, Battle
@@ -188,7 +188,7 @@ how:
   Both releases of Pitfall show pictures, and Radical Rex and Burai do not stop in these runs. Games are told that there is no cartridge for saves. Links, Dark Wizard (Japan), Dragon's Lair (Japan), Flashback and WonderMega
   show nothing or almost nothing. An interrupt for the sub CPU is dropped while that CPU has it off,
   and this rests on one game (Arslan Senki) and ares, not on a test of the hardware. 212 planted faults are found. **A person played Lunar: The Silver Star with this BIOS, and said that it plays and that the audio is solid.**
-  Which release, how far, and whether saves work were not said. **Nobody has said that they played the others with it.** In the lab (389 releases, 60 seconds each),
+  Which release, how far, and whether saves work were not said. **But for the three of 2026-12-01 above, nobody has said that they played the others with our BIOS since then.** In the lab (389 releases, 60 seconds each),
   380 show a picture and 336 did before. None lost its picture. Panic! and Flashback get into the game there, and Dragon's Lair (Japan) does in 120 seconds.
   Quiz Scramble, Egawa Suguru, Pro Yakyuu Super League, Dune (2) and Dynamic Country Club are scrambled too. The [results](https://emuforge.org/emulators/mdemu/compatibility/)
   list what is known to be wrong with each game.

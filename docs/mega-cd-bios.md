@@ -20,7 +20,7 @@ the way. It is for people who want to check it, go on with it or use the same wa
 > 51 are better, and 6 were flagged as worse. Both releases of The Terminator now get to their menu and then
 > stop, where they were black. The pictures of the other four were looked at, and nothing that worked is broken in them. Dungeon Master II
 > shows the same screens about five seconds later. A picture does not
-> say that a game works, and **only Lunar: The Silver Star is known to have been played with it**: the person who played it said that it plays, and that the audio is solid. The [public results](https://emuforge.org/emulators/mdemu/compatibility/) are from a separate
+> say that a game works, and **of that version, only Lunar: The Silver Star is known to have been played** (Microcosm, The Ninja Warriors and The Terminator were played with [a later one](#what-was-found-on-2026-12-01)): the person who played it said that it plays, and that the audio is solid. The [public results](https://emuforge.org/emulators/mdemu/compatibility/) are from a separate
 > run of the lab.
 
 ## What it rests on, and what it does not
@@ -387,7 +387,7 @@ played The Terminator, The Ninja Warriors and Microcosm, and said that they run 
 ## What was found on 2026-11-30
 
 **These are newer, and all of them are in mdemu.** Pictures are how many different ones a game showed in a short test run (mostly 2,500
-frames, about 40 seconds). Button presses were the same simple ones for most games. **Of these, only Lunar: The Silver Star is known to have
+frames, about 40 seconds). Button presses were the same simple ones for most games. **With that version, only Lunar: The Silver Star is known to have
 been played with it.**
 
 ### What the console has
