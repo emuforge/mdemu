@@ -320,9 +320,10 @@ nothing:
 return_from_exception:
         rte
 
-| Waits until a handler of the picture interrupt clears WAITS. Games' own ones do
+| Waits until a handler of the picture interrupt clears WAITS. Games' own ones do. Some look at bit 1,
+| and Wakusei Woodstock's sends its sprites only with bit 0
 wait_picture:
-        move.b  #2, WAITS
+        move.b  #3, WAITS
 1:      tst.b   WAITS
         bne     1b
         rts

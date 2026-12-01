@@ -461,9 +461,9 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     let late = [0xFF869C, 0xFF869E].map(|at| ram(console, at).to_be_bytes());
     assert!(late.iter().all(|[before, came]| before ^ came == 2), "{late:X?}");
     assert_eq!(late[0][0] ^ late[1][0], 2);
-    // What $308 sets while it waits. The sub CPU had $344's level 2 without an exchange
+    // What $308 sets while it waits: games need bit 1, and one needs bit 0. The sub CPU had $344's level 2 without an exchange
     let [waits, flag] = ram(console, 0xFF869A).to_be_bytes();
-    assert_eq!([waits, flag & 5], [2, 4]);
+    assert_eq!([waits, flag & 5], [3, 4]);
     // Two rows of three tiles of one kind
     for row in [0xFF8700, 0xFF8700 + 36] {
         let tiles = [0, 2, 4, 6].map(|n| ram(console, row + n));

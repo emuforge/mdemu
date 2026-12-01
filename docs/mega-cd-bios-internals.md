@@ -233,7 +233,7 @@ Without DMA, a transfer has 2,052 bytes: the sector's time and mode, and its 2,0
   and sets the zero flag when all are black.
 - **The video chip:** `$2B0` sets registers from a list, and updates the copy at `$FFFDB4`. `$2B4` to `$2CC` fill
   memory and draw tiles. `$2D0` and `$2D4` send data with DMA. `$2D8` and `$2DC` show the picture or not.
-- **Waiting for a picture:** `$308` sets `$FFFE26` to 2 and waits until it is 0. The game's level 6 handler has
+- **Waiting for a picture:** `$308` sets `$FFFE26` to 3 and waits until it is 0. Some games need bit 1, and Wakusei Woodstock needs bit 0. The game's level 6 handler has
   to clear it when it replaced ours.
 
 ## Saves

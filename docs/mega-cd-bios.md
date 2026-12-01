@@ -377,7 +377,7 @@ played The Terminator, The Ninja Warriors and Microcosm, and said that they run 
 | **Where programs start** | The console's at `$FFFF0000`, and the sub CPU's at the start of its sector | The Terminator's loop that clears memory, and Cobra, the only one of 419 discs that needs its sector's start |
 | **The console's calls** | The video chip, colours, tiles, DMA, controllers, waiting for a picture, and exchanging messages | What games pass, what they do right after a call, and where they wait |
 | **The exchange (`$344`)** | The two processors take turns to send each other 16 bytes | **Seen:** Ishii and Sega Classics do all of it themselves |
-| **Waiting for a picture (`$308`)** | Sets bit 1 of `$FFFE26` and waits until it is 0 | **Tested:** each bit, in eight games. Others did not let three of them go on |
+| **Waiting for a picture (`$308`)** | Sets bits 0 and 1 of `$FFFE26` and waits until it is 0 | **Tested:** each bit, in eight games. Only bit 1 let three of them go on. Bit 0 came [later](#what-was-found-on-2026-12-01) |
 | **The drive (`$5F22`)** | Music, pause, seeking, reading, and the state of the drive | Games' waits, and all 256 values for parts of the state |
 | **Sectors (`$8A` to `$8D`, `$96`)** | Waits for sectors, sends them and ends that. `$96` does not stop a read | How games call them, such as Dungeon Master II, which still takes a sector after `$96` |
 | **Saves (`$5F16`)** | Finds, loads, saves, deletes and formats | What games pass and check. **How files are kept is our own,** so saves from elsewhere cannot be used |
@@ -498,6 +498,7 @@ is right.**
 | The drive's state is at `$5E80`, where games also read it without asking | **Tested**: of all 256 values, only 1 lets The Ninja Warriors go on. `$5E91`, the last track, is its byte 17. That it is the same 32 bytes is **our own** reading of these two | The Ninja Warriors goes on after its title ([how](#the-same-state-in-another-place-the-ninja-warriors)) |
 | Bytes 16 and 17 are the first and last track, as plain numbers | The last one was **tested** in Lunar, as `$5E91`. The first one is a **guess** | |
 | After our code, the BIOS is `$FF` | **Tested** that the long `0` and `$00010000` stop the game, and that nearly all others do not. `$FF` is **our own** | The Terminator (2) gets into its first level ([how](#what-is-after-the-end-of-our-code-the-terminator)) |
+| `$308` makes `$FFFE26` 3, and not 2 | **Tested**: the player and the others in Wakusei Woodstock are there with 1, 3 and `$FF`, and not with 2, 6, 10 and `$82`. So it needs bit 0, and three other games need bit 1. That it is not more than these two is **our own** | **A player saw it:** the characters were only there after the menu was opened, and then followed the player. In 32 discs, each for 6,001 frames with and without buttons, only Wakusei Woodstock's pictures differ. Others were not run |
 | `$1F0` is compared with `J` | **Tested** in a second game: of all 256 values, only `J` changes the pictures of Sega Classics (USA, 5-in-1) | It does not explain its scrambled menu |
 
 **All 419 discs were logged** for 1,500 frames (about 25 seconds) without buttons. The stack and the drive's state, which nearly all games read, were left out.
