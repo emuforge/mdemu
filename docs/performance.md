@@ -68,6 +68,58 @@ frame, and it checks that waits of both processors were passed.
 Tests compare 25 kinds of SH-2 loops and 150 random programs with running them, with interrupts, DMA, resets and
 loaded states.
 
+## How much faster it is
+
+**Both tables compare mdemu only with its own older build:** `f5fe28a`, from before all of this work,
+and `c7bddf6`, which has all of it. Both ran on the same computer, with an AMD Ryzen 9 5950X and Linux.
+
+### The core, for each frame
+
+| Game | For | `f5fe28a` | `c7bddf6` | Now takes |
+|---|---|---|---|---|
+| Sonic The Hedgehog 3 (USA) | Mega Drive | 1.80 ms | 0.53 ms | 29% |
+| Gunstar Heroes (USA) | Mega Drive | 1.74 ms | 0.49 ms | 28% |
+| Castlevania: Bloodlines (USA) | Mega Drive | 1.59 ms | 0.43 ms | 27% |
+| Ecco the Dolphin (USA, Europe, Korea) | Mega Drive | 1.70 ms | 0.31 ms | 18% |
+| Thunder Force IV (Europe) | Mega Drive | 2.00 ms | 0.74 ms | 37% |
+| Silpheed (USA) | Mega CD | 2.20 ms | 0.57 ms | 26% |
+| Lunar: The Silver Star (USA) | Mega CD | 2.06 ms | 0.58 ms | 28% |
+| Virtua Fighter (Europe) | 32X | 7.79 ms | 4.56 ms | 59% |
+| Knuckles' Chaotix (Japan, USA) | 32X | 4.87 ms | 2.40 ms | 49% |
+| Doom (Europe) | 32X | 6.40 ms | 2.40 ms | 38% |
+
+**The geometric mean is 32% of the time, so the core is about three times as fast in these games.** It is the time that
+one CPU core takes for a frame, on average over 300 to 600 frames from frame 2,400 on. `mdemu-dev` presses the same
+buttons in both builds, which get into many games. It has no window and no sound output. Forge's `builds.py times --quiet` ran both builds in turns on one core, and
+ran again what other work on the computer disturbed. The lowest of three rounds counts. Before that, a copy of the new build was timed
+against itself: they differed by 0.5% on average, and by 1.6% at most. In each game, the 68000s' and the SH-2s' memory
+was the same in both builds at the end.
+
+*Final Fight CD* is not here. `c7bddf6` corrects its drive, so the two builds do not run the same thing any more.
+
+### The whole app
+
+| Game | `f5fe28a` | `c7bddf6` |
+|---|---|---|
+| Sonic The Hedgehog 3 | 16% | 7% |
+| Castlevania: Bloodlines | 13% | 6% |
+| Thunder Force IV | 14% | 8% |
+| Ecco the Dolphin | 17% | 7% |
+| Silpheed | 18% | 8% |
+| Lunar: The Silver Star | 14% | 6% |
+| Virtua Fighter | 44% | 26% |
+| Doom | 38% | 19% |
+
+**This is how much of one CPU core the app needs at the game's normal speed,** with all of its threads,
+its window and its sound. Each number is **one measurement of 15 seconds,** eight seconds after the start, in the games'
+intros and demos, with no buttons. A picture from each run was looked at: both builds show the same scene in each game. It was a Wayland
+desktop with KDE, OpenGL on an Intel Arc A750, and the `powersave` governor. Other work ran on the computer, and nothing was
+run again because of it. So this is less exact than the first table, and small differences mean nothing. What
+the desktop itself needs to show the window is not in it.
+
+**Neither table is a promise for another game or computer.** They are a few games, and parts of them.
+Other parts can need more time or less.
+
 ## What was checked
 
 [Development](development.md#after-a-change-for-speed) has the tools. The work was done in two parts.

@@ -31,9 +31,12 @@ the same main memory after each of 252,000 frames, and 25 32X games after each o
 - **Much less work for each frame, with the same output.** Many parts of the console are left alone until
   something could see what they do. Loops in which a processor only waits are passed, many dots
   are drawn at a time, and sound is mixed once a frame. It is all safe Rust. No shortcut knows any game, and none
-  needs a special kind of processor or a setting. The new core was compared with the one before this work
-  in 67 games for all three consoles. In all 163,500 frames, memory, picture, sound and state were the
-  same. These were parts of games, and not whole ones. [Performance](performance.md) explains each change,
+  needs a special kind of processor or a setting. **In ten games for all three consoles, the core took 32% of
+  the time that it took before this work,** on one computer: 18 to 37% for the Mega Drive and the Mega CD, and 38 to 59% for
+  the 32X. The work was done in two parts, and each was compared with the core from before it: 163,500
+  frames of 67 games, and 178,500 frames of 72. Memory, picture, sound and state were the same in all of
+  them. These were parts of games, and not whole ones. [Performance](performance.md) explains each change,
+  [how it was timed](performance.md#how-much-faster-it-is)
   and [what was checked](performance.md#what-was-checked).
 - **The region comes from the game itself,** and not from a list of games: from what the cartridge's
   header or the disc's security code says. A setting can change it.
