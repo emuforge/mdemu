@@ -44,6 +44,17 @@ fn value(text: &str) -> Option<Value> {
     value.address.is_multiple_of(2).then_some(value)
 }
 
+/// The addresses that `--only` names, from the first to the last one.
+pub fn only<'a>(get: impl Fn(&str) -> Option<&'a str>) -> Result<Option<Only>, String> {
+    let Some(text) = get("--only") else { return Ok(None) };
+    let hex = |text| u32::from_str_radix(text, 16).ok();
+    let ends = text.split_once('-').and_then(|(a, b)| Some(hex(a)?..=hex(b)?));
+    ends.filter(|ends| !ends.is_empty()).map(Some).ok_or_else(|| format!("--only {text}?"))
+}
+
+/// Which addresses `--repeats` shows.
+pub type Only = std::ops::RangeInclusive<u32>;
+
 /// What is traced, from the command's arguments.
 pub fn options<'a>(
     bios_reads: bool,
@@ -71,7 +82,13 @@ pub fn frames(at: Option<&str>, frames: usize) -> Result<Vec<usize>, String> {
 }
 
 /// Runs a game, and prints what was found.
-pub fn run(console: &mut MegaDrive, play: &Play, frames: &[usize], options: Options) {
+pub fn run(
+    console: &mut MegaDrive,
+    play: &Play,
+    frames: &[usize],
+    options: Options,
+    only: Option<&Only>,
+) {
     let (Some(&end), at) = (frames.last(), &frames[..frames.len().saturating_sub(1)]) else {
         return;
     };
@@ -92,7 +109,7 @@ pub fn run(console: &mut MegaDrive, play: &Play, frames: &[usize], options: Opti
             println!("{{\"picture\":{frame},\"hash\":\"{hash:016x}\",\"plain\":{plain}}}");
         }
     }
-    for line in lines(&trace::finish()) {
+    for line in lines(&trace::finish(), only) {
         println!("{line}");
     }
 }
@@ -106,12 +123,15 @@ fn read<By: Copy>(kind: &str, read: &Read<By>, by: fn(By) -> &'static str) -> St
     )
 }
 
-fn lines(report: &Report) -> Vec<String> {
+fn lines(report: &Report, only: Option<&Only>) -> Vec<String> {
     let mut lines: Vec<String> =
         report.bios_reads.iter().map(|found| read("bios", found, reader)).collect();
     for by in [Cpu::Console, Cpu::Sub] {
-        let of_this = report.repeats.iter().filter(|found| found.by == by);
-        lines.extend(of_this.take(REPEATS).map(|found| read("repeat", found, cpu)));
+        let wanted = |address| only.is_none_or(|only| only.contains(address));
+        let of_this =
+            report.repeats.iter().filter(|found| found.by == by && wanted(&found.address));
+        let most = if only.is_some() { usize::MAX } else { REPEATS };
+        lines.extend(of_this.take(most).map(|found| read("repeat", found, cpu)));
     }
     lines.extend(report.calls.iter().map(|call| {
         let hex = |all: [u32; 3]| all.map(|n| format!("\"{n:X}\"")).join(",");
@@ -145,6 +165,9 @@ mod tests {
         assert!(range("--calls", Some("5")).is_err());
         assert_eq!(frames(Some("3,9"), 10), Ok(vec![3, 9, 10]));
         assert!(frames(Some("10"), 10).is_err());
+        let only = |text| only(|name| (name == "--only").then_some(text));
+        assert_eq!(only("A10003-A10005"), Ok(Some(0xA1_0003..=0xA1_0005)));
+        assert!(only("5-4").is_err() && only("5").is_err());
     }
 
     #[test]
@@ -161,7 +184,10 @@ mod tests {
             calls: vec![call],
             used: vec![0, 7],
         };
-        let lines = lines(&report);
+        // With --only, all of these addresses are there, and no others
+        let count = |only: &Only| super::lines(&report, Some(only)).len() - 3;
+        assert_eq!([count(&(0x5E80..=0x5E80)), count(&(0x5E81..=0x5E90))], [REPEATS + 1, 0]);
+        let lines = lines(&report, None);
         assert_eq!(lines.len(), 1 + REPEATS + 1 + 1);
         assert_eq!(
             lines[0],

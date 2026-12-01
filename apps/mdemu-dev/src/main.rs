@@ -28,6 +28,9 @@ usage: mdemu-dev COMMAND GAME [options]
                   each time
   --idle N        N frames without any buttons, for intros and demos
   --start A-B     holds only Start from frame A to before frame B, as for a game that is paused
+  --press LIST    holds only these buttons from frame A to before frame B, as BUTTONS:A-B, with
+                  commas. BUTTONS has names with +: up, down, left, right, a, b, c, x, y, z,
+                  start, mode
   --skip N        `run` does not time the first N frames
   --region KIND   americas, japan or europe (default: what the game says)
   --32x           a disc gets a 32X, also when it does not say that it is for one
@@ -36,6 +39,7 @@ usage: mdemu-dev COMMAND GAME [options]
 Only for `trace` (docs/development.md). It also has a line for the picture after each frame of --at:
   --bios-reads    what the game's own code reads as data where the BIOS is
   --repeats A-B   what each place reads most often, from frame A to before frame B
+  --only A-B      only the addresses from A to B in hex, for --repeats. Then all of them are shown
   --calls A-B     the game's BIOS calls in these frames
   --value LIST    other values for one place at one address, as WHO:PLACE:ADDRESS=WORD in hex, with
                   commas. WHO is console, window (the console, in the sub CPU's BIOS) or sub
@@ -51,19 +55,48 @@ struct Play {
     idle: bool,
     random: bool,
     start: std::ops::Range<usize>,
+    presses: Vec<(std::ops::Range<usize>, Pad)>,
     frames: usize,
 }
 
 impl Play {
     fn step(&self, console: &mut MegaDrive, frame: usize) {
+        let pressed = self.presses.iter().find(|(frames, _)| frames.contains(&frame));
         let pad = match frame {
             _ if self.start.contains(&frame) => Pad { start: true, ..Pad::default() },
+            _ if pressed.is_some() => pressed.map(|(_, pad)| *pad).unwrap_or_default(),
             _ if self.idle => Pad::default(),
             _ if self.random => random(frame),
             _ => plays(frame),
         };
         console.run_frame([pad, Pad::default()]);
     }
+}
+
+/// `BUTTONS:A-B`.
+fn press(text: &str) -> Option<(std::ops::Range<usize>, Pad)> {
+    let (buttons, frames) = text.split_once(':')?;
+    let (from, to) = frames.split_once('-')?;
+    let mut pad = Pad::default();
+    for button in buttons.split('+') {
+        *match button {
+            "up" => &mut pad.up,
+            "down" => &mut pad.down,
+            "left" => &mut pad.left,
+            "right" => &mut pad.right,
+            "a" => &mut pad.a,
+            "b" => &mut pad.b,
+            "c" => &mut pad.c,
+            "x" => &mut pad.x,
+            "y" => &mut pad.y,
+            "z" => &mut pad.z,
+            "start" => &mut pad.start,
+            "mode" => &mut pad.mode,
+            _ => return None,
+        } = true;
+    }
+    let frames = from.parse().ok()?..to.parse().ok()?;
+    (!frames.is_empty()).then_some((frames, pad))
 }
 
 /// What goes through many menus, and then through many games.
@@ -194,7 +227,10 @@ fn run(args: &[String]) -> Result<(), String> {
         (0, 0) => number("--plays", 0)?,
         (0, frames) | (frames, _) => frames,
     };
-    let play = Play { idle: idle > 0, random: random > 0, start, frames };
+    let presses = get("--press").into_iter().flat_map(|all| all.split(','));
+    let presses = presses.map(|text| press(text).ok_or_else(|| format!("--press {text}?")));
+    let presses = presses.collect::<Result<_, _>>()?;
+    let play = Play { idle: idle > 0, random: random > 0, start, presses, frames };
     let out = || get("--out").ok_or("--out is needed");
     let end = path.extension().unwrap_or_default();
     let disc = ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
@@ -261,7 +297,7 @@ fn run(args: &[String]) -> Result<(), String> {
             let has = |name: &str| args.iter().any(|arg| arg == name);
             let frames = trace::frames(get("--at"), frames)?;
             let options = trace::options(has("--bios-reads"), get)?;
-            trace::run(&mut new()?, &play, &frames, options);
+            trace::run(&mut new()?, &play, &frames, options, trace::only(get)?.as_ref());
         }
         #[cfg(not(feature = "trace"))]
         "trace" => return Err("`trace` needs a build with --features trace".into()),
@@ -294,6 +330,16 @@ mod tests {
     }
 
     #[test]
+    fn only_the_buttons_that_are_named_are_pressed() {
+        let (frames, pad) = press("a+start:10-12").unwrap();
+        assert_eq!(frames, 10..12);
+        assert!(pad.a && pad.start && !pad.b && !pad.up);
+        for wrong in ["a", "a:5", "a:5-5", "a:6-5", "q:1-2", ":1-2", "a+:1-2"] {
+            assert!(press(wrong).is_none(), "{wrong}");
+        }
+    }
+
+    #[test]
     fn a_game_goes_on_the_same_after_its_state_is_loaded() {
         // Its first instructions count in its memory: addq.l #1,$FF0000 and a jump back
         let mut game = vec![0; 0x400];
@@ -301,7 +347,7 @@ mod tests {
         game[0x100..0x104].copy_from_slice(b"SEGA");
         game[0x200..0x208].copy_from_slice(&[0x52, 0xB9, 0, 0xFF, 0, 0, 0x60, 0xF8]);
         let new = || MegaDrive::load(&game, None, &Settings::default()).map_err(|e| e.to_string());
-        let play = Play { idle: false, random: true, start: 0..0, frames: 500 };
+        let play = Play { idle: false, random: true, start: 0..0, presses: vec![], frames: 500 };
         assert_eq!(reload(&play, &new), Ok(60));
         let (mut console, before) = (new().unwrap(), memory(&new().unwrap()));
         play.step(&mut console, 0);

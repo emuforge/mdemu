@@ -82,9 +82,12 @@ tools/bios.py show log.jsonl "Name of a game"
 tools/bios.py try $TRACE discs.json "Name of a game" --read sub:4389C:5E80 --at 2100,2700 --values byte
 ```
 
-1. **Find the frame in which the game stops,** with pictures. Run it with and without buttons (`--plays` and `--idle`).
+1. **Find the frame in which the game stops,** with pictures. Run it with and without buttons (`--plays` and `--idle`). **Look at whether the run
+   got to what you want to test.** When it did not, press what a player would: `--idle 5400 --press start:600-608,a:3600-3608` holds only
+   Start and then only A, in these frames. Try each button alone to see what it does.
 2. **Log what it reads again and again from that frame on** (`--repeats`). That is most likely what it waits for. Its first read of the same
-   address can be long before, and trying values there can show nothing. The core skips some waiting loops, so a place in one is counted
+   address can be long before, and trying values there can show nothing. `show` has the 25 reads that each processor makes most often. `--only A10000-A1001F` has all reads of these
+   addresses, such as the controllers' ports, which are read too seldom for that. The core skips some waiting loops, so a place in one is counted
    too few times. A loop in the main program can also wait for a picture, and then the game waits for something else.
 3. **Log what it reads where the BIOS is** (`--bios-reads`), also right before it crashes. A pointer that is 0 reads the start of
    the BIOS. `console` is the console's BIOS, `sub` is the sub CPU's at `$0` to `$5FFF`, `window` is that part as the console sees it,
