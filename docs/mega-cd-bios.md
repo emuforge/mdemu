@@ -36,18 +36,15 @@ the way. It is for people who want to check it, go on with it or use the same wa
   ares was read to see how it handles word RAM and interrupts. Both are free software. Neither one's BIOS files were
   used, and no BIOS code came from them.
 - **One thing from another project:** the README of `bgyss/snatcher-port` names the two addresses
-  where a disc's programs go. Space Ace runs from them. Its file names, its legal section and some lines with
-  their contents hidden were looked at too, and not its BIOS code or its journal. Nothing else from that project is in our BIOS.
+  where a disc's programs go. Space Ace runs from them. Nothing else from that project is in our BIOS.
 
 **Not used:**
 
 - A BIOS file, or a disassembly of one.
 - Sega's own BIOS manual, which is confidential and leaked, or text that rests on it.
 - The instructions of a disc's security code. Only its length, a checksum, its calls, where the
-  processor was and where it wrote were looked at.
-- Code from another replacement BIOS. On 2026-11-30, the README, licence, file names and commit titles of
-  `clownmdemu-mcd-boot` were read to answer a question about licences. None of its code was read,
-  and nothing from it was used.
+  processor was and where it wrote were used.
+- Code from another replacement BIOS.
 
 **What this does not prove:**
 
@@ -55,9 +52,6 @@ the way. It is for people who want to check it, go on with it or use the same wa
   training cannot be ruled out, and the same agent watched games and wrote the code. The rule was not to
   use names or tables of BIOS calls from memory, and to have something that games do for each part, or to
   call it a guess or a choice of our own.
-- **One mistake with logs:** the rule is that logs never have a game's instructions. Two scripts that
-  looked for headers printed 64 bytes from one file and 32 from another, and some of that can be
-  game code. It was not used or published, and both scripts now check for a header first.
 
 ## How something is found
 

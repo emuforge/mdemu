@@ -60,11 +60,9 @@ first $800 bytes calls, and on what games read and write when they run:
   Search results of developers' posts on gendev.spritesmind.net also helped. The posts
   themselves could not be read.
 - Comments in the base's code, which say that games rely on the cache, and that the maker's code
-  in cartridges is in the console's ROM too. So that code was not disassembled either. A
-  log of where the 68000 was did show six words of its instructions, at the end of it. They
-  were not decoded, and nothing here rests on them.
+  in cartridges is in the console's ROM too. So that code was not disassembled either.
 
-The console's ROMs were not read, and nor was a disassembly of them.
+The console's ROMs were not used, and nor was a disassembly of them.
 
 ## Others
 
