@@ -36,7 +36,7 @@ frame, and it checks that waits of both processors were passed.
 | What is done | Why the result is the same |
 |---|---|
 | **A dot of a layer is a byte,** with its colour, palette and priority. Cells of both planes are drawn whole, and several at once, and plane A is not drawn where the window is. Sprites are drawn 8 dots at a time, with masks that find collisions | Tests compare planes, the window and sprites with each dot by itself, 20,000 random cases for each, with everything that they leave for later lines. In a savestate, dots are still the three values that they were |
-| **Layers are put together with sums of bytes and no branches,** also with shadow and highlight, so the compiler can do several dots at a time. With the debug register and in borders, the exact rule draws each dot | A test compares all 2,097,152 combinations of a sprite's, plane A's and plane B's dot, with one backdrop colour |
+| **Layers are put together with sums of bytes and no branches,** also with shadow and highlight, so the compiler can do several dots at a time. With the debug register, the exact rule draws each dot | A test compares all 2,097,152 combinations of a sprite's, plane A's and plane B's dot, with one backdrop colour |
 | **A line's colours are made again only when they changed** | They are compared with the colour memory for each line. A loaded state cannot leave old ones |
 | **A row of a tile is taken apart at once:** 8 dots in one 64-bit number | A test compares random rows, also flipped, with each dot by itself |
 

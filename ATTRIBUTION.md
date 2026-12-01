@@ -86,8 +86,11 @@ The console's ROMs were not read, and nor was a disassembly of them.
 - **SingleStepTests' Z80 tests,** <https://github.com/SingleStepTests/z80>, MIT, at
   `ebe1875d48f374bcfd4b505d8eb8ee751568b5f7`, in the same way.
 
-This one is not used yet:
+This one is a second reference:
 
 - **ares,** <https://github.com/ares-emulator/ares>, ISC, at
-  `1875ec6ec4942e162b1ac84ed482dc8d960ed69f`: a second reference. What is ported from
-  it is named here first, with its notice in `licenses/`.
+  `1875ec6ec4942e162b1ac84ed482dc8d960ed69f`. It was read to see how it handles the Mega
+  CD's word RAM and interrupts. It is part of what one rule rests on: an interrupt
+  of the sub CPU that is turned off is dropped (`crates/mdemu-core/src/mega_cd/bus.rs`,
+  `docs/mega-cd-bios.md`). What is ported from it is named here first, with its notice in
+  `licenses/`.
