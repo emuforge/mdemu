@@ -363,7 +363,8 @@ yet, it reads the long at `$1C800`. That is in the BIOS's 128 KB, and our code i
 In the USA release, 0 and 1 stop it too, and the five others that were tried do not. The word at `$1C802` makes no difference when the first one is 0. With 1 there, it does: the
 Europe release stops with `$0001` and 0, and does not with `$0001` and `$FFFF`. **So it looks like the size of the whole long counts. Nearly all values are enough,** and there is no special
 number to find. Why the game reads there is not known. What our code does not use is now `$FF`, as in a ROM where nothing was written, up to
-`$1FFFF`. That is our own choice. In both releases, the same button presses as before now get into the first level, where the player runs and jumps. **Nobody has played it.**
+`$1FFFF`. That is our own choice. In both releases, the same button presses as before now get into the first level, where the player runs and jumps. A person has also
+played The Terminator, The Ninja Warriors and Microcosm, and said that they run and sound great. Which releases and how far were not said.
 
 ## What there was first
 
