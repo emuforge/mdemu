@@ -1140,6 +1140,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdemu-dev"
+version = "0.1.0"
+dependencies = [
+ "forge-app",
+ "forge-disc",
+ "mdemu-core",
+ "mdemu-disc",
+]
+
+[[package]]
 name = "mdemu-disc"
 version = "0.1.0"
 dependencies = [
