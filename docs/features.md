@@ -18,7 +18,7 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 | Standard button mapping, with every control able to be mapped again | started: every button in the menu, with one mapping for all |
 | The console's own saves | done |
 | Ten savestate slots for each game, with pictures, and starting from a state | done |
-| Settings kept between runs, and changed while a game runs | done. The region waits for a reset, as it is which console it is |
+| Settings kept between runs, and changed while a game runs | done. The region and "32X with discs" wait for a reset, as they are which console it is |
 | Rewind and fast forward, from forge | started: fast forward, in the app |
 | What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
 

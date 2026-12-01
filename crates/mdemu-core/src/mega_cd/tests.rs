@@ -256,6 +256,27 @@ impl Disc for MadeFor32X {
 }
 
 #[test]
+fn a_setting_gives_any_disc_a_32x_and_changes_no_cartridge() {
+    let settings = Settings { disc_32x: true, ..Settings::default() };
+    let load = |settings| MegaDrive::load_disc(made(), None, settings).unwrap();
+    let (mut without, mut with) = (load(&Settings::default()), load(&settings));
+    assert!(without.sdram().is_none() && with.sdram().is_some());
+    // A disc that says it needs one has one either way
+    for settings in [Settings::default(), settings] {
+        let console = MegaDrive::load_disc(Box::new(MadeFor32X), None, &settings).unwrap();
+        assert!(console.sdram().is_some());
+    }
+    // They are different consoles, so one does not take the other's state
+    let states = [without.save_state(), with.save_state()];
+    assert!(without.load_state(&states[1]).is_err() && with.load_state(&states[0]).is_err());
+    assert!(without.load_state(&states[0]).is_ok() && with.load_state(&states[1]).is_ok());
+
+    let mut cartridge = vec![0; 0x400];
+    cartridge[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+    assert!(MegaDrive::load(&cartridge, None, &settings).unwrap().sdram().is_none());
+}
+
+#[test]
 fn a_disc_can_bring_a_32x_which_does_not_change_what_the_mega_cd_has() {
     let load = || MegaDrive::load_disc(Box::new(MadeFor32X), None, &Settings::default()).unwrap();
     let plain = MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();

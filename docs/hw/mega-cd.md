@@ -323,9 +323,11 @@ is enabled comes. Between frames, all of this is up to date.
 
 ## With a 32X
 
-**The disc decides:** there is a [32X](32x.md) when its header has `SEGA 32X` at `$100`. No setting
-changes that. Seven of the nine releases that need one say it. *Slam City* (USA) and *Surgical
-Strike* (Brazil) do not, so they do not run.
+**The disc decides:** there is a [32X](32x.md) when its header has `SEGA 32X` at `$100`. Seven of the
+nine releases that need one say it. *Slam City* (USA) and *Surgical Strike* (Brazil) do not. **With the setting
+"32X with discs" at "Always", each disc has one** (`Settings::disc_32x`). It is not for all discs, as some look
+for a 32X: with one, *Surgical Strike* (Europe) asks whether to play it as a Sega CD game (A), or to insert disc 2
+for the 32X (Start).
 
 - **The Mega CD keeps its addresses,** also when the 32X is on. The BIOS's vectors stay at 0, and
   not the 32X's. The 32X has `MARS` at `$A130EC`, its registers from `$A15000` on, and, when it is

@@ -26,6 +26,7 @@ usage: mdemu-dev COMMAND GAME [options]
   --start A-B     holds only Start from frame A to before frame B, as for a game that is paused
   --skip N        `run` does not time the first N frames
   --region KIND   americas, japan or europe (default: what the game says)
+  --32x           a disc gets a 32X, also when it does not say that it is for one
   --times N       `run` runs this often (default 1)
 
 It ends with status 3 when the core refuses the game.
@@ -165,7 +166,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some("europe") => Some(Region::Europe),
         Some(other) => return Err(format!("--region {other}?")),
     };
-    let settings = Settings { region, ..Settings::default() };
+    let disc_32x = args.iter().any(|arg| arg == "--32x");
+    let settings = Settings { region, disc_32x, ..Settings::default() };
     let start = match get("--start") {
         None => 0..0,
         Some(text) => {

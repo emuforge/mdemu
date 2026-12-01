@@ -32,8 +32,9 @@ static BUTTONS: [Button; 12] = [
 
 const REGION: usize = 0;
 const CONTROLLERS: usize = 1;
+const DISC_32X: usize = 2;
 
-static SETTINGS: [Setting; 2] = [
+static SETTINGS: [Setting; 3] = [
     Setting {
         name: "region",
         label: "Region",
@@ -49,6 +50,15 @@ static SETTINGS: [Setting; 2] = [
         values: Values::Choice(&["Six", "Three"]),
         default: 0,
         at_reset: false,
+    },
+    Setting {
+        name: "disc-32x",
+        label: "32X with discs",
+        // A few discs that need one do not say it, and others ask what to play when there is one.
+        values: Values::Choice(&["Auto", "Always"]),
+        default: 0,
+        // It is what the console has.
+        at_reset: true,
     },
 ];
 
@@ -94,6 +104,7 @@ fn console_settings(settings: &[i32]) -> Settings {
             3 => Some(Region::Europe),
             _ => None,
         },
+        disc_32x: settings[DISC_32X] == 1,
         controllers: controllers(settings[CONTROLLERS]),
         ..Settings::default()
     }
@@ -203,6 +214,18 @@ mod tests {
         assert_eq!(shape(320, 224), 320.0 / 224.0);
         assert_eq!(shape(320, 448), 320.0 / 224.0);
         assert!((shape(1293, 224) / shape(320, 224) - 1.0).abs() < 0.02);
+    }
+
+    #[test]
+    fn each_setting_is_where_it_is_used() {
+        let names = SETTINGS.each_ref().map(|setting| setting.name);
+        assert_eq!(
+            [names[REGION], names[CONTROLLERS], names[DISC_32X]],
+            ["region", "controllers", "disc-32x"]
+        );
+        assert!(SETTINGS.iter().all(|setting| setting.default == 0));
+        assert!(!console_settings(&[0, 0, 0]).disc_32x && console_settings(&[0, 0, 1]).disc_32x);
+        assert_eq!(console_settings(&[2, 0, 1]).region, Some(Region::Japan));
     }
 
     #[test]

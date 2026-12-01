@@ -42,6 +42,9 @@ impl Region {
 pub struct Settings {
     /// Which console it is. Without one, it is the one that the cartridge says it is for.
     pub region: Option<Region>,
+    /// A disc gets a 32X also when its header does not say that it is for one, as some that need
+    /// one do not. Cartridges are not changed by this.
+    pub disc_32x: bool,
     /// What is in the first two ports.
     pub controllers: [ControllerKind; 2],
     /// What every byte of the console's memory holds when it is turned on.
@@ -129,7 +132,8 @@ impl MegaDrive {
         if let Some(save) = save {
             mega_cd.load_saves(save);
         }
-        let slot = Cartridge::none(region, Cartridge::header_needs_32x(&sector[16..]));
+        let with_32x = settings.disc_32x || Cartridge::header_needs_32x(&sector[16..]);
+        let slot = Cartridge::none(region, with_32x);
         Ok(Self::start(slot, Some(mega_cd), region, settings))
     }
 

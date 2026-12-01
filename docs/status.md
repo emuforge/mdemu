@@ -134,7 +134,10 @@ how:
 - **The Mega CD with the 32X:** a disc whose header says that it is for a 32X has one. Seven of the nine such
   releases do, and all seven show their films or other pictures, with sound, in 1,500 frames.
   Night Trap then stopped after its first pictures, and goes on now (below). Slam City (USA) and Surgical Strike (Brazil)
-  do not say it, so they have no 32X and do not run. It was not compared with the base, and how
+  do not say it, so they only have a 32X with the setting "32X with discs" at "Always". Without it, Slam City says that a 32X is needed. With it, all
+  four of its discs (USA) show their films and get to their menus in 3,000 frames without buttons, and were not played. **Surgical Strike (Brazil) is black with it too,**
+  and why is not known. With a 32X, Surgical Strike (Europe) asks for disc 2 to be inserted for the 32X, and this could be that
+  disc. mdemu cannot change discs yet. It was not compared with the base, and how
   the SH-2s start the game is in part a guess (`s32x/boot.rs`).
 - **What games call:** when the start of 566 discs was run for 300 frames, with a BIOS that did nothing, they called
   $5F22 with 20 numbers, and games use more later. Music from discs is there. Saves are, in the
