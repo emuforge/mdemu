@@ -215,6 +215,10 @@ Where the Mega CD's hardware is not as in the base, or not done:
 
 Where the Mega Drive is not as in the base, or not done:
 
+- **DIVS of $80000000 by -1** is an overflow, as any other result that does not fit. It stops the base.
+  The base also takes the absolute value of $80000000 as a negative number, and so finds some overflows late.
+  Here it has no sign, so they are found early, in 18 cycles and the time for the address.
+  It was not tested on a console.
 - **Games are not recognised.** The base has lists of games for the region, and for
   those that need a controller with three buttons. Here, settings choose both.
   It also skips a wait in the SVP's program for Virtua Racing. Without that, the

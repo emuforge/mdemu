@@ -116,6 +116,30 @@ fn reset_is_privileged() {
     assert_eq!((cpu.execute_instruction(&mut bus), cpu.pc()), (132, 0x1002));
 }
 
+/// Its absolute value has no sign, and the result would not fit 32 bits when it is divided by -1.
+#[test]
+fn the_lowest_long_word_can_be_divided() {
+    const LOWEST: u32 = 0x8000_0000;
+    for (dividend, divisor, result, flags, cycles) in [
+        // An overflow that is found early leaves the register as it was, with N and V
+        (LOWEST, 0xFFFF, LOWEST, 0xA, 18),
+        (LOWEST, 0x0001, LOWEST, 0xA, 18),
+        (LOWEST, 0x8000, LOWEST, 0xA, 18),
+        (0x7FFF_FFFF, 0xFFFF, 0x7FFF_FFFF, 0xA, 16),
+        // These fit. $8000 has 14 zeros in its upper 15 bits, and $7FFF has one
+        (0xFFFF_8000, 0x0001, 0x0000_8000, 0x8, 122 + 4 + 2 * 14),
+        (0xFFFF_8001, 0xFFFF, 0x0000_7FFF, 0x0, 122 + 2 + 2),
+    ] {
+        // DIVS D1, D0
+        let mut bus = Bus::new(&[0x81C1, 0x4E71]);
+        let mut cpu = start(&mut bus, false);
+        cpu.set_data_registers([dividend, divisor, 0, 0, 0, 0, 0, 0]);
+        let passed = cpu.execute_instruction(&mut bus);
+        let seen = (cpu.data_registers()[0], cpu.status_register() & 0xF, passed);
+        assert_eq!(seen, (result, flags, cycles), "{dividend:08X} by {divisor:04X}");
+    }
+}
+
 #[test]
 fn an_interrupt_is_taken_after_the_time_to_notice_it() {
     // MOVE #$2000, SR, then NOP

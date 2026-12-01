@@ -478,8 +478,9 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
             return Err(self.divide_by_zero_error(source));
         }
 
-        let quotient = operand_l / operand_r;
-        let remainder = operand_l % operand_r;
+        // The only quotient that does not fit 32 bits does not fit 16 bits either way
+        let quotient = operand_l.wrapping_div(operand_r);
+        let remainder = operand_l.wrapping_rem(operand_r);
 
         if quotient > i16::MAX.into() || quotient < i16::MIN.into() {
             self.cpu.registers.ccr = ConditionCodes {
@@ -490,7 +491,7 @@ impl<B: BusInterface> InstructionExecutor<'_, '_, B> {
                 ..self.cpu.registers.ccr
             };
 
-            return if operand_l.wrapping_abs() >> 16 >= operand_r.abs() {
+            return if operand_l.unsigned_abs() >> 16 >= operand_r.unsigned_abs() {
                 // Absolute overflows take 16 cycles for non-negative dividend and 18 for negative dividend
                 let base_cycles = 16 + 2 * u32::from(operand_l < 0);
                 Ok(base_cycles + source.address_calculation_cycles(OpSize::Word))
