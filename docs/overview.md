@@ -42,4 +42,10 @@ the same main memory after each of 252,000 frames, and 25 32X games after each o
   shared by emuforge's emulators.
 - **Games run in a lab.** Agents and people run whole collections without a window, look at what
   stops games, and fix what they have in common. That is how much of the BIOS was found.
-  What each game did is [public](https://emuforge.org/emulators/mdemu/compatibility/), with pictures.
+  The lab also measures whether a game answers its controls. In the full run of build `9c0c0d9`, each
+  of 1,857 releases ran for 60 seconds with nobody there. In 1,378 of them, the controls changed the
+  picture. That can be in a menu. 794 of those, of 599 of the 1,374 titles, are **in game:** the directions worked,
+  and an agent saw in a picture that it was the game. Where that was not clear, a release was left out, so
+  others can be in game too. It does not say that a game can be played to its end: no game was
+  run to its end. What each game did is
+  [public](https://emuforge.org/emulators/mdemu/compatibility/), with pictures.
