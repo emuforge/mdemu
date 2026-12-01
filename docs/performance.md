@@ -120,6 +120,30 @@ the desktop itself needs to show the window is not in it.
 **Neither table is a promise for another game or computer.** They are a few games, and parts of them.
 Other parts can need more time or less.
 
+### The app's sound
+
+On Linux, the app's sound now goes to PulseAudio and PipeWire through forge's own small client.
+The client library it used before cleared 1 MiB before each read of the sound server's messages. In
+*Sonic 3*, on a hidden screen, it did so 469 times a second, and it also asked the server for the time after each request. Now there
+is one read and one write for each of the 94 requests a second. The core and its sound are the same.
+
+| Whole app, % of one CPU core | Before | After | Saved |
+|---|---|---|---|
+| Sonic The Hedgehog 3 (Mega Drive) | 6.73 (6.68 to 6.79) | 5.43 (5.28 and 5.58) | 19% |
+| Silpheed (Mega CD) | 7.95 (7.93 to 7.98) | 6.73 (6.72 and 6.75) | 15% |
+| Doom (32X, Europe) | 18.33 (18.18 to 18.44) | 16.93 (16.82 and 17.04) | 8% |
+
+**The sound threads went from 1.39% to 0.16% of a core,** by about as much in each game. The rest of the differences is
+noise in the main thread, such as 0.10 in *Sonic 3*. In *Sonic 3*, the app's
+threads went to sleep 387 times a second in place of 615.
+
+This is the app's CPU time, with the kernel's, on one computer on 2026-12-01: each game from power-on
+without buttons, for 16 seconds at normal speed after the first 8, in a window and at volume 0. Both builds are `76f218b`, and only forge's
+commit and what it needs differ. They ran in turns, twice each, with a copy of the older build too. "Before" has all four runs
+of the older build and its copy. Their averages differed by at most 0.12. Each run had all of its frames, and none was late.
+**Not checked:** the sound by ear, its delay, and playback through ALSA. These numbers are not comparable with the table
+above, which is one run for each build while other work ran on the computer.
+
 ## What was checked
 
 [Development](development.md#after-a-change-for-speed) has the tools. The work was done in two parts.
