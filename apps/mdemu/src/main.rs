@@ -4,6 +4,7 @@
 
 use std::process::ExitCode;
 
+use forge_app::screen::Screen;
 use forge_app::standalone::{self, Button, Console, Emulator, PLAYERS, Setting, Values};
 use mdemu_core::{ControllerKind, FrameSize, MegaDrive, Pad, Region, Settings};
 use mdemu_disc::{Disc, disc_data};
@@ -42,6 +43,8 @@ static SETTINGS: [Setting; 3] = [
         default: 0,
         // It is which console it is.
         at_reset: true,
+        on_controls: false,
+        excludes: "",
     },
     Setting {
         name: "controllers",
@@ -50,6 +53,8 @@ static SETTINGS: [Setting; 3] = [
         values: Values::Choice(&["Six", "Three"]),
         default: 0,
         at_reset: false,
+        on_controls: false,
+        excludes: "",
     },
     Setting {
         name: "disc-32x",
@@ -59,6 +64,8 @@ static SETTINGS: [Setting; 3] = [
         default: 0,
         // It is what the console has.
         at_reset: true,
+        on_controls: false,
+        excludes: "",
     },
 ];
 
@@ -150,11 +157,14 @@ impl Console for Game {
         self.console.run_frame([pad(held[0]), pad(held[1])]);
     }
 
-    fn picture(&self, rgba: &mut Vec<u8>) -> (u32, u32) {
+    fn present(&mut self, screen: &mut Screen<'_>) -> Result<(), String> {
         let (picture, size) = self.console.picture();
-        rgba.clear();
-        rgba.extend(picture.iter().flat_map(|color| [color.r, color.g, color.b, 0xFF]));
-        (size.width, size.height)
+        // Each dot is written once, where the screen wants it.
+        let into = screen.pixels(size.width, size.height);
+        for (out, color) in into.as_chunks_mut().0.iter_mut().zip(picture) {
+            *out = [color.r, color.g, color.b, 0xFF];
+        }
+        Ok(())
     }
 
     fn square(&self) -> f64 {

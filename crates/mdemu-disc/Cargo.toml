@@ -13,6 +13,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "9e0b104c0fd5bbe60f14861ee108df104550a765" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "5f44f1f37906c436791e582ad9e5f08df612eaa6" }
 log = "0.4.29"
 mdemu-core = { path = "../mdemu-core" }
