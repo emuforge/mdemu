@@ -147,8 +147,10 @@ main:
         lea     other(%pc), %a1         | The jumps of another program, with two entries
         lea     0x18100, %a0
         move.l  #0x55555555, 12(%a0)
+        move.l  #0x4E75, %d0            | What Dark Wizard has in it
         jsr     0x5F0A
         move.l  %a0, 0x18110
+        move.l  %d0, 0x18118
         lea     other(%pc), %a1
         move.l  %a1, 0x18114
 

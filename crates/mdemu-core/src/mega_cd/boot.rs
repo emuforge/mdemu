@@ -83,7 +83,10 @@
 //!   when our handler is somewhere else. It also waits for a level 5 after it has read all of its sectors, so the
 //!   decoder still decodes then and does not write, which is our own.
 //! - A call of $5F0A sets the four jumps at A0 from the program whose header is at A1, as is done for the first one. Dark Wizard
-//!   does this with its second program. With the table itself in A1, it stops.
+//!   does this with its second program. With the table itself in A1, it stops. **D0 is 0 after it:** Dark Wizard (USA) calls the
+//!   new program's first entry right after, without setting D0, and that entry takes D0 as a command from 0 to 4. With what
+//!   was in D0 before ($4E75), it stopped with CHK when a game was started. With 0 it goes on to its story and map, and with
+//!   1, 2, 3 or 4 it stays black. Whether a real one gives 0 on purpose is not known. Our own: the other registers are kept
 //! - Games also call $FFFDA8 (Android Assault) and $FFFDAE as subroutines, so both end with RTS. 54 of 419
 //!   discs call $FFFDAE, for saves in a cartridge, with a number in D0. There is none here, so it sets carry and D1 is 0.
 //!   With carry clear, Lunar: The Silver Star lists saves that are not there. With D1 as it was, Urusei Yatsura

@@ -766,9 +766,10 @@ fn our_code_does_more_of_what_games_call() {
 
         // The console's flag was never 0 for its game
         assert_eq!(prg[0x18040 / 2] >> 8, 0);
-        // $5F0A sets a jump for each entry, and no more. It keeps A0 and A1
+        // $5F0A sets a jump for each entry, and no more. It keeps A0 and A1, and D0 is 0
         let other = long(0x18114);
         assert_eq!(long(0x18110), 0x18100);
+        assert_eq!(long(0x18118), 0);
         let jump = |at: usize| (prg[at / 2], long(at + 2));
         assert_eq!(jump(0x18100), (0x4EF9, other + 0x120));
         assert_eq!(jump(0x18106), (0x4EF9, other + 0x220));

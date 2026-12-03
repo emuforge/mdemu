@@ -179,9 +179,11 @@ stops:  .rept   64
         bra.s   .
         .endr
 
-| The four jumps at A0 get the entries of the program whose header is at A1
+| The four jumps at A0 get the entries of the program whose header is at A1. D0 is 0 then: Dark
+| Wizard (USA) calls the first of them next, which takes D0 as a command from 0 to 4 and stops
+| with CHK when it is not. Only with 0 does it go on
 set_jumps:
-        movem.l %d0-%d2/%a0-%a1, -(%sp)
+        movem.l %d1-%d2/%a0-%a1, -(%sp)
         add.l   0x18(%a1), %a1
         move.l  %a1, %d1
         moveq   #4 - 1, %d2
@@ -192,7 +194,8 @@ set_jumps:
         move.w  #0x4EF9, (%a0)+
         move.l  %d0, (%a0)+
         dbra    %d2, 1b
-2:      movem.l (%sp)+, %d0-%d2/%a0-%a1
+2:      movem.l (%sp)+, %d1-%d2/%a0-%a1
+        moveq   #0, %d0
         rts
 
 return_from_exception:
