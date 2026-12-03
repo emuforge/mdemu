@@ -695,6 +695,16 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert!(near(half, full / 2) && near(eighth, full / 8), "{full} {half} {eighth}");
     let quarter = until(&mut console, 0x14018, 0xBBBB);
     assert!(near(quarter, full / 4), "{full} {quarter}");
+    // $14 plays from a time as digits: there, track 2 starts
+    until(&mut console, 0x14100, 0xCCCC);
+    let prg = console.prg_ram().unwrap();
+    assert_eq!(prg[0x14104 / 2] >> 8, 0);
+    let block = &prg[0x14120 / 2..][..16];
+    assert_eq!(block[0], 0x0100);
+    let digits = |byte: u16| u32::from(byte >> 4) * 10 + u32::from(byte & 15);
+    let disc = (digits(block[4] >> 8) * 60 + digits(block[4] & 0xFF)) * 75 + digits(block[5] >> 8);
+    let start = 3150 + LEAD_IN;
+    assert!((start..start + 75).contains(&disc), "{block:X?}");
     blocks_were_right(&console);
     console_calls_were_right(&mut console);
     assert_eq!(console.stopped(), None);

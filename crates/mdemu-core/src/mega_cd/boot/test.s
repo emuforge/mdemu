@@ -889,6 +889,20 @@ near:   lea     first(%pc), %a0
         dbra    %d6, 2b
         bsr     keep_block
         move.w  #0xBBBB, 0x14018
+
+        | From the time where track 2 starts, which $83 gave at $14000: it plays from there
+        lea     0x14000, %a0
+        move.w  #0x14, %d0
+        jsr     0x5F22
+        scs     0x14104
+        moveq   #1, %d1
+        bsr     until
+        moveq   #10 - 1, %d6
+2:      jsr     0x5F10
+        dbra    %d6, 2b
+        lea     0x14120, %a1
+        bsr     keep_block
+        move.w  #0xCCCC, 0x14100
 stop:   bra     stop
 
 | When the drive is paused, and its place had time to come, that goes on at A1

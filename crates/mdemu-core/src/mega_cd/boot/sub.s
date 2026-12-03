@@ -923,6 +923,8 @@ call:
         beq     call_play_once
         cmp.w   #0x13, %d0
         beq     call_play_again
+        cmp.w   #0x14, %d0
+        beq     call_play_from
         cmp.w   #0x15, %d0
         beq     call_seek_track
         cmp.w   #0x83, %d0
@@ -1012,6 +1014,33 @@ play:
         bra     clear_carry
 8:      movem.l (%sp)+, %d0-%d3/%a0
         bra     set_carry
+
+| Plays from the time that A0 points to: minutes, seconds and sectors, each as two digits, with the
+| disc's first two seconds. Night Striker gives the start of its second track so. That it plays on
+| after that track, as $11 does, is a guess
+call_play_from:
+        movem.l %d0-%d3/%a0-%a1, -(%sp)
+        move.l  %a0, %a1
+        bsr     from_bcd
+        mulu    #60, %d0
+        move.l  %d0, %d2
+        bsr     from_bcd
+        add.l   %d0, %d2
+        mulu    #75, %d2
+        bsr     from_bcd
+        add.l   %d0, %d2
+        clr.w   second_byte
+        bsr     stop_reading
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        clr.w   track_mode
+        moveq   #3, %d0
+        move.l  %d2, %d1
+        bsr     says_seeking
+        bsr     send
+        move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d3/%a0-%a1
+        bra     clear_carry
 
 | D1 is a track. D0 is the time when it starts, as digits (minutes, seconds, sectors), and the
 | track. D1 is $FF for data, and 0 for sound. Carry is set when there is none. That D0 and D1 are
