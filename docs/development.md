@@ -112,7 +112,7 @@ The app is a library (`apps/mdemu/src/lib.rs`), which forge's activity runs on A
 adb install -r target/android/mdemu.apk
 ```
 
-Started from its icon, it asks for a game with the system's file picker, and reads only that file. `adb shell am start -n org.emuforge.mdemu/org.emuforge.app.ForgeActivity --esa args '<game>,--log,debug'` starts it with a game in its own folder on the phone (`/sdcard/Android/data/org.emuforge.mdemu/files`, where `log.txt` is too). The icon is `packaging/android`, which `../forge/tools/android-icon.sh assets/logo/mdemu-icon.svg` makes from the logo.
+Started from its icon, it asks for a game with the system's file picker, and reads only that file. A disc in the picker is a `.chd` or a `.zip`: a `.cue`'s tracks are other files, which the picker does not let the app read. `adb shell am start -n org.emuforge.mdemu/org.emuforge.app.ForgeActivity --esa args '<game>,--log,debug'` starts it with a game in its own folder on the phone (`/sdcard/Android/data/org.emuforge.mdemu/files`, where `log.txt` is too). The icon is `packaging/android`, which `../forge/tools/android-icon.sh assets/logo/mdemu-icon.svg` makes from the logo.
 
 ## This documentation
 
