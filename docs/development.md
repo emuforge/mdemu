@@ -103,6 +103,17 @@ The trace has places, addresses, and registers at BIOS calls. **It has no instru
 use a register's value only for what a call gets, and delete a log that has more. Keep it like
 that: [how the BIOS was made](mega-cd-bios.md) says what it rests on. Keep logs, lists and pictures outside of every repository.
 
+## The Android app
+
+The app is a library (`apps/mdemu/src/lib.rs`), which forge's activity runs on Android, and which a front end with several cores links (`CORE`, without the `activity` feature). Every pre-release has the APK (`mdemu-<commit>-arm64-android.apk`), signed with emuforge's key for apps installed by hand. To build it, with the Android SDK, its NDK, the `aarch64-linux-android` target and `cargo-ndk`:
+
+```sh
+../forge/tools/android-apk.sh mdemu org.emuforge.mdemu mdemu target/android/mdemu.apk
+adb install -r target/android/mdemu.apk
+```
+
+Started from its icon, it asks for a game with the system's file picker, and reads only that file. `adb shell am start -n org.emuforge.mdemu/org.emuforge.app.ForgeActivity --esa args '<game>,--log,debug'` starts it with a game in its own folder on the phone (`/sdcard/Android/data/org.emuforge.mdemu/files`, where `log.txt` is too). The icon is `packaging/android`, which `../forge/tools/android-icon.sh assets/logo/mdemu-icon.svg` makes from the logo.
+
 ## This documentation
 
 It is the Markdown in `docs/`, and emuforge.org makes the pages. The harness says

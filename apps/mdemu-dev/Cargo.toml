@@ -17,7 +17,7 @@ workspace = true
 trace = ["mdemu-core/trace"]
 
 [dependencies]
-forge-app = { git = "https://github.com/emuforge/forge", rev = "5f44f1f37906c436791e582ad9e5f08df612eaa6" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "5f44f1f37906c436791e582ad9e5f08df612eaa6" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
 mdemu-core = { path = "../../crates/mdemu-core" }
 mdemu-disc = { path = "../../crates/mdemu-disc" }
