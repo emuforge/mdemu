@@ -536,6 +536,41 @@ near:   lea     first(%pc), %a0
         addq.w  #1, %d7
         cmp.w   #4, %d7
         bne     near
+
+        | It takes two sectors and reads on from the next one at once, while the disc plays, as
+        | Starblade does. That one comes without a seek. How many pictures it takes goes to $16380,
+        | its time and mode to $16384, and its data to $4B000
+        lea     first(%pc), %a0
+        move.w  #0x17, %d0
+        jsr     0x5F22
+        moveq   #2 - 1, %d6
+1:      bsr     wait
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        dbra    %d6, 1b
+        lea     0x16388, %a0
+        move.l  first(%pc), (%a0)
+        addq.l  #2, (%a0)
+        move.w  count - sub + 0x6000, %d5
+        move.w  #0x17, %d0
+        jsr     0x5F22
+        bsr     wait
+        sub.w   count - sub + 0x6000, %d5
+        neg.w   %d5
+        move.w  %d5, 0x16380
+        move.b  #3, 0xFF8004
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        lea     0x4B000, %a0
+        lea     0x16384, %a1
+        move.w  #0x8C, %d0
+        jsr     0x5F22
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+        move.w  #0x89, %d0
+        jsr     0x5F22
         move.w  #0x5555, 0x13008
 
         | Saves. What each call said goes to $16000, and what was loaded after it. The data is

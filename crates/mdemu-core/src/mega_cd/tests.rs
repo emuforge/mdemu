@@ -635,6 +635,12 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     // Looking for a place takes the drive at least 7 of its clocks, and then 6 until it plays
     let pictures = &prg[0x16300 / 2..][..4];
     assert!(pictures.iter().all(|count| (7..30).contains(count)), "{pictures:?}");
+    // Reading on from the next sector while the disc plays takes no seek, and gives that sector
+    let bcd = |n: u32| n / 10 * 16 + n % 10;
+    let time = 32 + LEAD_IN;
+    assert_eq!(long(0x16384), bcd(time / 75) << 16 | bcd(time % 75) << 8 | 1);
+    assert_eq!(long(0x4B000), 32 * 0x0101_0101);
+    assert!(prg[0x16380 / 2] < 7, "{}", prg[0x16380 / 2]);
     // It says so when the drive does not have a command yet
     assert_eq!(prg[0x11006 / 2] >> 8, 0xFF);
     // None is missed, comes twice or is written over, although the disc was faster than the program

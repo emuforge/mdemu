@@ -122,7 +122,7 @@
 //!   | $10 | Reads the table of contents. Ours is read before the game starts, and this says for 12 of the drive's clocks that it is being read |
 //!   | $11, $12, $13 | Plays the track that A0 points to. That $12 stops at its end, $13 plays it again, and $11 plays on is a guess, from which tracks games choose and how often |
 //!   | $15 | Goes to that track, and pauses. Heart of the Alien waits for that and then plays it with $11 |
-//!   | $17 | Reads on from the sector that A0 points to |
+//!   | $17 | Reads on from the sector that A0 points to. While the drive plays a read of this kind, and that sector waits or comes in less than the 7 + 6 clocks that a seek takes in mdemu, the read goes on from it without a seek, and those that wait before it go. Starblade asks for the next sector at once after it took one, which can only be taken after the next level 4. It then asks for that sector again with $17, and each seek made it wait 11 pictures, about four times a second. This is our own. A paused drive is sent there, as Bouncers pauses it with $08 before such a read |
 //!   | $18 | Goes to the sector that A0 points to, and pauses. 3 Ninjas Kick Back reads from a sector with $20 after it, and BC Racers calls it with many sectors. That it pauses is a guess |
 //!   | $19 | Goes to a track as $15 does: all four games that were looked at then call $04. Arcus then has its music. What is different from $15 is not known |
 //!   | $20 | The same as $17, for as many sectors as the next long says |

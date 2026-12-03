@@ -476,12 +476,49 @@ two_digits:
 
 | Reads D2 sectors (or ENDLESS) from sector D1 on. It keeps all registers
 read_from:
-        movem.l %d0-%d2/%a0, -(%sp)
+        movem.l %d0-%d3/%a0, -(%sp)
         move.w  %sr, -(%sp)
         move.w  #0x2700, %sr
-        clr.w   track_mode
-        move.w  #1, second_byte
         add.l   #150, %d1
+        | An endless read goes on when the drive reads already, and the sector waits or comes in less
+        | than the 7 + 6 clocks that a seek takes in mdemu, and the drive plays. Those that wait before
+        | it go. Starblade asks again for one that just came, which it cannot take until the next level
+        | 4. This is our own
+        cmp.l   #ENDLESS, %d2
+        bne     1f
+        tst.w   reading
+        beq     1f
+        tst.w   must_find
+        bne     1f
+        tst.w   command_waits           | The drive has to play, and not have been told otherwise:
+        bne     1f                      | Bouncers pauses it with $08 before such a read
+        cmp.b   #1, status
+        bne     1f
+        move.l  %d1, %d0
+        sub.l   wanted, %d0             | How far after the one that comes next
+        cmp.l   #7 + 6, %d0
+        bge     1f
+        moveq   #0, %d3
+        move.w  waiting, %d3
+        add.l   %d3, %d0                | How far after the first that waits
+        bmi     1f
+        cmp.l   %d3, %d0
+        bls     3f
+        move.l  %d3, %d0                | All that wait go
+        move.l  %d1, wanted
+3:      sub.w   %d0, waiting
+        add.w   %d0, first
+        and.w   #7, first
+        move.w  waiting, %d0
+        cmp.w   fresh, %d0
+        bcc     4f
+        move.w  %d0, fresh
+4:      tst.w   waiting
+        bne     2f
+        move.w  #1, sought
+        bra     2f
+1:      clr.w   track_mode
+        move.w  #1, second_byte
         move.l  %d1, wanted
         move.l  %d2, left
         clr.w   waiting
@@ -489,8 +526,8 @@ read_from:
         clr.w   first
         move.w  #1, sought
         bsr     find
-        move.w  (%sp)+, %sr
-        movem.l (%sp)+, %d0-%d2/%a0
+2:      move.w  (%sp)+, %sr
+        movem.l (%sp)+, %d0-%d3/%a0
         rts
 
 | Sends the drive to the sector that is wanted, with an empty decoder. Interrupts are off.
