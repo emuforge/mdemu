@@ -181,7 +181,7 @@ how:
   Lethal Enforcers, Arslan Senki, and Streets of Rage and what looks like Golden Axe on the Sega Classics discs. Final Fight shows fights, which can be
   its demo. Formula One, Heavenly Symphony, Novastorm, Psychic Detective, Ranma 1/2, Alshark, Tenkafubu, Death
   Bringer and F1 Circus show titles, menus, films or stories. **Still wrong:** the menu of the Sega Classics discs and Ishii Hisaichi no
-  Daiseikai are scrambled, Dark Wizard (USA)'s title is only partly drawn, Switch shows only a logo in the lab. The Terminator (2) stopped after its menu, and gets
+  Daiseikai are scrambled, Switch shows only a logo in the lab. The Terminator (2) stopped after its menu, and gets
   into its first level now. Microcosm (3) showed nothing, and shows its logo and film now. The Ninja Warriors was black after its title without buttons, and goes on to its story and scores now. With buttons, it gets into its first stage.
   These are from the [work of 2026-12-01](mega-cd-bios.md#what-was-found-on-2026-12-01). **A person played all three games, and said that they run and sound great.** Which releases and how far were not said, so none is called playable. The published results do not have it yet. Dungeon Master II shows the same screens about five seconds later than before. **A player found that Lunar: The Silver Star had no sound and stopped at
   its first scene.** In runs of 12,000 frames with a script, the USA and Japanese releases now have music, get past it, and a scripted walk starts the next scene. Wing Commander has music too.

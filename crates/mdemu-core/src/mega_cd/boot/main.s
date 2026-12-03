@@ -112,6 +112,8 @@
         bra.w   unpack_tiles
         .elseif n == 0x2EC
         bra.w   unpack_tiles_vdp
+        .elseif n == 0x2A0
+        bra.w   clear_screen
         .elseif n == 0x330
         bra.w   unpack_map
         .else
@@ -1049,6 +1051,64 @@ picture:
         jsr     JUMPS + 0xA8
         movem.l (%sp)+, %d0-%d7/%a0-%a6
         rte
+
+| $2A0: clears planes A and B, the window and the sprites' table in VRAM, where the copy of the VDP's
+| registers says they are, and at their sizes. That is from one game, Dark Wizard (USA): it calls this
+| before it draws its title and its menu, and without it what was there before stays on both, in
+| the planes and in the sprites. What D0 is for (0 or $FFFF there) is not known, and it is not used.
+| Our own: all registers are kept, and the sizes of the window and the table are from register 12's
+| bit 0 (40 cells wide or 32)
+clear_screen:
+        movem.l %d0-%d3/%a0, -(%sp)
+        lea     VDP_COPY + 1, %a0       | Register N's value is at 2 * N
+        moveq   #0x30, %d1              | Planes of 32 by 32 have $400 words, and register 16 doubles that
+        and.b   2 * 16(%a0), %d1
+        lsr.b   #4, %d1
+        moveq   #3, %d0
+        and.b   2 * 16(%a0), %d0
+        add.b   %d0, %d1
+        move.w  #0x400, %d3
+        lsl.w   %d1, %d3
+        moveq   #0x38, %d0              | Plane A
+        and.b   2 * 2(%a0), %d0
+        moveq   #10, %d1
+        bsr     clear_vram
+        moveq   #7, %d0                 | Plane B
+        and.b   2 * 4(%a0), %d0
+        moveq   #13, %d1
+        bsr     clear_vram
+        moveq   #0x3E, %d0              | The window: 32 by 32, or 64 by 32
+        and.b   2 * 3(%a0), %d0
+        move.w  #0x400, %d3
+        btst    #0, 2 * 12(%a0)
+        beq     1f
+        add.w   %d3, %d3
+1:      moveq   #10, %d1
+        bsr     clear_vram
+        moveq   #0x7F, %d0              | The sprites: 64 of 4 words, or 80
+        and.b   2 * 5(%a0), %d0
+        move.w  #0x100, %d3
+        btst    #0, 2 * 12(%a0)
+        beq     2f
+        move.w  #0x140, %d3
+2:      moveq   #9, %d1
+        bsr     clear_vram
+        movem.l (%sp)+, %d0-%d3/%a0
+        rts
+
+| Clears D3 words of VRAM from D0 << D1 on
+clear_vram:
+        lsl.w   %d1, %d0
+        move.w  %d0, %d2
+        and.w   #0x3FFF, %d0
+        or.w    #0x4000, %d0
+        swap    %d0
+        rol.w   #2, %d2
+        and.w   #3, %d2
+        move.w  %d2, %d0
+        move.w  %d3, %d1
+        subq.w  #1, %d1
+        bra     clear_words
 
 vdp_registers:
         .byte   0x04, 0x64, 0x30, 0x2C, 0x07, 0x5C, 0x00, 0x00, 0x00, 0x00

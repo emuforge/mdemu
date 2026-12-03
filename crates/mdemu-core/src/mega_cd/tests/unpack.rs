@@ -1,5 +1,6 @@
-//! Tests of the BIOS's calls that unpack tiles ($2F0, and $2EC to the VDP) and maps of them ($330).
-//! What they unpack is made here, and so is what has to come out.
+//! Tests of the BIOS's calls that unpack tiles ($2F0, and $2EC to the VDP) and maps of them ($330),
+//! and of $2A0, which clears what was drawn. What they unpack is made here, and so is what has to
+//! come out.
 
 use super::{MORE, Programs};
 use crate::{MegaDrive, Pad, Settings};
@@ -7,6 +8,7 @@ use crate::{MegaDrive, Pad, Settings};
 const TILES: u16 = 0x2F0;
 const TILES_TO_VDP: u16 = 0x2EC;
 const MAP: u16 = 0x330;
+const CLEAR: u16 = 0x2A0;
 
 /// What is in memory where nothing was written.
 const UNUSED: u16 = 0x5A5A;
@@ -450,6 +452,39 @@ fn bad_tiles_write_nothing_or_as_much_as_they_say_and_end() {
             let unpacked = console.unpack(TILES, 0, &data);
             assert!(unpacked.words.len() <= 3 * 16, "{byte:X}");
             assert!(unpacked.stack <= 64 + 2 * 128);
+        }
+    }
+}
+
+#[test]
+fn the_planes_the_window_and_the_sprites_are_cleared_where_the_registers_say() {
+    let mut console = Console::new();
+    // Plane A, the window, plane B and the sprites, as registers 2, 3, 4 and 5 put them
+    let places = [(2, 0x30, 0xC000), (3, 0x2C, 0xB000), (4, 0x07, 0xE000), (5, 0x6C, 0xD800)];
+    // 40 cells wide or 32, and planes of 64 by 32 or 32 by 64
+    for (wide, size, words) in
+        [(0x81, 0x01, [0x800, 0x800, 0x800, 0x140]), (0, 0x10, [0x800, 0x400, 0x800, 0x100])]
+    {
+        // $2B0 sets them, and its copy, as Dark Wizard (USA) does around its calls of $2A0
+        let set = [(12, wide), (16, size)].into_iter().chain(places.map(|(n, v, _)| (n, v)));
+        let list: Vec<u8> = set.flat_map(|(n, value)| [0x80 | n, value]).chain([0, 0]).collect();
+        console.unpack(0x2B0, 0, &list);
+        console.write_vram(0, vec![UNUSED; 0x8000]);
+        for _ in 0..20 {
+            console.0.run_frame([Pad::default(); 2]);
+        }
+        assert!(console.unpack(CLEAR, 0xFFFF, &[]).words.is_empty());
+        console.0.run_frame([Pad::default(); 2]);
+        let vram = console.read_vram(0, 0x8000);
+        let cleared = |at: usize| {
+            places
+                .iter()
+                .zip(words)
+                .any(|(&(_, _, from), len)| (from / 2..from / 2 + len).contains(&at))
+        };
+        for (at, &word) in vram.iter().enumerate() {
+            let wanted = if cleared(at) { 0 } else { UNUSED };
+            assert_eq!(word, wanted, "{wide:X} {size:X} {:04X}", 2 * at);
         }
     }
 }

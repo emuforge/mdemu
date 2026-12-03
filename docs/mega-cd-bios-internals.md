@@ -231,7 +231,8 @@ Without DMA, a transfer has 2,052 bytes: the sector's time and mode, and its 2,0
 - **Colours:** `$2E4` copies them to `$FFFB80`, and sets `$FFFE29`. `$2E8` then sends all 64 to the video chip.
 - **Fades:** `$390` sets up a fade from black, and each `$38C` is one of its eight steps. Each `$388` makes the colours darker,
   and sets the zero flag when all are black.
-- **The video chip:** `$2B0` sets registers from a list, and updates the copy at `$FFFDB4`. `$2B4` to `$2CC` fill
+- **The video chip:** `$2B0` sets registers from a list, and updates the copy at `$FFFDB4`. `$2A0` clears the planes, the window and
+  the sprites' table where that copy says they are. `$2B4` to `$2CC` fill
   memory and draw tiles. `$2D0` and `$2D4` send data with DMA. `$2D8` and `$2DC` show the picture or not.
 - **Packed tiles and maps:** `$2F0` unpacks tiles to A2, and `$2EC` the same tiles to the video chip, where the game
   set its address. `$330` unpacks a map of tiles to A2. `boot.rs` says what each rests on.
