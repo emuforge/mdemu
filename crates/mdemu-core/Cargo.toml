@@ -18,7 +18,7 @@ workspace = true
 trace = []
 
 [dependencies]
-forge-state = { git = "https://github.com/emuforge/forge", rev = "37b5f872a78da4f2f21d5372d1b53b46cd9b310f" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "613a05fc160d1d06a8932618812bde548a8cd57d" }
 md-bits = { path = "../md-bits" }
 md-m68000 = { path = "../md-m68000" }
 md-sh2 = { path = "../md-sh2" }

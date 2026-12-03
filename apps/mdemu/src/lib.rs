@@ -221,9 +221,18 @@ fn load_disc(disc: forge_disc::Disc, start: &Start) -> Result<Box<dyn Console>, 
     Ok(Box::new(Game::load_disc(disc, start)?))
 }
 
+/// What the desktop knows the app by: its id, its icon and its desktop entry (forge-app's
+/// `desktop`). A front end can show the icon too.
+pub const DESKTOP: forge_app::desktop::App = forge_app::desktop::App {
+    id: "mdemu",
+    icon: Some(include_bytes!("../../../packaging/linux/mdemu.png")),
+    entry: Some(include_str!("../../../packaging/linux/mdemu.desktop")),
+};
+
 /// Does all that the desktop app does.
 #[cfg(not(target_os = "android"))]
 pub fn main() -> std::process::ExitCode {
+    forge_app::desktop::set(DESKTOP);
     forge_app::standalone::main_with_discs(&EMULATOR, load_disc)
 }
 
