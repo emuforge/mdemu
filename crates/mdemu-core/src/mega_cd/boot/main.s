@@ -1055,7 +1055,7 @@ vdp_registers:
         .byte   0xFF, 0x00, 0x81, 0x2E, 0x00, 0x02, 0x01, 0x00, 0x00
         .balign 2
 
-        .org    0x1000
+        .org    0x2000                  | The sub CPU's code, which the console copies. boot.rs has the place too
 sub_code:
         .incbin "sub.bin"
         .balign 2

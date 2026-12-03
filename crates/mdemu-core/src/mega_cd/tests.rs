@@ -287,7 +287,7 @@ fn a_disc_can_bring_a_32x_which_does_not_change_what_the_mega_cd_has() {
     assert!(console.sdram().is_some() && console.prg_ram().is_some());
 
     let bus = console.bus_for_tests();
-    let boot = bus.read_slot::<true>(0x1002);
+    let boot = bus.read_slot::<true>(0x400); // Where our BIOS starts, after what the 32X has
     assert_ne!(boot, 0);
     let mars = [0xA130EC, 0xA130EE].map(|at| bus.read_slot::<true>(at).to_be_bytes());
     assert_eq!(mars.as_flattened(), b"MARS");
@@ -304,7 +304,7 @@ fn a_disc_can_bring_a_32x_which_does_not_change_what_the_mega_cd_has() {
         assert_eq!(bus.read_slot::<true>(0xA15120), value);
         assert_eq!(bus.read_slot::<true>(0xA12010), !value);
         assert_eq!(bus.read_slot::<true>(0x200000), value);
-        assert_eq!(bus.read_slot::<true>(0x1002), boot);
+        assert_eq!(bus.read_slot::<true>(0x400), boot);
     }
 
     // Its SH-2s know that there is no cartridge, and wait for the disc's program

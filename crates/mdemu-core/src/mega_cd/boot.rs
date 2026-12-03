@@ -182,6 +182,9 @@
 /// From the console's address 0 on.
 const CODE: &[u8] = include_bytes!("boot/boot.bin");
 
+/// Where the sub CPU's code is in [`CODE`], after the console's, as `boot/main.s` has it.
+const SUB_CODE: u32 = 0x2000;
+
 /// Which code this is (its FNV-1a hash). A state has it, as a copy of the sub CPU's part is in its
 /// memory, and the console's memory has places in the other part. With other code, neither is right.
 pub const ID: u64 = {
@@ -204,7 +207,7 @@ pub fn read(address: u32) -> u16 {
 /// handler for it: ours is then a loop at a place of its own. The processors' tables have
 /// where these are.
 pub fn exception_at(pc: u32, sub_cpu: bool) -> Option<u8> {
-    let table = if sub_cpu { 0x1000 } else { 0 };
+    let table = if sub_cpu { SUB_CODE } else { 0 };
     let word = |at: u32| u32::from(read(table + at));
     // Both tables have the place of exception 12
     let first = (word(48) << 16 | word(50)) - 2 * 12;
@@ -218,7 +221,7 @@ mod tests {
 
     #[test]
     fn each_exception_has_a_place_where_it_stops() {
-        for (sub_cpu, code) in [(false, 0), (true, 0x1000)] {
+        for (sub_cpu, code) in [(false, 0), (true, SUB_CODE)] {
             let places: Vec<u32> =
                 (0..0x6000).step_by(2).filter(|&pc| exception_at(pc, sub_cpu).is_some()).collect();
             assert_eq!(places.len(), 64);
@@ -250,8 +253,8 @@ mod tests {
 
     #[test]
     fn nothing_of_ours_is_where_discs_write_in_the_sub_cpus_memory() {
-        // Its code is at $1000 here. After its vectors, it has nothing up to $1000 of its memory
-        let sub = &CODE[0x1000..];
+        // After its vectors, it has nothing up to $1000 of its memory
+        let sub = &CODE[SUB_CODE as usize..];
         assert_eq!(sub[..8], [0, 0, 0x5E, 0x80, 0, 0, 0x10, 0]);
         // But for the jump to level 5's handler, which is far from $528
         let empty = |at: std::ops::Range<usize>| sub[at].iter().all(|&byte| byte == 0);
