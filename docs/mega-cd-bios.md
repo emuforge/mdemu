@@ -551,7 +551,7 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$294`, `$2A0` to `$2AC`, `$2EC`, `$2F4`, `$318`, `$30C`, `$340`, `$378` and `$394` are called by games
+- **Calls of the console that do nothing yet:** `$294`, `$2A0` to `$2AC`, `$2F4`, `$318`, `$30C`, `$340`, `$378` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.

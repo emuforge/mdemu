@@ -110,6 +110,8 @@
         bra.w   dma_word_ram
         .elseif n == 0x2F0
         bra.w   unpack_tiles
+        .elseif n == 0x2EC
+        bra.w   unpack_tiles_vdp
         .elseif n == 0x330
         bra.w   unpack_map
         .else
@@ -871,7 +873,20 @@ inline_tile:
 | written, which is our own too
 unpack_tiles:
         movem.l %d0-%d7/%a0-%a5, -(%sp)
-        move.l  %a1, %a0                | Its highest bit is the XOR mode
+        moveq   #0, %d7                 | Bit 31 is 0: the rows go to A2
+        bra.s   19f
+
+| $2EC: the same, but each row goes to the VDP's data port as a long, where the game set the address.
+| That is from one game, Dark Wizard (USA): before each call it writes a command to write VRAM to
+| $C00004, and the data that it passes in A1 is as for $2F0. A2 was 0 or $FFB000 then, so it is not
+| where they go. What D0 to D2 mean, if anything, is not known, and they are not used. This does not
+| write the VDP's control port itself. Our own: bit 31 of D7 says where the rows go, and A2 counts
+| their bytes from 0
+unpack_tiles_vdp:
+        movem.l %d0-%d7/%a0-%a5, -(%sp)
+        moveq   #-1, %d7
+        sub.l   %a2, %a2
+19:     move.l  %a1, %a0                | Its highest bit is the XOR mode
         moveq   #0, %d0
         move.w  (%a1)+, %d0
         and.w   #0x7FFF, %d0            | How many tiles, of 32 bytes
@@ -934,7 +949,8 @@ unpack_tiles:
 | The data. A run gives its colour to all of its row that is still to come, and the next one changes
 | that from its own start on. D3 is the row, D2 how many of its bits are still to come, and D4 marks
 | them. D0 is how many bits a run has, and D1 its colour in each nibble. A5 is the row before in XOR
-| mode: as it was written, and 0 before the first one, which were seen. Otherwise it is 0
+| mode: as it was written, and 0 before the first one, which were seen. Otherwise it is 0. Bit 31 of
+| D7 is set for $2EC, and only its low byte has bits of the data
 9:      cmp.l   %a4, %a2
         beq     8b
         sub.l   %a5, %a5
@@ -981,13 +997,18 @@ unpack_tiles:
         neg.w   %d0
         move.l  %a5, %d4
         eor.l   %d4, %d3
+        tst.l   %d7
+        bmi.s   18f
         move.l  %d3, (%a2)+
-        tst.w   (%a0)
+17:     tst.w   (%a0)
         bpl.s   16f
         move.l  %d3, %a5
 16:     cmp.l   %a4, %a2
         bne     10b
         bra     8b
+18:     move.l  %d3, 0xC00000           | $2EC
+        addq.l  #4, %a2
+        bra.s   17b
 
 | The sub CPU gets level 2
 tell_sub:

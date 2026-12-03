@@ -1,10 +1,11 @@
-//! Tests of the BIOS's calls that unpack tiles ($2F0) and maps of them ($330). What they unpack is
-//! made here, and so is what has to come out.
+//! Tests of the BIOS's calls that unpack tiles ($2F0, and $2EC to the VDP) and maps of them ($330).
+//! What they unpack is made here, and so is what has to come out.
 
 use super::{MORE, Programs};
 use crate::{MegaDrive, Pad, Settings};
 
 const TILES: u16 = 0x2F0;
+const TILES_TO_VDP: u16 = 0x2EC;
 const MAP: u16 = 0x330;
 
 /// What is in memory where nothing was written.
@@ -50,6 +51,25 @@ impl Console {
     fn read(&mut self, address: u32) -> u16 {
         let cd = self.0.bus_for_tests().mega_cd.as_mut().unwrap();
         cd.bus.word_ram.main_cpu_read_word(address)
+    }
+
+    /// Sets the VDP's address in VRAM, to write or to read.
+    fn vram_at(&mut self, address: u16, write: bool) {
+        let vdp = &mut self.0.bus_for_tests().vdp;
+        vdp.write_control(u16::from(write) << 14 | address & 0x3FFF);
+        vdp.write_control(address >> 14);
+    }
+
+    fn write_vram(&mut self, address: u16, words: impl IntoIterator<Item = u16>) {
+        self.vram_at(address, true);
+        words.into_iter().for_each(|word| self.0.bus_for_tests().vdp.write_data(word));
+        // The VDP writes them
+        self.0.run_frame([Pad::default(); 2]);
+    }
+
+    fn read_vram(&mut self, address: u16, count: usize) -> Vec<u16> {
+        self.vram_at(address, false);
+        (0..count).map(|_| self.0.bus_for_tests().vdp.read_data()).collect()
     }
 
     /// Calls this place. All registers have to stay, and nothing may be written before A2. After
@@ -326,6 +346,29 @@ fn tiles_have_codes_of_all_lengths_others_written_out_and_rows_as_differences() 
     assert!(CODES.iter().all(runs));
     // No tiles
     assert!(console.unpack(TILES, 0, &pack_tiles(false, &CODES, &[])).words.is_empty());
+}
+
+#[test]
+fn tiles_go_to_the_vdp_where_the_game_set_its_address() {
+    let mut console = Console::new();
+    const AT: u16 = 0xD000;
+    for (xor, count) in [(false, 40), (true, 40), (true, 1), (false, 0)] {
+        let dots = some_tiles(count);
+        let words = rows(&dots);
+        let data = pack_tiles(xor, &CODES, &dots);
+        let to_memory = console.unpack(TILES, 0x1234, &data);
+        assert!(to_memory.words == words, "{xor} {count}");
+        console.write_vram(AT - 2, vec![UNUSED; words.len() + 2]);
+        // As Dark Wizard does before each call. That A2 is not where they go is checked below
+        console.vram_at(AT, true);
+        let unpacked = console.unpack(TILES_TO_VDP, 0x1234, &data);
+        assert!(unpacked.words.is_empty(), "{xor} {count}");
+        assert_eq!(unpacked.stack, to_memory.stack);
+        console.0.run_frame([Pad::default(); 2]);
+        let vram = console.read_vram(AT - 2, words.len() + 2);
+        assert!(vram[1..=words.len()] == words, "{xor} {count}");
+        assert_eq!([vram[0], vram[words.len() + 1]], [UNUSED; 2], "{xor} {count}");
+    }
 }
 
 #[test]
