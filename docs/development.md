@@ -21,6 +21,10 @@ On Linux, the app also needs `libasound2-dev` and `libudev-dev`. To play a game:
 cargo run --release -p mdemu -- GAME
 ```
 
+`cargo build --release -p mdemu-libretro` makes the libretro core, `target/release/libmdemu_libretro.so`
+on Linux, and forge's `forge-libretro-check LIBRARY GAME` plays it without a window and checks
+its frames, a state, and loading it again.
+
 ## After a change for speed
 
 A change for speed may not change anything that games do.

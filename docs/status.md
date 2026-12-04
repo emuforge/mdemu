@@ -264,8 +264,8 @@ and what is missing here. Take a row out when a test shows that it is kept.
 
 | | Missing |
 |---|---|
-| 1, 2 | emuforge's interface, and the one binary with its modes: forge does not have them yet |
-| 3 | everything but standalone mode |
+| 1, 2 | emuforge's interface. libretro is a second library beside the program (`apps/mdemu-libretro`), and not the same file; forge's wrapping for one file is not there yet |
+| 3 | the app and libretro are its modes. `--core` is forge's app's, and was not tried with a game here. There is no C API |
 | 4 | the shared button mapping. One mapping is used for all games and gamepads, and both players have the same |
 | 5 | rewind, and the interface to settings for front ends |
 | 6 | tests of the app's saves and states with many games |

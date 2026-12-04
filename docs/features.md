@@ -9,7 +9,7 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 
 | Feature | State |
 |---|---|
-| One binary with standard wrapping: standalone, `--core`, C API and libretro | planned |
+| One binary with standard wrapping: standalone, `--core`, C API and libretro | started: libretro, from forge, as a second library beside the program, with the 32X and the Mega CD ([using it](using.md#in-a-libretro-front-end)); `--core` and `--control` are forge's app's, and were not tried with a game here |
 | A game from its file on the command line, and the base's options | done |
 | The menu overlay, from forge: pause, savestates, controls, settings, reset and quit | done |
 | Window and fullscreen, aspect ratio, VSync, frame rate on screen, screenshots | done |

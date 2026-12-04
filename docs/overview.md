@@ -2,7 +2,8 @@
 
 mdemu plays games for the Mega Drive, which is the Genesis in North America, and for both of its
 add-ons. It opens cartridges and discs (`.cue` or `.chd`) straight from their files, also in a
-`.zip`. **Your own game is the only file it needs.**
+`.zip`. **Your own game is the only file it needs.** It is an app of its own, and a libretro core for
+RetroArch and other front ends too ([Using mdemu](using.md)).
 
 It is early. Mega Drive and 32X games run. Many Mega CD games get into their intros, menus or
 the game, and others do not yet. [Status](status.md) says what works and what does not.

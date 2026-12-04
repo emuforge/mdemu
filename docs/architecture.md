@@ -16,11 +16,13 @@ as they were then. This page says how. The pages about the hardware say what eac
 | `apps/mdemu` | what the Mega Drive is, for forge's standalone app (`forge-app`). The window, menu, sound device and gamepads are forge's |
 | `apps/mdemu-lab` | the compatibility lab, which runs games without a window |
 | `apps/mdemu-dev` | runs the core for developers ([Development](development.md)) |
+| `apps/mdemu-libretro` | mdemu as a libretro core: one line, which gives forge's adapter the app's core ([Using mdemu](using.md#in-a-libretro-front-end)) |
 
 A front end makes a `MegaDrive` with `load` or, for a disc, `load_disc`. Then it calls `run_frame`
 with the pads for each frame, and takes the `picture` and the `sound` that the frame made.
-**The same settings, game and input give the same output on every machine.** emuforge's shared
-interface for cores and its other modes are not here yet ([Status](status.md)).
+**The same settings, game and input give the same output on every machine.** Its libretro core is
+forge's adapter over the app's core (`apps/mdemu-libretro`), which opens cartridges and discs as the
+app does. emuforge's shared interface for cores is not here yet ([Status](status.md)).
 
 Inside `mdemu-core`:
 

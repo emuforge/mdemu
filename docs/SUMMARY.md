@@ -4,6 +4,7 @@
 
 # Using and building
 
+- [Using mdemu](using.md)
 - [Status](status.md)
 - [Features](features.md)
 - [Development](development.md)
