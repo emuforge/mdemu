@@ -29,6 +29,10 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
   [are part of the work](https://github.com/emuforge/harness/blob/main/guides/porting.md#what-the-console-itself-runs).
   The Mega CD's is 68000 code in `crates/mdemu-core/src/mega_cd/boot/`. After a change, run
   `tools/boot.sh`, and commit what it makes too.
+- **The original BIOS can be watched, never read** ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)): from a dump of a developer's own
+  console, in `mdemu-dev` behind a `firmware` feature, with forge's `forge-firmware`. It is never
+  disassembled, none of its bytes are in the repository, and every change to ours says what was
+  seen. `mdemu-dev` does not have the feature yet.
 
 ## Code
 
