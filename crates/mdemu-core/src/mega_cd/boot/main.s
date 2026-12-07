@@ -588,23 +588,24 @@ command_slot_3:
         rts
 
 | Draws the tile in D3 at each place of a rectangle. D0 to D2 are as for draw_tiles, and so is the
-| guess about its rows
+| guess about its rows. It leaves what draw_tiles leaves, with D5 for D3: seen in Sega's BIOS, watched
+| where it meets the game, in Sega Classics Arcade Collection and Panic!
 fill_tiles:
-        movem.l %d0-%d5/%a0, -(%sp)
+        movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
         and.w   #3, %d4
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
         clr.w   %d4
-        lea     VDP_DATA, %a0
+        lea     VDP_DATA, %a5
 1:      move.l  %d0, VDP_CONTROL
         move.w  %d1, %d5
-2:      move.w  %d3, (%a0)
+2:      move.w  %d3, (%a5)
         dbra    %d5, 2b
         add.l   %d4, %d0
         dbra    %d2, 1b
-        movem.l (%sp)+, %d0-%d5/%a0
+        movem.l (%sp)+, %d4
         rts
 
 | A1 has where the first colour goes, in bytes from the first of the 64, how many there are less
@@ -713,23 +714,27 @@ fill_bytes:
 
 | Draws tiles from A1. D0 is the command for where the first one is, and D1 and D2 are how many
 | there are in a row and how many rows, each less one. That rows are as far from each other as the
-| VDP's register for the planes' size says is a guess
+| VDP's register for the planes' size says is a guess. It leaves D0 at the row after the last, A1
+| after the tiles, $FFFF in the low words of D2 and D3, and the VDP's data port in A5. Seen in Sega's
+| BIOS, watched where it meets the game: Dynamic Country Club, Egawa Suguru no Super League CD and
+| Pro Yakyuu Super League CD go on drawing from there, and with ours, which kept them all, they
+| drew thousands of other bytes of VRAM within 60 frames
 draw_tiles:
-        movem.l %d0-%d4/%a0-%a1, -(%sp)
+        movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
         and.w   #3, %d4
         addq.w  #1, %d4                 | 1, 2 or 4 times 32 tiles of two bytes
         lsl.w   #6, %d4
         swap    %d4
         clr.w   %d4
-        lea     VDP_DATA, %a0
+        lea     VDP_DATA, %a5
 1:      move.l  %d0, VDP_CONTROL
         move.w  %d1, %d3
-2:      move.w  (%a1)+, (%a0)
+2:      move.w  (%a1)+, (%a5)
         dbra    %d3, 2b
         add.l   %d4, %d0
         dbra    %d2, 1b
-        movem.l (%sp)+, %d0-%d4/%a0-%a1
+        movem.l (%sp)+, %d4
         rts
 
 | DMA to the VDP: D0 is the command for where to, D1 the source, and D2 how many words
