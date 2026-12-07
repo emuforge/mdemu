@@ -1122,11 +1122,44 @@ draw_tiles:
         movem.l (%sp)+, %d4
         rts
 
-| DMA to the VDP: D0 is the command for where to, D1 the source, and D2 how many words
+| $2D0: DMA from 68000 memory to the VDP. D0 is the destination command, D1 the source address, and
+| D2.w the length in words. Sets D0 |= $80, D1 = swap(D1 >> 1), D3 = (96xx << 16) | 97xx, and
+| A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in Dark Wizard (USA), Shin
+| Megami Tensei (Japan), The Space Adventure - Cobra (USA) and WonderMega Collection (Japan)
 dma:
-        movem.l %d0-%d3/%a0, -(%sp)
-        bsr     send_dma
-        movem.l (%sp)+, %d0-%d3/%a0
+        lea     VDP_CONTROL, %a6
+        move.w  VDP_COPY + 2, %d3       | With DMA on
+        bset    #4, %d3
+        move.w  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d2, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9400, %d3
+        swap    %d3
+        move.w  #0x9300, %d3
+        move.b  %d2, %d3
+        move.l  %d3, (%a6)
+        lsr.l   #1, %d1
+        moveq   #0, %d3
+        move.w  %d1, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9600, %d3
+        swap    %d3
+        move.w  #0x9500, %d3
+        move.b  %d1, %d3
+        move.l  %d3, (%a6)
+        swap    %d1
+        move.w  #0x9700, %d3
+        move.b  %d1, %d3
+        and.w   #0x977F, %d3
+        move.w  %d3, (%a6)
+        or.w    #0x0080, %d0            | It starts with the last word, which has to come from RAM
+        move.l  %d0, -(%sp)
+        move.w  (%sp)+, (%a6)
+        move.w  (%sp)+, (%a6)
+        move.w  VDP_COPY + 2, (%a6)
         rts
 
 | $374: VRAM-to-VRAM DMA copy. D0 is the VDP destination command, D1.w the VRAM source address,
@@ -1199,58 +1232,39 @@ dma_sprites:
 
 | $394: processes a list of word-RAM-to-VDP DMA transfers at A1. Each entry is length in words (2
 | bytes, 0 ends the list), VDP destination command (4 bytes), and source address in word RAM (4
-| bytes). Because word RAM DMA lags by one word, transfers start at src + 2 and the first two words
-| at src are written directly to VDP_DATA afterwards. Leaves A1 after the terminating 0 word, D0 at
-| the last destination command, D1 = swap((src + 2) >> 1), D2.w = 0, D3 = (96xx << 16) | 97xx, and
+| bytes). Calls $2D4 for each entry, leaving A1 after the terminating 0 word, D0 at the last
+| destination command, D1 = swap((src + 2) >> 1), D2.w = 0, D3 = (96xx << 16) | 97xx, and
 | A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in Ishii Hisaichi no
 | Daiseikai (Japan), Sega Classics Arcade Collection (USA) and WonderMega Collection (Japan)
 dma_list_word_ram:
-        move.l  %a0, -(%sp)
         lea     VDP_CONTROL, %a6
 1:      move.w  (%a1)+, %d2
         beq.s   2f
-        move.w  #0x8F02, (%a6)
-        move.w  VDP_COPY + 2, %d3
-        bset    #4, %d3
-        move.w  %d3, (%a6)
-        moveq   #0, %d3
-        move.w  %d2, %d3
-        lsl.l   #8, %d3
-        swap    %d3
-        or.w    #0x9400, %d3
-        swap    %d3
-        move.w  #0x9300, %d3
-        move.b  %d2, %d3
-        move.l  %d3, (%a6)
         move.l  (%a1)+, %d0
         move.l  (%a1)+, %d1
+        bsr.s   dma_word_ram
+        bra.s   1b
+2:      rts
+
+| $2D4: DMA from word RAM to the VDP. D0 is the destination command, D1 the source address in word
+| RAM, and D2.w the length in words. Because word RAM DMA lags by one word, starts DMA at D1 + 2
+| and writes the first two words at D1 directly to VDP_DATA afterwards. Sets auto-increment 2 before
+| and restores register 15 afterwards, leaving D0 unchanged, D1 = swap((src + 2) >> 1), D3 =
+| (96xx << 16) | 97xx, and A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in
+| Arslan Senki (Japan), Dark Wizard (USA) and Panic! (USA)
+dma_word_ram:
+        move.l  %a0, -(%sp)
+        lea     VDP_CONTROL, %a6
+        move.w  #0x8F02, (%a6)
         move.l  %d1, %a0
         addq.l  #2, %d1
-        lsr.l   #1, %d1
-        moveq   #0, %d3
-        move.w  %d1, %d3
-        lsl.l   #8, %d3
-        swap    %d3
-        or.w    #0x9600, %d3
-        swap    %d3
-        move.w  #0x9500, %d3
-        move.b  %d1, %d3
-        move.l  %d3, (%a6)
-        swap    %d1
-        move.w  #0x9700, %d3
-        move.b  %d1, %d3
-        and.w   #0x977F, %d3
-        move.w  %d3, (%a6)
         move.l  %d0, -(%sp)
-        or.w    #0x0080, 2(%sp)
-        move.w  (%sp)+, (%a6)
-        move.w  (%sp)+, (%a6)
-        move.w  VDP_COPY + 2, (%a6)
+        bsr     dma
+        move.l  (%sp)+, %d0
         move.l  %d0, (%a6)
         move.l  (%a0), VDP_DATA
         move.w  VDP_COPY + 2 * 15, (%a6)
-        bra.s   1b
-2:      move.l  (%sp)+, %a0
+        move.l  (%sp)+, %a0
         rts
 
 | $2A4: clears the first sprite entry (4 bytes) in RAM $FFF900 and VRAM $B800, then DMA-fills the
@@ -1294,59 +1308,6 @@ clear_planes_default:
         bne.s   2b
         move.w  VDP_COPY + 2, (%a6)
         move.w  VDP_COPY + 2 * 15, (%a6)
-        rts
-
-| The same from word RAM, whose words come one late: so from the next one, and then the first one
-| by itself
-dma_word_ram:
-        movem.l %d0-%d3/%a0, -(%sp)
-        addq.l  #2, %d1
-        bsr     send_dma
-        movem.l (%sp), %d0-%d3/%a0
-        move.l  %d0, VDP_CONTROL
-        move.l  %d1, %a0
-        move.w  (%a0), VDP_DATA
-        movem.l (%sp)+, %d0-%d3/%a0
-        rts
-
-send_dma:
-        lea     VDP_CONTROL, %a0
-        move.w  0xA11100, -(%sp)        | The Z80 must not use the bus then
-        move.w  #0x100, 0xA11100
-        move.w  #1000, %d3              | When it is held in reset, it never answers
-1:      btst    #0, 0xA11100
-        dbeq    %d3, 1b
-        move.w  VDP_COPY + 2, %d3       | With DMA on
-        bset    #4, %d3
-        move.w  %d3, (%a0)
-        move.w  #0x9300, %d3            | How many words
-        move.b  %d2, %d3
-        move.w  %d3, (%a0)
-        lsr.w   #8, %d2
-        move.w  #0x9400, %d3
-        move.b  %d2, %d3
-        move.w  %d3, (%a0)
-        lsr.l   #1, %d1                 | From where
-        move.w  #0x9500, %d3
-        move.b  %d1, %d3
-        move.w  %d3, (%a0)
-        lsr.l   #8, %d1
-        move.w  #0x9600, %d3
-        move.b  %d1, %d3
-        move.w  %d3, (%a0)
-        lsr.l   #8, %d1
-        and.w   #0x7F, %d1
-        or.w    #0x9700, %d1
-        move.w  %d1, (%a0)
-        or.w    #0x80, %d0              | It starts with the last word, which has to come from RAM
-        move.l  %d0, -(%sp)
-        move.w  (%sp)+, (%a0)
-        move.w  (%sp)+, (%a0)
-        move.w  VDP_COPY + 2, (%a0)
-        btst    #0, (%sp)               | Its bus is as it was before
-        beq     2f
-        move.w  #0, 0xA11100
-2:      addq.l  #2, %sp
         rts
 
 | Both of these unpack from A1 to A2. The formats are from the descriptions on two pages of segaretro.org:

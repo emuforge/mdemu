@@ -616,6 +616,13 @@ What was found so:
 - **`$390`** kept `A1` in ours, where Sega's leaves `A1` pointing at the colours (`A1 + 2`). That difference made
   Alshark (Japan) and F1 Circus CD (Japan) diverge within 60 frames. Leaving `A1` at `A1 + 2` matches Sega's BIOS
   across Alshark, F1 Circus CD and WonderMega Collection (Japan).
+- **`$2D0` and `$2D4`** kept all registers and wrapped each DMA with a Z80 bus request in ours, and `$2D4` wrote only
+  the first word directly to `VDP_DATA` afterwards. Sega's does not touch the Z80 bus, writes `94xx/93xx` and
+  `96xx/95xx` as longs, writes the first two words (`move.l`) to `VDP_DATA` in `$2D4` with auto-increment 2 before
+  and register 15 restored after, and leaves `D1 = swap(src >> 1)` (`(src + 2) >> 1` for `$2D4`),
+  `D3 = (96xx << 16) | 97xx`, `A6 = $00C00004`, and `D0 |= $80` (for `$2D0`; unchanged for `$2D4`). Matching Sega's
+  removes the divergences in Arslan Senki, Dark Wizard, Panic!, Shin Megami Tensei and The Space Adventure - Cobra,
+  and lets `$394` call `$2D4` directly for each list entry.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,

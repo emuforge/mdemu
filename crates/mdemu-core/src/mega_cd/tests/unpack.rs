@@ -722,6 +722,57 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
     console.0.run_frame([Pad::default(); 2]);
     assert_eq!(console.read_vram(0xB800, 4), [0x0130, 0x0E01, 0x42FF, 0x00D8]);
 
+    // $2D0: DMA from main RAM to VRAM
+    let mem = &mut console.0.bus_for_tests().memory;
+    mem.write_main::<true>(0xB000, 0x1234);
+    mem.write_main::<true>(0xB002, 0x5678);
+    mem.write_main::<true>(0xB004, 0x9ABC);
+    mem.write_main::<true>(0xB006, 0xDEF0);
+    console.write_vram(0x4200, [UNUSED; 4]);
+    let ram_src = 0x00FF_B000_u32;
+    let shifted_ram = ram_src >> 1;
+    console.call_with(
+        0x2D0,
+        &[],
+        |r| {
+            r[0] = 0x4200_0001;
+            r[1] = ram_src;
+            r[2] = 4;
+        },
+        |r, _| {
+            r[0] = 0x4200_0081;
+            r[1] = shifted_ram.rotate_right(16);
+            r[3] = (0x9600 | ((shifted_ram >> 8) & 0xFF)) << 16
+                | (0x9700 | ((shifted_ram >> 16) & 0x7F));
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0x4200, 4), [0x1234, 0x5678, 0x9ABC, 0xDEF0]);
+
+    // $2D4: DMA from word RAM to VRAM (keeps D0 unchanged and writes first two words directly)
+    let wram_src = Console::FROM + 0xC200;
+    console.write(wram_src, [0xCAFE, 0xBABE, 0xDEAD, 0xBEEF]);
+    console.write_vram(0x4300, [UNUSED; 4]);
+    let shifted_wram = (wram_src + 2) >> 1;
+    console.call_with(
+        0x2D4,
+        &[],
+        |r| {
+            r[0] = 0x4300_0001;
+            r[1] = wram_src;
+            r[2] = 4;
+        },
+        |r, _| {
+            r[1] = shifted_wram.rotate_right(16);
+            r[3] = (0x9600 | ((shifted_wram >> 8) & 0xFF)) << 16
+                | (0x9700 | ((shifted_wram >> 16) & 0x7F));
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0x4300, 4), [0xCAFE, 0xBABE, 0xDEAD, 0xBEEF]);
+
     // $394: word RAM DMA list (2 entries, 0-terminated)
     let src_a = Console::FROM + 0xC000;
     let src_b = Console::FROM + 0xC100;
