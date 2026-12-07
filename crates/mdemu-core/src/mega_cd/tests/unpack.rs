@@ -560,8 +560,9 @@ fn line_interrupt_calls_set_and_clear_the_handler_and_vdp_enable() {
         let ram = c.ram();
         u32::from(ram[0xFD0E / 2]) << 16 | u32::from(ram[0xFD10 / 2])
     };
-    let line_vector =
-        |c: &mut MegaDrive| c.bus_for_tests().mega_cd.as_mut().unwrap().bus.main_read_register::<true>(0xA12006);
+    let line_vector = |c: &mut MegaDrive| {
+        c.bus_for_tests().mega_cd.as_mut().unwrap().bus.main_read_register::<true>(0xA12006)
+    };
 
     // $294 sets the jump at $FFFD0C to A1, points $A12006 to $FD0C, and sets bit 4 of VDP reg 0
     console.call(0x294, 0, &[], |_| {});
