@@ -744,7 +744,8 @@ fn more_of_the_console_was_right(console: &MegaDrive) {
         assert_eq!(now[..5], colours(&|c| c.saturating_sub(dark)), "{n}");
         assert_eq!(now[5], if n < 8 { 0x100 } else { 0 }, "{n}");
     }
-    assert_eq!(ram(long(0xFF8020) as usize), 0x0302);
+    // $390 leaves A1 pointing at the colours (after the 2-byte header)
+    assert_eq!(ram(long(0xFF8020) as usize), 0x0EEE);
     assert_eq!(ram(0xFF800A), 7);
     for n in 0..7 {
         let now = step(0xFF8100, n);
