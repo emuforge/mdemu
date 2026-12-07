@@ -623,6 +623,14 @@ What was found so:
   `D3 = (96xx << 16) | 97xx`, `A6 = $00C00004`, and `D0 |= $80` (for `$2D0`; unchanged for `$2D4`). Matching Sega's
   removes the divergences in Arslan Senki, Dark Wizard, Panic!, Shin Megami Tensei and The Space Adventure - Cobra,
   and lets `$394` call `$2D4` directly for each list entry.
+- **`$298` and `$29C`**: `$298` had not requested the Z80 bus and kept all registers; Sega's holds the Z80 bus around
+  both ports and leaves `D6`/`D7` with pad 2's values, `A5 = $FFFFFE24` (sign-extended short address) and
+  `A6 = $00A10005`. Keio Flying Squadron (Europe) diverged without `A5 = $FFFFFE24`. `$29C` had been guessed to read
+  a single pad's buttons into `D7.b`, because marks showed games keeping `D7`'s low byte; watching Sega's BIOS in
+  Nobunaga no Yabou - Haouden, Sangokushi III, Winning Post and WonderMega Collection showed it actually identifies
+  the peripheral on port `A6` (writing `$40` to `6(A6)` and checking `D3|D2` and `D1|D0` with TH high and low while
+  holding the Z80 bus), returning the 4-bit ID in `D7` (`$0D` for a 3- or 6-button pad, `$0F` for none) and preserving
+  `CCR`. All four games diverged on `$29C` before and now match Sega's BIOS.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,

@@ -997,3 +997,44 @@ fn set_fade_stores_fade_state_and_advances_a1_past_header() {
     let target = u32::from(ram[0xFE4A / 2]) << 16 | u32::from(ram[0xFE4C / 2]);
     assert_eq!(target, Console::FROM + 2);
 }
+
+#[test]
+fn pad_calls_read_buttons_and_identify_peripherals() {
+    let mut console = Console::new();
+    // $298 leaves A5 = $FFFFFE24 (sign-extended), A6 = $00A10005, D6 = pad 2 held, D7 = pad 2 new
+    console.call_with(
+        0x298,
+        &[],
+        |_| {},
+        |r, _| {
+            r[6] = 0;
+            r[7] = 0;
+            r[8 + 5] = 0xFFFF_FE24;
+            r[8 + 6] = 0x00A1_0005;
+        },
+    );
+    assert_eq!(console.0.ram()[0xFE20 / 2..0xFE24 / 2], [0, 0]);
+
+    // $29C takes the port in A6, which `more.s` overwrites with the call target; trampoline via $FFF800
+    let mem = &mut console.0.bus_for_tests().memory;
+    for (i, word) in [0x2C48_u16, 0x4EB8, 0x029C, 0x4E75].into_iter().enumerate() {
+        mem.write_main::<true>(0xF800 + (i as u32) * 2, word);
+    }
+    // Returns $0D for connected pads ($A10003, $A10005) and $0F for the empty EXT port ($A10007)
+    for (port, expected_id) in
+        [(0x00A1_0003_u32, 0x0D_u32), (0x00A1_0005, 0x0D), (0x00A1_0007, 0x0F)]
+    {
+        console.call_with(
+            0xF800,
+            &[],
+            |r| {
+                r[7] = 0xFFFF_00B4;
+                r[8] = port;
+            },
+            |r, _| {
+                r[7] = expected_id;
+                r[8 + 6] = port;
+            },
+        );
+    }
+}

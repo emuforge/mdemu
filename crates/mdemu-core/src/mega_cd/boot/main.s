@@ -475,51 +475,76 @@ start_program:
         bra     1b
 2:      jmp     (%a2)
 
-| Reads both pads: Start, A, C, B, right, left, down and up, from bit 7 to 0
+| $298: reads both controller ports ($A10003 and $A10005) while holding the Z80 bus, storing held
+| and newly pressed buttons (Start, A, C, B, Right, Left, Down, Up from bit 7 to 0) at $FFFE20..23.
+| Leaves D6 = pad 2 held, D7 = pad 2 pressed, A5 = $FFFFFE24, A6 = $00A10005, and Z set. Seen in
+| Sega's BIOS, watched where it meets the game, in Arslan Senki, Dark Wizard, Keio Flying Squadron
+| and Shin Megami Tensei
 read_pads:
-        movem.l %d0-%d1/%a0-%a1, -(%sp)
-        lea     PADS, %a0
-        lea     0xA10003, %a1
-        bsr     read_pad
-        addq.l  #2, %a1
-        bsr     read_pad
-        movem.l (%sp)+, %d0-%d1/%a0-%a1
-        rts
-
-| What is held on the pad at A6 goes to D7's low byte, as in $298. That the others stay is a guess
-one_pad:
-        movem.l %d0-%d1/%a1, -(%sp)
-        move.l  %a6, %a1
-        bsr     held
-        move.b  %d0, %d7
-        movem.l (%sp)+, %d0-%d1/%a1
-        rts
-
-| What is held on the pad at A1, in D0. It changes D1
-held:
-        move.b  #0, (%a1)               | Start and A
-        nop
-        nop
-        move.b  (%a1), %d0
-        lsl.b   #2, %d0
-        and.b   #0xC0, %d0
-        move.b  #0x40, (%a1)            | The others
-        nop
-        nop
-        move.b  (%a1), %d1
-        and.b   #0x3F, %d1
-        or.b    %d1, %d0
-        not.b   %d0
+        move.w  #0x0100, 0xA11100
+        move.w  #1000, %d7
+1:      btst    #0, 0xA11100
+        dbeq    %d7, 1b
+        movea.w #PADS & 0xFFFF, %a5     | All of its bits above are set, as the original gives it
+        lea     0xA10003, %a6
+        bsr.s   read_pad
+        addq.l  #2, %a6
+        bsr.s   read_pad
+        move.w  #0x0000, 0xA11100
         rts
 
 read_pad:
-        bsr     held
-        move.b  (%a0), %d1              | What was held before
-        eor.b   %d0, %d1
-        and.b   %d0, %d1
-        move.b  %d0, (%a0)+
-        move.b  %d1, (%a0)+
+        moveq   #0, %d6
+        moveq   #0, %d7
+        move.b  #0x00, (%a6)            | Start and A
+        nop
+        nop
+        move.b  (%a6), %d6
+        lsl.b   #2, %d6
+        and.b   #0xC0, %d6
+        move.b  #0x40, (%a6)            | The others
+        nop
+        nop
+        move.b  (%a6), %d7
+        and.b   #0x3F, %d7
+        or.b    %d7, %d6
+        not.b   %d6
+        move.b  (%a5), %d7              | What was held before
+        eor.b   %d6, %d7
+        and.b   %d6, %d7
+        move.b  %d6, (%a5)+
+        move.b  %d7, (%a5)+
         rts
+
+| $29C: identifies the peripheral on controller port A6 ($A10003 or $A10005) while holding the Z80
+| bus, returning its 4-bit ID in D7 (e.g. $0D for a 3-button or 6-button pad, $0F for none)
+one_pad:
+        move.w  %sr, -(%sp)
+        movem.l %d0-%d2/%a0, -(%sp)
+        move.w  #0x0100, 0xA11100
+        move.w  #1000, %d0
+1:      btst    #0, 0xA11100
+        dbeq    %d0, 1b
+        move.b  #0x40, 6(%a6)
+        lea     pad_id_steps(%pc), %a0
+        moveq   #0, %d7
+        moveq   #4 - 1, %d0
+2:      move.b  (%a0)+, (%a6)
+        nop
+        nop
+        move.b  (%a6), %d1
+        and.b   (%a0)+, %d1
+        sne     %d2
+        add.b   %d7, %d7
+        and.b   #1, %d2
+        or.b    %d2, %d7
+        dbra    %d0, 2b
+        move.w  #0x0000, 0xA11100
+        movem.l (%sp)+, %d0-%d2/%a0
+        move.w  (%sp)+, %ccr
+        rts
+pad_id_steps:
+        .byte   0x40, 0x0C, 0x40, 0x03, 0x00, 0x0C, 0x00, 0x03
 
 | $2AC: sets the 15 default VDP registers (display off, Plane A $C000, Window $A000, Plane B $E000,
 | sprites $B800, backdrop 0, H-int counter 0, H40, H-scroll $BC00, auto-increment 2, 64x64 planes,

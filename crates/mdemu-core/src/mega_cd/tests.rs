@@ -520,11 +520,11 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     }
     assert_eq!(pressed, [0xC1, 0x3E]);
     assert_eq!(pads(console), [0xC100, 0x3E00]);
-    // $29C has the same for one pad
-    assert_eq!(ram(console, 0xFF8798), 0xC13E);
     console.run_frame([Pad::default(); 2]);
     console.run_frame([Pad::default(); 2]);
     assert_eq!(pads(console), [0; 2]);
+    // $29C returns the 4-bit peripheral ID ($0D for each connected pad)
+    assert_eq!(ram(console, 0xFF8798), 0x0D0D);
 }
 
 /// What `boot/test.s` did with saves. It says what each of these is.
