@@ -640,6 +640,12 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+- **The picture interrupt (`$FFFD06`)** previously saved all 15 registers (`movem.l`) and cleared `$FFFE26` (`WAITS`)
+  so that `$364` could wait via `$308`. Watching Sega's BIOS in After Armageddon Gaiden (`$FFFE26` stayed `$FF` across
+  `$FFFD06`), Star Wars - Rebel Assault (saving all registers took ~2,734 master cycles vs ~872 in Sega's BIOS, letting
+  the sub CPU advance into PRG RAM and diverge within 60 frames) and Jaguar XJ220 (whose `$FFFDA8` callback saves its
+  own registers) showed `$FFFD06` only sends level 2 and calls `$FFFDA8` without saving registers or clearing `$FFFE26`.
+  `$364` now waits for V-blank with `stop #$2000` instead of calling `$308`, clearing all 7 `$FFFD06` divergences.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -648,8 +654,6 @@ What was found so:
 
 What looked like differences, and were not:
 
-- **Ours takes longer** in the picture interrupt (it keeps all registers), so the sub CPU can answer level 2 before
-  ours returns, and after Sega's does. Following then takes only what the console's processor wrote in our call.
 - **An interrupt can come at another place** in a call that is slower in ours, as in Ishii Hisaichi no Daiseikai's
   `$2B0`.
 - **Flags** that no game was seen to use. A flag can matter, though: X after `$2B0` does.

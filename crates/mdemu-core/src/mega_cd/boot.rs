@@ -22,8 +22,13 @@
 //!   writes the ones for the console's level 6, the sub CPU's third entry and its level 5, and these
 //!   were seen to work. Its console's program also runs TRAP 0 without its own handler, so that comes
 //!   back. $FFFDA8 is called at each picture, and that is a guess.
-//! - The console's level 6 is on when a game starts, and sends level 2 to the sub CPU. Space Ace
-//!   does not send it at first, and waits for it while it loads. The three ports' TH pins are outputs,
+//! - The console's level 6 ($FFFD06) is on when a game starts, sends level 2 to the sub CPU and
+//!   calls $FFFDA8 without clearing $FFFE26 or saving all registers: watched where Sega's BIOS meets
+//!   the game in After Armageddon Gaiden (left $FFFE26 = $FF untouched), Star Wars - Rebel Assault
+//!   (saving all 15 registers took ~2,734 master cycles vs ~872 in Sega's BIOS, letting the sub CPU
+//!   write PRG RAM before return) and Jaguar XJ220 (its $FFFDA8 callback saves its own registers).
+//!   (Previously $FFFD06 cleared $FFFE26 for `$364` and saved all registers.) Space Ace
+//!   does not send level 2 at first, and waits for it while it loads. The three ports' TH pins are outputs,
 //!   as it reads the pad and does not set them up. SR lets interrupts in (Sonic CD waits for them), the
 //!   Z80 runs (six of the games wait for its bus, and do not end its reset), and in one block,
 //!   word RAM is the console's (Novastorm's and Psychic Detective's consoles wait for that). It is in

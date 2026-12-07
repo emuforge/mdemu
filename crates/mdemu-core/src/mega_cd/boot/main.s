@@ -1637,7 +1637,7 @@ licence:
         btst    #7, 0xA10001
         bne     3f
         move.w  #185 - 1, %d0
-1:      bsr     wait_picture
+1:      stop    #0x2000
         move.b  #3, CONTROL_SUB         | Its memory can be read while it is stopped
 2:      btst    #1, CONTROL_SUB
         beq     2b
@@ -1650,13 +1650,14 @@ licence:
 3:      move.l  (%sp)+, %d0
         rts
 
-| The picture interrupt, which the sub CPU gets too
+| The picture interrupt ($FFFD06), which sends level 2 to the sub CPU and calls $FFFDA8.
+| Does not clear WAITS ($FFFE26) or save all 15 registers: watched where Sega's BIOS meets the
+| game in After Armageddon Gaiden (left $FFFE26 = $FF untouched), Star Wars - Rebel Assault
+| (saving all registers took ~2,734 master cycles vs ~872 in Sega's BIOS, letting the sub CPU
+| run ahead into PRG RAM) and Jaguar XJ220
 picture:
-        movem.l %d0-%d7/%a0-%a6, -(%sp)
         bset    #0, INTERRUPT_SUB       | As in tell_sub
-        clr.b   WAITS
         jsr     JUMPS + 0xA8
-        movem.l (%sp)+, %d0-%d7/%a0-%a6
         rte
 
 | $2A0: clears planes A and B, the window and the sprites' table in VRAM, where the copy of the VDP's

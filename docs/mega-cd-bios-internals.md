@@ -111,7 +111,7 @@ place back into the exception's number, which is how the lab can say "exception 
 
 | Processor | Level | When | What our code does |
 |---|---|---|---|
-| Console | 6 | At each picture | Sends level 2 to the sub CPU, clears `$FFFE26` and calls `$FFFDA8`. A game can put its own code here, with `$368` or in the jump |
+| Console | 6 | At each picture | Sends level 2 to the sub CPU and calls `$FFFDA8` (leaving `$FFFE26` untouched). A game can put its own code here, with `$368` or in the jump |
 | Sub CPU | 2 | When the console sends it | Notes that a picture came. Then it waits about 200 cycles, and calls the game's third entry |
 | Sub CPU | 4 | 75 times a second, from the drive | Takes the drive's status, makes the state for games, moves the volume, and sends a command |
 | Sub CPU | 5 | For each block that the decoder has | Puts the wanted sector in the queue |
