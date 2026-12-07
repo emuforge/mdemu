@@ -50,6 +50,7 @@ Only for `compare`:
   --call ADDR     only those of this address, in hex
   --watch M:ADDR  8 bytes of the memory M (ram, vram, cram, vsram, vdp, shared, word, prg) at ADDR
   --follow N      frames that a call is followed, to see whether it changes the game (default 60)
+  --writes N      writes to ports shown of each side, from the first that differs (default 6)
 
 Only for `trace` (docs/development.md). It also has a line for the picture after each frame of --at:
   --bios-reads    what the game's own code reads as data where the BIOS is
@@ -399,6 +400,7 @@ fn run(args: &[String]) -> Result<(), String> {
                 only: get("--call").map(|text| hex("--call", text)).transpose()?,
                 watch,
                 follow: number("--follow", 60)? as u64,
+                writes: number("--writes", 6)?,
                 digits: 6,
                 ..forge_firmware::Options::default()
             };

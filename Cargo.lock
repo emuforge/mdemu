@@ -631,7 +631,7 @@ dependencies = [
 [[package]]
 name = "forge-firmware"
 version = "0.1.0"
-source = "git+https://github.com/emuforge/forge?rev=daf4a30455abd1f94babb0f90b75c67650a33c0c#daf4a30455abd1f94babb0f90b75c67650a33c0c"
+source = "git+https://github.com/emuforge/forge?rev=1bdca9ccdb24e883ab2225652d98532ec842bece#1bdca9ccdb24e883ab2225652d98532ec842bece"
 dependencies = [
  "serde_json",
  "sha1",

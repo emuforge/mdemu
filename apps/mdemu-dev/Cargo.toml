@@ -26,4 +26,4 @@ forge-disc = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e
 mdemu-core = { path = "../../crates/mdemu-core" }
 mdemu-disc = { path = "../../crates/mdemu-disc" }
 # Only with the `firmware` feature.
-forge-firmware = { git = "https://github.com/emuforge/forge", rev = "daf4a30455abd1f94babb0f90b75c67650a33c0c", optional = true }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "1bdca9ccdb24e883ab2225652d98532ec842bece", optional = true }
