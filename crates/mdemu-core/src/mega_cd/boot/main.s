@@ -116,6 +116,8 @@
         bra.w   clear_screen
         .elseif n == 0x330
         bra.w   unpack_map
+        .elseif n == 0x340
+        bra.w   clear_talk
         .else
         bra.w   nothing
         .endif
@@ -500,6 +502,24 @@ set_registers:
         move.w  %d0, (%a0, %d1.w)
         bra     1b
 2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
+        rts
+
+| $340: clears the console's flag and its eight words for the sub CPU, at $A1200E and $A12010 to
+| $A1201E, in that order, a byte and then words. D0 is 0 after it, with Z set, and A6 is the
+| place of the sub CPU's 16 bytes in the console's memory. Seen in Sega's BIOS, watched where it
+| meets the game (docs/development.md, "Watching the original"): in all 14 discs that call it,
+| such as Final Fight CD, Alshark and F1 Circus CD, it writes these nine and nothing else, and gives
+| back these registers. Without the registers, three of them go on otherwise
+clear_talk:
+        movea.w #(TALK + 16) & 0xFFFF, %a6 | All of its bits above are set, as the original gives it
+        move.b  #0, MAIN_FLAG
+        move.l  %a0, -(%sp)
+        lea     MAIN_FLAG + 2, %a0
+        .rept   8
+        move.w  #0, (%a0)+
+        .endr
+        move.l  (%sp)+, %a0
+        moveq   #0, %d0
         rts
 
 | The game's 16 bytes go to the sub CPU and are cleared here, and its 16 bytes and its flag come
