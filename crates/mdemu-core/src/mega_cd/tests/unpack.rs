@@ -1052,7 +1052,7 @@ fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
             padded.push(0);
         }
         let words: Vec<u16> =
-            padded.chunks_exact(2).map(|w| u16::from_be_bytes([w[0], w[1]])).collect();
+            padded.as_chunks::<2>().0.iter().map(|&w| u16::from_be_bytes(w)).collect();
         c.write(addr, words);
     };
     let read_bytes = |c: &mut Console, addr: u32, len: usize| -> Vec<u8> {
