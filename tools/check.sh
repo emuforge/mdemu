@@ -10,13 +10,17 @@ step() { echo "check: $*" >&2; "$@"; }
 format() { step cargo fmt --all --check; }
 # The feature for developers, which is in no other build
 trace=(-p mdemu-core -p mdemu-dev --features mdemu-core/trace,mdemu-dev/trace)
+# The same for watching a console's own program (docs/development.md, "Watching the original")
+firmware=(-p mdemu-core -p mdemu-dev --features mdemu-core/firmware,mdemu-dev/firmware)
 clippy() {
   step cargo clippy --workspace --all-targets --locked -- -D warnings
   step cargo clippy "${trace[@]}" --all-targets --locked -- -D warnings
+  step cargo clippy "${firmware[@]}" --all-targets --locked -- -D warnings
 }
 tests() {
   step cargo test --workspace --locked
   step cargo test "${trace[@]}" --locked trace
+  step cargo test "${firmware[@]}" --locked firmware
   step python3 -B -m unittest discover -q -s tools
 }
 licenses() { step cargo deny check; }

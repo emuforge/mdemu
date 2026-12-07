@@ -87,7 +87,7 @@ impl BothSides {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Mixer {
     numbers: [Numbers; 2],
     /// Samples that still wait for the other chip.

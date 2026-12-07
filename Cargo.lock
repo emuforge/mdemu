@@ -629,6 +629,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "forge-firmware"
+version = "0.1.0"
+source = "git+https://github.com/emuforge/forge?rev=daf4a30455abd1f94babb0f90b75c67650a33c0c#daf4a30455abd1f94babb0f90b75c67650a33c0c"
+dependencies = [
+ "serde_json",
+ "sha1",
+]
+
+[[package]]
 name = "forge-lab"
 version = "0.1.0"
 source = "git+https://github.com/emuforge/forge?rev=3bd2e617c51ff1e406669d71e4860d791d8362d8#3bd2e617c51ff1e406669d71e4860d791d8362d8"
@@ -1256,6 +1265,7 @@ version = "0.1.0"
 dependencies = [
  "forge-app",
  "forge-disc",
+ "forge-firmware",
  "mdemu-core",
  "mdemu-disc",
 ]

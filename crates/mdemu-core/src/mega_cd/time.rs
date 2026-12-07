@@ -10,7 +10,7 @@ use crate::mega_cd::{MASTER_CLOCK, SUB_CPU_DIVIDER};
 /// The most steps that the sub CPU can be late.
 const MOST_STEPS: usize = 256;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Time {
     /// The console's clock, with which this one keeps time.
     pub console_clock: u64,

@@ -17,7 +17,7 @@ pub fn four_words(words: &[u16], address: u32) -> Option<u64> {
     Some(four.iter().rev().fold(0, |all, &word| all << 16 | u64::from(word)))
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Memory {
     main: Box<[u16; MAIN_WORDS]>,
     sound: Box<[u8; SOUND_BYTES]>,
@@ -33,6 +33,11 @@ impl Memory {
         memory.main.fill(u16::from_ne_bytes([fill; 2]));
         memory.sound.fill(fill);
         memory
+    }
+
+    #[cfg(feature = "firmware")]
+    pub fn main_mut(&mut self) -> &mut [u16] {
+        self.main.as_mut_slice()
     }
 
     pub fn main(&self) -> &[u16] {

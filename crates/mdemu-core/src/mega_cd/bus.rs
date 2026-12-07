@@ -34,7 +34,7 @@ const MOST_OLD_WORDS: usize = 64;
 
 const SUB_REGISTER_ADDRESS_MASK: u32 = 0x1FF;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Bus {
     pub graphics: GraphicsCoprocessor,
     pub pcm: Rf5c164,
@@ -75,6 +75,10 @@ pub struct Bus {
     pub interrupts_held: bool,
     /// Only tests can change this. Then the sub CPU reads each word of its program by itself.
     pub exact: Exact,
+    /// What the console reads where its boot code is ([`crate::firmware`]).
+    pub firmware: crate::firmware::Slot,
+    /// What is noted of the reads of the console's program ([`crate::firmware`]).
+    pub firmware_reads: crate::firmware::Reads,
 }
 
 forge_state::state_struct!(Bus {
@@ -94,7 +98,7 @@ forge_state::state_struct!(Bus {
     control_writes,
     sound,
 } skip {
-    time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact
+    time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact, firmware, firmware_reads
 });
 
 impl Bus {
@@ -124,6 +128,8 @@ impl Bus {
             exact: Exact::default(),
             interrupt: 0,
             interrupts_held: false,
+            firmware: crate::firmware::Slot::default(),
+            firmware_reads: crate::firmware::Reads::default(),
         }
     }
 
@@ -165,6 +171,11 @@ impl Bus {
     /// The sub CPU's memory, in words.
     pub fn prg_ram(&self) -> &[u16] {
         self.prg_ram.as_slice()
+    }
+
+    #[cfg(feature = "firmware")]
+    pub fn prg_ram_mut(&mut self) -> &mut [u16] {
+        self.prg_ram.as_mut_slice()
     }
 
     /// Everything but the processor, for as long as `cycles` of the Mega CD's clock. `sub_cycles`
@@ -298,7 +309,7 @@ impl Bus {
             match address & 0x1FFFE {
                 0x70 => 0xFFFF,
                 0x72 => self.registers.h_interrupt_vector,
-                address => boot::read(address),
+                address => self.firmware.word(address).unwrap_or_else(|| boot::read(address)),
             }
         };
         #[cfg(feature = "trace")]
@@ -979,11 +990,19 @@ fn ram_cartridge(address: u32) -> usize {
 impl md_m68000::BusInterface for Bus {
     #[inline]
     fn read_byte(&mut self, address: u32) -> u8 {
+        self.firmware_reads.sub(address & 0xFFFFF, 1);
         self.sub_read::<false>(address) as u8
     }
 
     #[inline]
     fn read_word(&mut self, address: u32) -> u16 {
+        self.firmware_reads.sub(address & 0xFFFFF, 2);
+        self.sub_read::<true>(address)
+    }
+
+    /// The same as [`Self::read_word`], but for what is noted of reads of the console's program.
+    #[inline]
+    fn read_program(&mut self, address: u32) -> u16 {
         self.sub_read::<true>(address)
     }
 

@@ -565,7 +565,7 @@ Still open:
 - **Change one thing at a time,** and say what would show that the idea is wrong. Then try other answers.
 - **Use games that you have.** Say which release and region, what was run, and for how long. A game is only playable when it was run to its end: by a movie whose ending was seen, or by a person who played it.
 - **Never use a disassembly of a BIOS, its bytes, or leaked documents for this.** A dump of your own console can be watched where it
-  meets the game ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)); `mdemu-dev` does not have that yet. Do not ask for a BIOS, offer one or link to one.
+  meets the game ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)), with `mdemu-dev compare` ([how](development.md#watching-the-original)). Do not ask for a BIOS, offer one or link to one.
 - **Never publish a game's code, or a trace with its instructions.** Places, registers, calls and counts are enough.
 - **Never make an answer depend on which game it is.** It can depend on the region when games show that.
 - **Write down guesses as guesses.** Add a test to `mega_cd/tests.rs`, and plant a fault to see that the test finds it.

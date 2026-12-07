@@ -95,7 +95,7 @@ impl VdpBusView for DmaView<'_> {
 }
 
 /// A switch for tests, which is always off in a build that is not one.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Exact {
     #[cfg(test)]
     pub on: bool,
@@ -115,7 +115,7 @@ impl Exact {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Bus {
     pub cartridge: Cartridge,
     /// It has a section of its own in a savestate, and only when it is there.
@@ -164,12 +164,14 @@ pub struct Bus {
     plain_end: u32,
     /// Only tests can change this.
     pub exact: Exact,
+    /// What the processor wrote to the ports ([`crate::firmware`]).
+    pub firmware_writes: crate::firmware::Writes,
 }
 
 forge_state::state_struct!(Bus {
     cartridge, memory, vdp, psg, ym2612, ports, z80_bank, z80_signals, pending_writes, cycles,
     open_bus, m68k_opcode, m68k_reset, mixer,
-} skip { s32x, mega_cd, region, behind, quiet, still, ports_count, running_mclk, stirred, z80_stirred, z80_ym2612, z80_read_ym2612, z80_interrupt, plain_end, exact });
+} skip { s32x, mega_cd, region, behind, quiet, still, ports_count, running_mclk, stirred, z80_stirred, z80_ym2612, z80_read_ym2612, z80_interrupt, plain_end, exact, firmware_writes });
 
 impl Bus {
     pub fn new(
@@ -214,6 +216,7 @@ impl Bus {
             z80_interrupt: InterruptLine::High,
             plain_end,
             exact: Exact::default(),
+            firmware_writes: crate::firmware::Writes::default(),
         }
     }
 
@@ -765,6 +768,10 @@ impl md_m68000::BusInterface for Bus {
     fn read_byte(&mut self, address: u32) -> u8 {
         #[cfg(feature = "trace")]
         crate::trace::read(crate::trace::Cpu::Console, address);
+        #[cfg(feature = "firmware")]
+        if let Some(mega_cd) = &mut self.mega_cd {
+            mega_cd.note_console_read(address, 1);
+        }
         self.m68k_read::<false>(address) as u8
     }
 
@@ -772,17 +779,33 @@ impl md_m68000::BusInterface for Bus {
     fn read_word(&mut self, address: u32) -> u16 {
         #[cfg(feature = "trace")]
         crate::trace::read(crate::trace::Cpu::Console, address);
+        #[cfg(feature = "firmware")]
+        if let Some(mega_cd) = &mut self.mega_cd {
+            mega_cd.note_console_read(address, 2);
+        }
         self.m68k_read::<true>(address)
     }
 
     #[inline]
     fn write_byte(&mut self, address: u32, value: u8) {
+        self.firmware_writes.note(address, value.into(), false);
+        #[cfg(feature = "firmware")]
+        if let Some((memory, at)) = self.mega_cd.as_ref().and_then(|m| m.main_write_place(address))
+        {
+            self.firmware_writes.note_memory(memory, at, 1);
+        }
         self.before_write(address);
         self.pending_writes.byte.push((address, value));
     }
 
     #[inline]
     fn write_word(&mut self, address: u32, value: u16) {
+        self.firmware_writes.note(address, value, true);
+        #[cfg(feature = "firmware")]
+        if let Some((memory, at)) = self.mega_cd.as_ref().and_then(|m| m.main_write_place(address))
+        {
+            self.firmware_writes.note_memory(memory, at, 2);
+        }
         self.before_write(address);
         self.pending_writes.word.push((address, value));
     }

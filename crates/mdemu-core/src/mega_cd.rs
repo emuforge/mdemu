@@ -45,7 +45,7 @@ enum ScdCpu {
 
 forge_state::state_enum!(ScdCpu { Main, Sub });
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct MegaCd {
     sub_cpu: M68000,
     bus: Bus,
@@ -78,7 +78,7 @@ impl Stateful for MegaCd {
 /// then, and does not run its steps. It goes on before anything changes that it reads, and before
 /// it can be interrupted. It is put where it is now before PRG RAM is looked at, as the loop can
 /// write to it. It changes nothing else.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 struct Waits {
     /// The sub CPU does the same again and again, and this is how long once takes. It only reads
     /// what the console, its own writes and DMA change, it only writes to PRG RAM, which is as it
@@ -416,6 +416,7 @@ impl MegaCd {
 
     /// The console's DMA reads $000000 to $3FFFFF. From word RAM it is late by a word.
     pub fn read_word_for_dma(&mut self, address: u32, open_bus: &mut u16) -> u16 {
+        self.note_console_read(address, 2);
         #[cfg(feature = "trace")]
         crate::trace::set_dma(true);
         let word = self.read::<true>(address);
@@ -423,6 +424,96 @@ impl MegaCd {
         crate::trace::set_dma(false);
         let late = std::mem::replace(open_bus, word);
         if address & 0x200000 == 0 { word } else { late }
+    }
+
+    /// The console read `bytes` bytes at `address` as data, and not as its program: noted when it is
+    /// the boot code's place ([`crate::firmware`]).
+    #[inline(always)]
+    pub fn note_console_read(&mut self, address: u32, bytes: u32) {
+        if address & 0xFF_FFFF < 0x40_0000 && address & 0x22_0000 == 0 {
+            self.bus.firmware_reads.rom(address, bytes);
+        }
+    }
+
+    /// What is in place of the boot code, and what is noted of reads ([`crate::firmware`]).
+    #[cfg(feature = "firmware")]
+    pub fn firmware(&mut self) -> (&mut crate::firmware::Slot, &mut crate::firmware::Reads) {
+        (&mut self.bus.firmware, &mut self.bus.firmware_reads)
+    }
+
+    /// Where the console's write at this address goes in word RAM or PRG RAM, as they are kept.
+    #[cfg(feature = "firmware")]
+    pub fn main_write_place(&self, address: u32) -> Option<(crate::firmware::Written, u32)> {
+        use crate::firmware::Written;
+        let address = address & 0xFF_FFFF;
+        if address >= 0x40_0000 {
+            None
+        } else if address & 0x20_0000 != 0 {
+            self.bus.word_ram.main_cpu_map_address(address).map(|at| (Written::WordRam, at))
+        } else if address & 0x2_0000 != 0 {
+            Some((Written::PrgRam, self.bus.registers.main_prg_ram_addr(address)))
+        } else {
+            None
+        }
+    }
+
+    /// What is in place of the boot code.
+    #[cfg(feature = "firmware")]
+    pub fn firmware_slot(&self) -> &crate::firmware::Slot {
+        &self.bus.firmware
+    }
+
+    /// Puts the sub CPU and the devices where the console is.
+    #[cfg(feature = "firmware")]
+    pub fn catch_up_to_console(&mut self) {
+        self.catch_up_all();
+    }
+
+    /// Word RAM, as it is kept.
+    #[cfg(feature = "firmware")]
+    pub fn word_ram(&mut self) -> &mut [u8] {
+        self.bus.word_ram.ram_mut()
+    }
+
+    /// Word RAM, as it is kept.
+    #[cfg(feature = "firmware")]
+    pub fn word_ram_bytes(&self) -> &[u8] {
+        self.bus.word_ram.ram()
+    }
+
+    /// The flags and the words that both processors give each other: the console's flag, the sub
+    /// CPU's, the console's eight words and the sub CPU's, as at $A1200E to $A1202F.
+    #[cfg(feature = "firmware")]
+    pub fn shared_words(&self) -> [u8; 34] {
+        let r = &self.bus.registers;
+        let mut out = [0; 34];
+        out[0] = r.main_cpu_communication_flags;
+        out[1] = r.sub_cpu_communication_flags;
+        for (i, word) in
+            r.communication_commands.iter().chain(&r.communication_statuses).enumerate()
+        {
+            out[2 + 2 * i..4 + 2 * i].copy_from_slice(&word.to_be_bytes());
+        }
+        out
+    }
+
+    /// Takes all that [`Self::shared_words`] gives.
+    #[cfg(feature = "firmware")]
+    pub fn set_shared_words(&mut self, words: &[u8; 34]) {
+        let r = &mut self.bus.registers;
+        r.main_cpu_communication_flags = words[0];
+        r.sub_cpu_communication_flags = words[1];
+        for (i, word) in
+            r.communication_commands.iter_mut().chain(&mut r.communication_statuses).enumerate()
+        {
+            *word = u16::from_be_bytes([words[2 + 2 * i], words[3 + 2 * i]]);
+        }
+    }
+
+    /// PRG RAM.
+    #[cfg(feature = "firmware")]
+    pub fn prg_ram_mut(&mut self) -> &mut [u16] {
+        self.bus.prg_ram_mut()
     }
 
     /// The console reads $A12000 to $A12FFF.

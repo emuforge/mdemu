@@ -15,9 +15,15 @@ workspace = true
 [features]
 # The `trace` command (docs/development.md).
 trace = ["mdemu-core/trace"]
+# For developers only, off by default and in no build that is published: `--firmware` runs a dump
+# of the developer's own console's BIOS in place of ours, and `compare` watches it where it meets
+# the game (docs/development.md, "Watching the original"; the harness's guides/firmware.md).
+firmware = ["dep:forge-firmware", "mdemu-core/firmware"]
 
 [dependencies]
 forge-app = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e406669d71e4860d791d8362d8" }
 forge-disc = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e406669d71e4860d791d8362d8" }
 mdemu-core = { path = "../../crates/mdemu-core" }
 mdemu-disc = { path = "../../crates/mdemu-disc" }
+# Only with the `firmware` feature.
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "daf4a30455abd1f94babb0f90b75c67650a33c0c", optional = true }

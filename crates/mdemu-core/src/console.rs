@@ -83,8 +83,13 @@ pub struct Stopped {
     pub exception: u8,
 }
 
+#[cfg(feature = "firmware")]
+mod firmware;
+#[cfg(feature = "firmware")]
+pub use firmware::{CpuState, Stepped};
+
 /// A console with a cartridge.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct MegaDrive {
     m68k: M68000,
     z80: Z80,

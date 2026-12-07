@@ -12,6 +12,7 @@
 mod bus;
 mod cartridge;
 mod console;
+pub mod firmware;
 mod input;
 mod mega_cd;
 mod memory;
@@ -28,6 +29,8 @@ mod waits;
 mod ym2612;
 
 pub use cartridge::cartridge_data;
+#[cfg(feature = "firmware")]
+pub use console::{CpuState, Stepped};
 pub use console::{LoadError, MegaDrive, Region, Settings, Stopped};
 pub use input::{ControllerKind, Pad};
 pub use mega_cd::{Disc, DiscTrack, SECTOR};

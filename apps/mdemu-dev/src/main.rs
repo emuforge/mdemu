@@ -11,6 +11,8 @@ use forge_app::files;
 use mdemu_core::{MegaDrive, Pad, Region, Settings};
 use mdemu_disc::Disc;
 
+#[cfg(feature = "firmware")]
+mod compare;
 #[cfg(feature = "trace")]
 mod trace;
 
@@ -22,6 +24,10 @@ usage: mdemu-dev COMMAND GAME [options]
   reload   loads states in the middle, after something else was run, and compares what follows
   shot     pictures after the frames --at (with commas), to --out-N.ppm
   trace    what a Mega CD game reads and calls, as lines of JSON, only with `--features trace`
+  compare  only with `--features firmware` and --firmware: runs a Mega CD game with the BIOS of
+           your own console, and at each call of the game's into it, runs the same call with ours
+           from the same state, and says what differs where they meet the game (forge's
+           forge-firmware). The frames are those of --plays and the others (default 2,400)
 
   --plays N       N frames: Start and A in turn for 2,400 frames, and then mostly to the right
   --random N      N frames: Start at first, and then buttons that look random, and are the same
@@ -35,6 +41,15 @@ usage: mdemu-dev COMMAND GAME [options]
   --region KIND   americas, japan or europe (default: what the game says)
   --32x           a disc gets a 32X, also when it does not say that it is for one
   --times N       `run` runs this often (default 1)
+  --firmware F    with the `firmware` feature only: runs the BIOS from F, a dump of your own
+                  console, in place of ours. F can be a folder: the dump for the disc's region is
+                  taken from it. Never for `run`. Results never come from it (docs/development.md)
+
+Only for `compare`:
+  --detail N      prints the first N calls that differ, as they come
+  --call ADDR     only those of this address, in hex
+  --watch M:ADDR  8 bytes of the memory M (ram, vram, cram, vsram, vdp, shared, word, prg) at ADDR
+  --follow N      frames that a call is followed, to see whether it changes the game (default 60)
 
 Only for `trace` (docs/development.md). It also has a line for the picture after each frame of --at:
   --bios-reads    what the game's own code reads as data where the BIOS is
@@ -60,17 +75,64 @@ struct Play {
 }
 
 impl Play {
-    fn step(&self, console: &mut MegaDrive, frame: usize) {
+    fn pad(&self, frame: usize) -> Pad {
         let pressed = self.presses.iter().find(|(frames, _)| frames.contains(&frame));
-        let pad = match frame {
+        match frame {
             _ if self.start.contains(&frame) => Pad { start: true, ..Pad::default() },
             _ if pressed.is_some() => pressed.map(|(_, pad)| *pad).unwrap_or_default(),
             _ if self.idle => Pad::default(),
             _ if self.random => random(frame),
             _ => plays(frame),
-        };
-        console.run_frame([pad, Pad::default()]);
+        }
     }
+
+    fn step(&self, console: &mut MegaDrive, frame: usize) {
+        console.run_frame([self.pad(frame), Pad::default()]);
+    }
+}
+
+/// The dump of `--firmware` for a console of this region: the file, or the one of a folder that
+/// is known for that region. Says which it is.
+#[cfg(feature = "firmware")]
+fn firmware(path: &str, region: Region) -> Result<std::sync::Arc<[u8]>, String> {
+    let read = |file: &Path| -> Result<Vec<u8>, String> {
+        let dump =
+            std::fs::read(file).map_err(|e| format!("--firmware {}: {e}", file.display()))?;
+        if dump.len() == compare::SIZE {
+            Ok(dump)
+        } else {
+            Err(format!(
+                "--firmware {}: a BIOS has {} bytes, and this {}",
+                file.display(),
+                compare::SIZE,
+                dump.len()
+            ))
+        }
+    };
+    let path = Path::new(path);
+    if path.is_file() {
+        let dump = read(path)?;
+        match forge_firmware::identify(&dump, &compare::KNOWN) {
+            Ok(name) => eprintln!("firmware: {name}"),
+            Err(id) => eprintln!("firmware: SHA-1 {id} is no dump that this knows; going on"),
+        }
+        return Ok(dump.into());
+    }
+    let entries =
+        std::fs::read_dir(path).map_err(|e| format!("--firmware {}: {e}", path.display()))?;
+    for entry in entries.flatten() {
+        let file = entry.path();
+        let fits =
+            std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() == compare::SIZE as u64);
+        let Some(dump) = fits.then(|| read(&file).ok()).flatten() else { continue };
+        if let Ok(name) = forge_firmware::identify(&dump, &compare::KNOWN)
+            && compare::region_of(name) == Some(region)
+        {
+            eprintln!("firmware: {name}");
+            return Ok(dump.into());
+        }
+    }
+    Err(format!("--firmware {}: no known dump for {region:?} is there", path.display()))
 }
 
 /// `BUTTONS:A-B`.
@@ -236,7 +298,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let disc = ["cue", "chd"].iter().any(|kind| end.eq_ignore_ascii_case(kind))
         || forge_disc::Disc::is_in_zip(path);
     let cartridge = if disc { Vec::new() } else { files::read_game(path, CARTRIDGES)? };
-    let new = || {
+    let load = || {
         let console = if disc {
             let disc = Disc(forge_disc::Disc::open(path)?);
             MegaDrive::load_disc(Box::new(disc), None, &settings)
@@ -248,6 +310,30 @@ fn run(args: &[String]) -> Result<(), String> {
     if cfg!(feature = "trace") && command == "run" {
         return Err("this build has the `trace` feature, so its times mean nothing".into());
     }
+    if cfg!(feature = "firmware") && command == "run" {
+        return Err("this build has the `firmware` feature, so its times mean nothing".into());
+    }
+    #[cfg(not(feature = "firmware"))]
+    if get("--firmware").is_some() || command == "compare" {
+        return Err("--firmware and compare need a build with --features firmware".into());
+    }
+    #[cfg(feature = "firmware")]
+    let dump = match get("--firmware") {
+        Some(_) if !disc => return Err("--firmware is for the Mega CD's BIOS: a disc".into()),
+        Some(file) => Some(firmware(file, load()?.region())?),
+        None if command == "compare" => return Err("compare needs --firmware".into()),
+        None => None,
+    };
+    let new = || {
+        #[allow(unused_mut)]
+        let mut console = load()?;
+        #[cfg(feature = "firmware")]
+        if let Some(dump) = &dump {
+            console.set_firmware(Some(dump.clone()));
+            console.power_on_again();
+        }
+        Ok::<_, String>(console)
+    };
     match command.as_str() {
         "run" => {
             let skip = number("--skip", 0)?.min(frames);
@@ -291,6 +377,41 @@ fn run(args: &[String]) -> Result<(), String> {
                         .map_err(|e| e.to_string())?;
                 }
             }
+        }
+        #[cfg(feature = "firmware")]
+        "compare" => {
+            let Some(dump) = dump.clone() else { return Err("compare needs --firmware".into()) };
+            let hex = |name: &str, text: &str| {
+                u32::from_str_radix(text.trim_start_matches('$'), 16)
+                    .map_err(|_| format!("{name} {text}?"))
+            };
+            let watch = match get("--watch") {
+                None => None,
+                Some(text) => {
+                    let (memory, at) =
+                        text.split_once(':').ok_or_else(|| format!("--watch {text}?"))?;
+                    Some((memory.to_string(), hex("--watch", at)?))
+                }
+            };
+            let options = forge_firmware::Options {
+                frames: if frames == 0 { 2400 } else { frames },
+                detail: number("--detail", 0)?,
+                only: get("--call").map(|text| hex("--call", text)).transpose()?,
+                watch,
+                follow: number("--follow", 60)? as u64,
+                digits: 6,
+                ..forge_firmware::Options::default()
+            };
+            let mut ours = load()?;
+            for _ in 0..300 {
+                ours.run_frame([Pad::default(); 2]);
+                if compare::has_jumps(&ours) {
+                    break;
+                }
+            }
+            let mut machine = compare::MegaCd::new(load()?, dump, &ours)?;
+            let input = |frame: usize| compare::encode(play.pad(frame - 1));
+            print!("{}", forge_firmware::compare(&mut machine, &input, &options).text());
         }
         #[cfg(feature = "trace")]
         "trace" => {

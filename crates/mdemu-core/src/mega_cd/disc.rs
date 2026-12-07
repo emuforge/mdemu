@@ -71,8 +71,10 @@ pub trait Disc: Send {
 }
 
 /// A disc in the drive, whose times have the first two seconds too.
+#[derive(Clone)]
 pub struct Inserted {
-    disc: Box<dyn Disc>,
+    /// Copies of a console share it: a sector is always the same.
+    disc: std::sync::Arc<std::sync::Mutex<Box<dyn Disc>>>,
     tracks: Vec<DiscTrack>,
 }
 
@@ -99,7 +101,7 @@ impl Inserted {
         if next == 0 || next >= MAX_TIME - LEAD_IN - LAST_PAUSE {
             return Err(LoadError::NotADisc);
         }
-        Ok(Self { disc, tracks })
+        Ok(Self { disc: std::sync::Arc::new(std::sync::Mutex::new(disc)), tracks })
     }
 
     /// How many tracks there are, which is also the number of the last one.
@@ -134,7 +136,7 @@ impl Inserted {
         let last = self.tracks.last().map_or(0, |track| track.end);
         let sector = time.checked_sub(LEAD_IN).filter(|&sector| sector < last);
         if let Some(sector) = sector {
-            if !self.disc.read(sector, bytes) {
+            if !self.disc.lock().is_ok_and(|mut disc| disc.read(sector, bytes)) {
                 bytes.fill(0);
             }
             return;

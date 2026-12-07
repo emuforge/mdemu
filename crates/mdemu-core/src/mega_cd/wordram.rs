@@ -127,6 +127,18 @@ impl WordRam {
             && self.sub_buffered_writes.iter().all(|&(address, _)| address <= ADDRESS_MASK)
     }
 
+    /// Its bytes, as they are kept.
+    #[cfg(feature = "firmware")]
+    pub fn ram_mut(&mut self) -> &mut [u8] {
+        self.ram.as_mut_slice()
+    }
+
+    /// Its bytes, as they are kept.
+    #[cfg(feature = "firmware")]
+    pub fn ram(&self) -> &[u8] {
+        self.ram.as_slice()
+    }
+
     pub fn mode(&self) -> WordRamMode {
         self.mode
     }
@@ -187,7 +199,7 @@ impl WordRam {
         self.priority_mode = WordRamPriorityMode::from_bits(value >> 3);
     }
 
-    fn main_cpu_map_address(&self, address: u32) -> Option<u32> {
+    pub(crate) fn main_cpu_map_address(&self, address: u32) -> Option<u32> {
         let address = address & 0x3FFFF;
         match self.mode {
             WordRamMode::TwoM => (self.owner_2m == ScdCpu::Main).then_some(address),

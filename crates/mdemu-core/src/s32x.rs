@@ -42,7 +42,7 @@ impl WhichCpu {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Sega32X {
     master: Sh2,
     slave: Sh2,

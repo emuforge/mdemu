@@ -17,7 +17,7 @@ use std::{array, iter, mem};
 /// The largest that is read: 32 MB, which is more than any that was sold.
 const MAX_LEN: usize = 32 * 1024 * 1024;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Rom(Box<[u16]>);
 
 impl Rom {
@@ -184,7 +184,7 @@ impl SsfMapper {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 enum Mapper {
     Basic(BasicMapper),
     Ssf(SsfMapper),
@@ -324,7 +324,7 @@ fn needs_32x(rom: &[u8]) -> bool {
 }
 
 /// A cartridge in the console.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Cartridge {
     rom: Rom,
     external: ExternalMemory,

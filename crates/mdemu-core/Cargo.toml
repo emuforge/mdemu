@@ -16,6 +16,10 @@ workspace = true
 # For developers, and never in a build that is published or timed: what Mega CD games read, where
 # they wait and which BIOS calls they make (docs/development.md).
 trace = []
+# For developers, and never in a build that is published or timed: the console's own program from
+# a dump of a developer's own console in place of ours, to watch it where it meets the game
+# (docs/development.md, "Watching the original").
+firmware = []
 
 [dependencies]
 forge-state = { git = "https://github.com/emuforge/forge", rev = "3bd2e617c51ff1e406669d71e4860d791d8362d8" }

@@ -18,7 +18,7 @@ use md_z80::Z80;
 const MOST_STEPS: usize = 12;
 
 /// A step of the loop.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Step {
     /// The 68000 before it.
     pub cpu: M68000,
@@ -28,7 +28,7 @@ pub struct Step {
     pub open_bus: Option<u16>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Found {
     Nothing,
     /// The last time around was the same, and this one is kept.
@@ -38,7 +38,7 @@ enum Found {
 }
 
 /// What was found of the program so far. None of it is saved.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Waits {
     /// The 68000 when it last went back, if `has_last`.
     last: M68000,
@@ -114,14 +114,14 @@ impl Waits {
 }
 
 /// A step of the Z80's loop: the processor before it, and how many cycles it takes.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Z80Step {
     cpu: Z80,
     cycles: u64,
 }
 
 /// What was found of the Z80's program so far. None of it is saved.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Z80Waits {
     /// The processor when it last went back, if `has_last`.
     last: Z80,

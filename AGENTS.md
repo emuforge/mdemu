@@ -32,7 +32,8 @@ work together. They all hold here. MUST, SHOULD and MAY are used as in RFC 2119.
 - **The original BIOS can be watched, never read** ([how](https://github.com/emuforge/harness/blob/main/guides/firmware.md)): from a dump of a developer's own
   console, in `mdemu-dev` behind a `firmware` feature, with forge's `forge-firmware`. It is never
   disassembled, none of its bytes are in the repository, and every change to ours says what was
-  seen. `mdemu-dev` does not have the feature yet.
+  seen. `mdemu-dev compare` does it for the console's calls
+  ([how](docs/development.md#watching-the-original)).
 
 ## Code
 

@@ -216,7 +216,7 @@ impl Stateful for State {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct CdDrive {
     disc: Option<Inserted>,
     sector: Box<[u8; SECTOR]>,

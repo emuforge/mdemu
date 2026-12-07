@@ -284,7 +284,7 @@ impl Port {
 }
 
 /// The three ports.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Ports([Port; 3]);
 
 impl forge_state::Stateful for Ports {

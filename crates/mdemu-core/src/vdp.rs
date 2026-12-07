@@ -1895,6 +1895,14 @@ impl Vdp {
         }
     }
 
+    /// VRAM, CRAM, VSRAM, and the registers as a savestate has them.
+    #[cfg(feature = "firmware")]
+    pub fn memories(&self) -> (&[u8], &[u16], &[u16], Vec<u8>) {
+        let mut io = forge_state::StateIo::save_into(Vec::new());
+        io.io(&mut self.registers.clone());
+        (self.vram.as_slice(), self.cram.as_slice(), self.vsram.as_slice(), io.into_bytes())
+    }
+
     pub fn m68k_interrupt_level(&self) -> u8 {
         // TODO external interrupts at level 2
         if self.state.v_interrupt_pending && self.state.v_interrupt_enabled_latch {

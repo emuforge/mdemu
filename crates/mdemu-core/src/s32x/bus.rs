@@ -33,7 +33,7 @@ pub struct SerialInterface {
 forge_state::state_struct!(SerialInterface { master_to_slave, slave_to_master });
 
 /// What is in the 32X, but for the SH-2s.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Hardware {
     pub vdp: Vdp,
     pub pwm: PwmChip,

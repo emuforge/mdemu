@@ -107,6 +107,78 @@ The trace has places, addresses, and registers at BIOS calls. **It has no instru
 use a register's value only for what a call gets, and delete a log that has more. Keep it like
 that: [how the BIOS was made](mega-cd-bios.md) says what it rests on. Keep logs, lists and pictures outside of every repository.
 
+## Watching the original
+
+With a dump of **your own** console's BIOS, Sega's program can run in place of ours and be watched
+where it meets the game ([the harness's rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)).
+It is a developer's tool only: the `firmware` feature of `mdemu-dev` (and of `mdemu-core`), off by
+default, and in no build that is published. No result comes from it, and `run` refuses it.
+
+```
+cargo build --release -p mdemu-dev --features firmware --target-dir target/firmware
+FW=target/firmware/release/mdemu-dev
+
+$FW compare DISC.zip --firmware DUMPS --plays 3000
+$FW compare DISC.zip --firmware DUMPS --plays 3000 --detail 5 --call 2A0 --watch ram:FFFE26
+$FW shot DISC.zip --firmware DUMPS --plays 3000 --at 1200 --out /tmp/original
+```
+
+`--firmware` takes a file, or a folder: then the dump for the disc's region is taken from it, as a
+console only starts discs of its own region. It says whether it knows the dump, by its SHA-1
+(`apps/mdemu-dev/src/compare.rs` has the known ones). The dump goes where our boot code is, from
+$000000 on, and the console starts from it as at power on. Nothing else changes: the original
+copies its sub CPU's part to PRG RAM, and starts the game, itself.
+
+Sega's BIOS runs the game. At each call from the game into it, the console is copied, and the copy
+runs the same call with ours, from the same state. Each of our routines is so tested in the
+original's own setting, one call at a time. A call is one into the ROM ($000000-$01FFFF and its
+mirrors), or into the table of 30 jumps of six bytes at $FFFD00, which the BIOS writes at power on,
+and through which interrupts and calls such as $FFFDAE go. A jump there is the BIOS's while it goes
+into the ROM, and the game's when the game changed it. In the copy, each jump that goes into the
+original's ROM goes to ours, so that ours runs, and the table is compared only as which jumps go
+into the ROM and where the others go. An interrupt is a call when its jump goes into the ROM.
+
+For each address that the game calls, it says how many calls were the same, how many differed in
+more than registers, the cycles each side took, and the first call that differed: the registers it
+was given, and where the registers, the return, the console's RAM, VRAM, CRAM, VSRAM, the VDP's
+registers (`vdp`, as a savestate has them), the flags and words that both processors share
+(`shared`, $A1200E-$A1202F), word RAM (`word`, as it is kept) and the game's part of PRG RAM
+(`prg`, from $6000) differ, and what each side wrote to the ports of the Mega CD, the controllers
+and the VDP, in order (`ports`). **What matters to the game** is told by following it: for the
+first three calls of each address that differ, Sega's state after the call gets our registers, and
+then what the console's processor wrote in our call to its RAM, word RAM and PRG RAM, and the
+console's flag and words, and both run on for 60 frames with the time the same. Only that is taken:
+the sub CPU runs Sega's program on both sides, and what it does while ours takes longer, such as
+answer a level 2 sooner, is no difference of ours. What was written to ports cannot be taken
+over, so following then tells about the rest.
+
+**The sub CPU runs Sega's program in both copies.** Only the console's calls are compared now. What
+the original copies to PRG RAM below $6000, its program and its variables, is never compared. The
+sub CPU's reads there only hide values, as reads of the ROM do, without making a call one that
+copies content.
+
+**What it never shows:** no instruction inside the BIOS is logged. A value that the call could
+have taken from the BIOS's own bytes (equal to one that it read of the ROM as data, by its processor
+or by DMA, or that the sub CPU read below $6000) shows as `rom`, and then only whether each side
+wrote there is compared. A call that read 64 or more bytes of the ROM copies its content, and is
+told only as where and how much. The stack below the game's is not compared. Values that the BIOS
+changed after reading them, or kept in RAM from an earlier call, are not recognised: keep that in
+mind before taking a value over. **Pictures taken with `--firmware` can show Sega's screens, logo
+and font, and stay on your machine,** as do the reports.
+
+For the whole library, forge's `tools/firmware.py` runs it on each disc and ranks the routines,
+those in which ours changes how most games go on first (keep OUT outside the repository):
+
+```
+python3 FORGE/tools/builds.py cases /tmp/cases.json --games DISCS --end .zip -- --plays 3000
+python3 FORGE/tools/firmware.py run $FW /tmp/cases.json /tmp/fw --firmware DUMPS --jobs 16
+python3 FORGE/tools/firmware.py rank /tmp/fw --before /tmp/fw-before
+```
+
+A finding becomes a change to `boot/main.s` or `boot/sub.s` with the record that the harness asks
+for: what was watched, the disc, the command, how many calls agree before and after, and what is
+still a guess.
+
 ## The Android app
 
 The app is a library (`apps/mdemu/src/lib.rs`), which forge's activity runs on Android, and which a front end with several cores links (`CORE`, without the `activity` feature). Every pre-release has the APK (`mdemu-<commit>-arm64-android.apk`), signed with emuforge's key for apps installed by hand. To build it, with the Android SDK, its NDK, the `aarch64-linux-android` target and `cargo-ndk`:
