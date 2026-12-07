@@ -506,3 +506,35 @@ fn the_planes_the_window_and_the_sprites_are_cleared_where_the_registers_say() {
         }
     }
 }
+
+#[test]
+fn cd_command_writes_slot_0_and_leaves_d0_and_d3() {
+    let mut console = Console::new();
+    let talk = |console: &MegaDrive| {
+        let ram = console.ram();
+        u32::from(ram[0xFDE0 / 2]) << 16 | u32::from(ram[0xFDE2 / 2])
+    };
+    // No-argument commands write only the command word, leave it in D3 and clear D0.w
+    for (code, cmd) in [(0x02_u16, 0x02_u32), (0x04, 0x03), (0x06, 0x04)] {
+        console.call(0x378, code, &[], |regs| {
+            regs[0] &= 0xFFFF_0000;
+            regs[3] = cmd;
+        });
+        assert_eq!(talk(&console.0) >> 16, cmd, "{code:X}");
+    }
+    // Commands with a word argument in D1.w write (cmd << 16) | D1.w and leave it in D3
+    for (code, cmd, d0_low) in [
+        (0x16_u16, 0x12_u32, 0x00FF_u32),
+        (0x18, 0x13, 0x00FF),
+        (0x30, 0x85, 0x0000),
+        (0x32, 0x86, 0x0000),
+        (0x50, 0x19, 0x00FF),
+    ] {
+        let d1_low = 0xA4B5_u32;
+        console.call(0x378, code, &[], |regs| {
+            regs[0] = regs[0] & 0xFFFF_0000 | d0_low;
+            regs[3] = cmd << 16 | d1_low;
+        });
+        assert_eq!(talk(&console.0), cmd << 16 | d1_low, "{code:X}");
+    }
+}

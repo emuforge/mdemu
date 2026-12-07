@@ -120,6 +120,8 @@
         bra.w   clear_talk
         .elseif n == 0x2A8
         bra.w   clear_vsram
+        .elseif n == 0x378
+        bra.w   cd_command
         .else
         bra.w   nothing
         .endif
@@ -602,6 +604,64 @@ command_slot_1:
 command_slot_3:
         move.w  %d1, TALK + 14
         move.w  %d0, TALK + 12
+        rts
+
+| $378: puts a CD command in slot 0 ($FFFDE0-$FFFDE3), from a command number in D0.w and, for those
+| that take one, a word in D1.w. Leaves the command in D3 (as a word for no-argument commands, or
+| (cmd << 16) | D1.w for commands with one), sets D0.w to $00FF for track commands ($16/$18/$50) and
+| $0000 for the others (keeping D0's upper word), and keeps all other registers. Seen in Sega's
+| BIOS, watched where it meets the game (docs/development.md, "Watching the original"): $02 -> $02
+| (F1 Circus CD), $04 -> $03 (Panic!, Ranma 1/2, Switch), $06 -> $04 (Quiz Scramble Special,
+| Switch), $16 -> $12 (F1 Circus CD, Formula One), $18 -> $13 (Alshark, Panic!, Sega Classics,
+| Sing!!, Switch, WonderMega), $30 -> $85 and $32 -> $86 (Ranma 1/2), $50 -> $19 (Ranma 1/2,
+| Switch); Sega Classics 4-in-1's next call ($2AC, 4 bytes after $378) showed D0 = $000000FF and
+| D3 = $00130002. Without this, 7 of 18 discs went on otherwise within 60 frames; with it, all 8
+| seen commands match Sega's byte for byte. Other D0.w numbers were not seen in 566 discs and do
+| nothing
+cd_command:
+        cmp.w   #0x18, %d0
+        beq.s   5f
+        cmp.w   #0x16, %d0
+        beq.s   4f
+        cmp.w   #0x04, %d0
+        beq.s   2f
+        cmp.w   #0x06, %d0
+        beq.s   3f
+        cmp.w   #0x50, %d0
+        beq.s   8f
+        cmp.w   #0x30, %d0
+        beq.s   6f
+        cmp.w   #0x32, %d0
+        beq.s   7f
+        cmp.w   #0x02, %d0
+        beq.s   1f
+        rts
+1:      moveq   #0x02, %d3
+        bra.s   10f
+2:      moveq   #0x03, %d3
+        bra.s   10f
+3:      moveq   #0x04, %d3
+        bra.s   10f
+4:      moveq   #0x12, %d3
+        bra.s   11f
+5:      moveq   #0x13, %d3
+        bra.s   11f
+6:      move.l  #0x00850000, %d3
+        bra.s   12f
+7:      move.l  #0x00860000, %d3
+        bra.s   12f
+8:      moveq   #0x19, %d3
+11:     swap    %d3
+        move.w  %d1, %d3
+        move.w  #0x00FF, %d0
+        move.l  %d3, TALK
+        rts
+12:     move.w  %d1, %d3
+        clr.w   %d0
+        move.l  %d3, TALK
+        rts
+10:     clr.w   %d0
+        move.w  %d3, TALK
         rts
 
 | Draws the tile in D3 at each place of a rectangle. D0 to D2 are as for draw_tiles, and so is the

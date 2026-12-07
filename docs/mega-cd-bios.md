@@ -571,6 +571,14 @@ What was found so:
 - **`$2E4`**: the list's first byte counts **bytes** from the first colour, and not colours. Alshark (Japan) has
   02 00 0EEE, which Sega's puts at $FFFB82, and ours put one colour later. All games seen before had 0 there. A1 is
   just after the colours afterwards, and D0 is $0000FFFF.
+- **`$378`** was one that did nothing. Sega's puts a CD command in slot 0 (`$FFFDE0`-`$FFFDE3`) from a command
+  number in D0.w and (for commands with an argument) a word in D1.w: `$02` -> `$02` (F1 Circus CD), `$04` -> `$03`
+  (Panic!, Ranma 1/2, Switch), `$06` -> `$04` (Quiz Scramble Special, Switch), `$16` -> `$12` (F1 Circus CD, Formula
+  One), `$18` -> `$13` (Alshark, Panic!, Sega Classics, Sing!!, Switch, WonderMega), `$30` -> `$85` and `$32` -> `$86`
+  (Ranma 1/2), and `$50` -> `$19` (Ranma 1/2, Switch). It leaves the command in D3 (as a word for no-argument commands,
+  or `(cmd << 16) | D1.w`) and sets D0.w to `$00FF` for track commands (`$16`/`$18`/`$50`) and `$0000` for the others
+  (keeping D0's upper word). Without it, 7 of 18 discs went on otherwise within 60 frames; with it, all 8 seen
+  commands match Sega's byte for byte.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -597,7 +605,7 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$294`, `$2A4`, `$2AC`, `$2F4`, `$318`, `$30C`, `$378` and `$394` are called by games
+- **Calls of the console that do nothing yet:** `$294`, `$2A4`, `$2AC`, `$2F4`, `$318`, `$30C` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
