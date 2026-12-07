@@ -631,6 +631,14 @@ What was found so:
   the peripheral on port `A6` (writing `$40` to `6(A6)` and checking `D3|D2` and `D1|D0` with TH high and low while
   holding the Z80 bus), returning the 4-bit ID in `D7` (`$0D` for a 3- or 6-button pad, `$0F` for none) and preserving
   `CCR`. All four games diverged on `$29C` before and now match Sega's BIOS.
+- **`$FFFDAE` (backup RAM cartridge)** previously returned carry set and `D1 = 0` ("no cartridge"), even though
+  mdemu's hardware always provides a formatted 128 KB RAM cartridge (`$400001`/`$600001`/`$700001`), which caused 54 of
+  78 calling games to diverge against Sega's BIOS. Watching Sega's BIOS across Aoki Ookami, Dynamic Country Club,
+  Lunar: The Silver Star, Shin Megami Tensei, Shining Force CD, Urusei Yatsura and Wing Commander showed the exact
+  `D0 = 0..8` interface (`D0 = 0` copies `"SEGA_CD_ROM\0"` to `A1` and returns `D0 = $04`, `D1 = $0C`; `D0 = 1`
+  copies `"SEGA_CD_ROM\0"` to `A1`, writes the four free-block words to `$FFFEDE..$FFFEE5` and returns `D0.w = $07FD`,
+  `D1.w = 0`; `D0 = 7` returns `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
+  our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -660,7 +668,7 @@ Still open:
 - **Calls of the console that do nothing yet:** `$2F4` is called by WonderMega Collection (550 calls) and looks related
   to building sprites before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
-- **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
+- **Saves in a cartridge:** `$FFFDAE` now uses mdemu's 128 KB RAM cartridge with our own `$5F16` file layout ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)); as with internal saves, the on-cartridge layout is our own rather than Sega's.
 - **Times:** how long real calls take. Ours are choices that let games work.
 - **The real BIOS:** only the console's calls are compared with Sega's so far ([how](#watching-segas-bios)), and only
   in the first 3,000 frames of each disc. Elsewhere, a game that works shows that our answer was good enough for what it

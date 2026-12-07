@@ -753,8 +753,8 @@ fn more_of_the_console_was_right(console: &MegaDrive) {
         assert_eq!(now[5], if n == 6 { 0x1FF } else { 0x100 }, "{n}");
     }
 
-    // There is no cartridge for saves
-    assert_eq!((ram(0xFF800E) >> 8, long(0xFF8024)), (0xFF, 0));
+    // The 128 KB backup RAM cartridge starts formatted (carry clear, D1 = 12)
+    assert_eq!((ram(0xFF800E) >> 8, long(0xFF8024)), (0, 12));
 
     // $310 copied its program, and no more, and started it after its first instruction
     assert_eq!(ram(0xFF800C), 0x1234);

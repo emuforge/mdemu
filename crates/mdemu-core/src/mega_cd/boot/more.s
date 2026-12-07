@@ -68,7 +68,8 @@ first:  move.w  asked(%pc), %d0
         bcs     1b
 2:      move.w  %d7, 0xFF800A
 
-        moveq   #-1, %d1                | There is no cartridge for saves
+        lea     0xFF8200, %a1           | The 128 KB cartridge for saves starts formatted
+        moveq   #-1, %d1
         moveq   #0, %d0
         jsr     0xFFFDAE
         scs     0xFF800E

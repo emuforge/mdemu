@@ -235,7 +235,7 @@ start:
         dbra    %d1, 1b
         move.l  #picture, JUMPS + 0x06 + 2
         move.l  #nothing, JUMPS + 0xA8 + 2
-        move.l  #no_cartridge, JUMPS + 0xAE + 2 | Games call these two
+        move.l  #cartridge_saves, JUMPS + 0xAE + 2 | Games call these two
         move.w  #0xFD0C, LINE_VECTOR
 
         | The sub CPU's code, while it is held
@@ -351,13 +351,6 @@ stop:   bra     stop
 stops:  .rept   64
         bra.s   .
         .endr
-
-| $FFFDAE, for saves in a cartridge. Carry and 0 in D1 say that there is none: with another D1, games
-| find one that is not formatted, or stop
-no_cartridge:
-        moveq   #0, %d1
-        or.b    #1, %ccr
-        rts
 
 nothing:
         rts
@@ -1727,6 +1720,528 @@ clear_vram:
 vdp_registers:
         .byte   0x04, 0x64, 0x30, 0x2C, 0x07, 0x5C, 0x00, 0x00, 0x00, 0x00
         .byte   0xFF, 0x00, 0x81, 0x2E, 0x00, 0x02, 0x01, 0x00, 0x00
+        .balign 2
+
+| ---- $FFFDAE: saves in the backup RAM cartridge ($400001/$600001/$700001) ----
+|
+| Uses the same file layout as sub.s ($5F16) with 32-bit byte offsets for up to 128 KB (2,048 blocks
+| of 64 bytes, footer in the last block with 2,045 free blocks, matching backup::formatted()).
+| Interface watched where Sega's BIOS meets the game in Aoki Ookami, Dynamic Country Club, Lunar:
+| The Silver Star, Shin Megami Tensei, Shining Force CD, Urusei Yatsura and Wing Commander:
+|   D0 = 0 (init):   copies "SEGA_CD_ROM\0" (12 bytes) to (A1); returns D0 = size byte ($400001),
+|                    D1 = 12 and C = 0 if formatted (D1 = 1, C = 1 if unformatted; D1 = 0 if none)
+|   D0 = 1 (stat):   copies "SEGA_CD_ROM\0" to (A1), stores free blocks x4 at $FFFEDE..$FFFEE5,
+|                    returns D0 = free blocks, D1 = file count, C = 0
+|   D0 = 2 (search): 11-byte name at A0 -> D0 = blocks, D1 = flag, C = 0 (or D0 = 0, D1 = 0, C = 1)
+|   D0 = 3 (read):   11-byte name at A0 -> copies file data to A1, returns D0 = blocks, D1 = flag
+|   D0 = 4 (write):  header at A0 (11-byte name, flag, blocks.w), data at A1 -> D0 = blocks, C = 0
+|   D0 = 5 (delete): 11-byte name at A0 -> compacts remaining files, D0 = 0, D1 = 0, C = 0
+|   D0 = 6 (format): zeroes cartridge and writes formatted footer, D0 = 0, D1 = 0, C = 0
+|   D0 = 7 (dir):    11-byte pattern at A0, D1 = (skip << 16) | max, writes 16-byte entries to A1,
+|                    returns D0 = 0, D1.w = remaining slots, C = 0 (or D0 = $FFFF, C = 1 if full)
+|   D0 = 8 (verify): 11-byte name at A0, data at A1 -> C = 0 if identical, C = 1 otherwise
+        .equ    CART_SIZE, 0x400001
+        .equ    CART_RAM, 0x600001
+        .equ    CART_WRITE, 0x700001
+        .equ    CART_STAT_CACHE, 0xFFFEDE
+        .equ    CART_MOST_FILES, 1024
+
+        .macro  cart_place off, reg
+        move.l  \off, \reg
+        adda.l  \reg, \reg
+        adda.l  #CART_RAM, \reg
+        .endm
+
+cartridge_saves:
+        movem.l %d2-%d7/%a0-%a6, -(%sp)
+        move.w  %d0, %d4                | Save command number
+        moveq   #0, %d2
+        move.b  CART_SIZE, %d2
+        cmp.b   #7, %d2
+        bhi.s   cart_none
+        move.l  #128, %d3
+        lsl.l   %d2, %d3                | D3.l = total blocks (2048 for 128 KB)
+        subq.l  #1, %d3
+        lsl.l   #6, %d3
+        movea.l %d3, %a6                | A6 = footer byte offset (0x1FFC0 for 128 KB)
+        tst.w   %d4
+        beq.s   cart_init
+        cmp.w   #6, %d4
+        beq.w   cart_format
+        bsr.w   cart_check_footer
+        bne.s   cart_fail
+        cmp.w   #1, %d4
+        beq.s   cart_stat
+        cmp.w   #2, %d4
+        beq.w   cart_search
+        cmp.w   #3, %d4
+        beq.w   cart_read
+        cmp.w   #4, %d4
+        beq.w   cart_write
+        cmp.w   #5, %d4
+        beq.w   cart_delete
+        cmp.w   #7, %d4
+        beq.w   cart_dir
+        cmp.w   #8, %d4
+        beq.w   cart_verify
+cart_fail:
+        clr.w   %d0
+        clr.w   %d1
+cart_err:
+        or.b    #1, %ccr
+cart_ret:
+        movem.l (%sp)+, %d2-%d7/%a0-%a6
+        rts
+cart_none:
+        clr.w   %d0
+        clr.w   %d1
+        bra.s   cart_err
+
+cart_init:
+        bsr.w   cart_copy_id
+        bsr.w   cart_check_footer
+        bne.s   1f
+        moveq   #0, %d0
+        move.b  CART_SIZE, %d0
+        moveq   #12, %d1
+        and.b   #0xFE, %ccr
+        bra.s   cart_ret
+1:      moveq   #0, %d0
+        move.b  CART_SIZE, %d0
+        moveq   #1, %d1
+        bra.s   cart_err
+
+cart_stat:
+        bsr.w   cart_copy_id
+        bsr.w   cart_free_blocks
+        move.w  %d2, %d1
+        lea     CART_STAT_CACHE, %a4
+        move.w  %d0, (%a4)+
+        move.w  %d0, (%a4)+
+        move.w  %d0, (%a4)+
+        move.w  %d0, (%a4)+
+        tst.w   %d1
+        and.b   #0xFE, %ccr
+        bra.s   cart_ret
+
+cart_search:
+        bsr.w   cart_find_file
+        bne.s   cart_fail
+        move.w  %d4, %d0
+        move.l  %d5, %d3
+        add.l   #11, %d3
+        cart_place %d3, %a3
+        clr.w   %d1
+        move.b  (%a3), %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_read:
+        bsr.w   cart_find_file
+        bne.w   cart_fail
+        bsr.w   cart_file_bytes
+        move.l  %a1, %a4
+1:      move.b  (%a3), (%a4)+
+        addq.l  #2, %a3
+        subq.l  #1, %d1
+        bne.s   1b
+        move.w  %d4, %d0
+        clr.w   %d1
+        move.b  %d3, %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_verify:
+        bsr.w   cart_find_file
+        bne.w   cart_fail
+        bsr.w   cart_file_bytes
+        move.l  %a1, %a4
+1:      move.b  (%a3), %d0
+        addq.l  #2, %a3
+        cmp.b   (%a4)+, %d0
+        bne.w   cart_fail
+        subq.l  #1, %d1
+        bne.s   1b
+        clr.w   %d0
+        moveq   #0, %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_delete:
+        bsr.w   cart_find_file
+        bne.w   cart_fail
+        move.b  #1, CART_WRITE
+        bsr.w   cart_delete_file
+        clr.w   %d0
+        moveq   #0, %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_format:
+        move.b  #1, CART_WRITE
+        lea     CART_RAM, %a3
+        move.l  %a6, %d2
+1:      clr.b   (%a3)
+        addq.l  #2, %a3
+        subq.l  #1, %d2
+        bne.s   1b
+        lea     cart_footer_data(%pc), %a2
+        moveq   #64 - 1, %d2
+2:      move.b  (%a2)+, (%a3)
+        addq.l  #2, %a3
+        dbra    %d2, 2b
+        bsr.w   cart_write_free
+        clr.w   %d0
+        moveq   #0, %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_write:
+        move.b  #1, CART_WRITE
+        moveq   #0, %d7
+        move.b  12(%a0), %d7
+        lsl.w   #8, %d7
+        move.b  13(%a0), %d7
+        tst.w   %d7
+        beq.w   cart_fail
+        bsr.w   cart_find_file
+        bne.s   1f
+        cmp.w   %d4, %d7                | Same size: overwrite in place
+        beq.s   4f
+        move.w  %d4, -(%sp)
+        bsr.w   cart_free_blocks
+        add.w   (%sp)+, %d0
+        cmp.w   %d7, %d0
+        bcs.w   cart_fail
+        bsr.w   cart_find_file
+        bsr.w   cart_delete_file
+        bra.s   2f
+1:      bsr.w   cart_free_blocks
+        cmp.w   %d7, %d0
+        bcs.w   cart_fail
+2:      bsr.w   cart_free_blocks        | D2 = file count, D6 = used blocks
+        cmp.w   #CART_MOST_FILES, %d2
+        bcc.w   cart_fail
+        move.w  %d2, %d0
+        bsr.w   cart_file_entry
+        cart_place %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d0
+3:      move.b  (%a4)+, (%a3)
+        addq.l  #2, %a3
+        dbra    %d0, 3b
+        move.w  %d6, %d0
+        addq.w  #1, %d0
+        move.l  %d5, %d1
+        add.l   #12, %d1
+        bsr.w   cart_write_word
+        move.w  %d7, %d0
+        addq.l  #2, %d1
+        bsr.w   cart_write_word
+        addq.w  #1, %d2
+        move.w  %d2, %d0
+        move.l  %a6, %d1
+        add.l   #24, %d1
+        bsr.w   cart_write_word
+        bsr.w   cart_write_free
+4:      bsr.w   cart_find_file
+        bne.w   cart_fail
+        move.l  %d5, %d0
+        add.l   #11, %d0
+        cart_place %d0, %a3
+        move.b  11(%a0), (%a3)
+        bsr.w   cart_file_bytes
+        move.l  %a1, %a4
+5:      move.b  (%a4)+, (%a3)
+        addq.l  #2, %a3
+        subq.l  #1, %d1
+        bne.s   5b
+        move.w  %d4, %d0
+        moveq   #0, %d1
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+
+cart_dir:
+        move.l  %d1, %d7                | D7.w = max entries, D7.hi = skip
+        bsr.w   cart_count_files        | D2.w = file count
+        move.l  %a1, %a5                | Output pointer
+        moveq   #0, %d4                 | Matched count
+        moveq   #0, %d6
+1:      cmp.w   %d2, %d6
+        bcc.s   5f
+        move.w  %d6, %d0
+        bsr.w   cart_file_entry
+        cart_place %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d0
+2:      move.b  (%a4)+, %d3
+        cmp.b   #'*', %d3
+        beq.s   3f
+        cmp.b   #'?', %d3
+        beq.s   21f
+        cmp.b   (%a3), %d3
+        bne.s   4f
+21:     addq.l  #2, %a3
+        dbra    %d0, 2b
+3:      swap    %d7                     | Skip count in low word
+        tst.w   %d7
+        beq.s   31f
+        subq.w  #1, %d7
+        swap    %d7
+        bra.s   4f
+31:     swap    %d7                     | Remaining slots in low word
+        tst.w   %d7
+        beq.s   6f
+        subq.w  #1, %d7
+        addq.w  #1, %d4
+        cart_place %d5, %a3
+        moveq   #12 - 1, %d0            | Name (11) + flag (1)
+32:     move.b  (%a3), (%a5)+
+        addq.l  #2, %a3
+        dbra    %d0, 32b
+        move.l  %d5, %d0                | Blocks (2)
+        add.l   #14, %d0
+        bsr.s   cart_read_word
+        move.w  %d0, (%a5)+
+        clr.w   (%a5)+
+4:      addq.w  #1, %d6
+        bra.s   1b
+5:      move.w  %d7, %d1
+        swap    %d1
+        move.w  %d4, %d1
+        clr.w   %d0
+        and.b   #0xFE, %ccr
+        bra.w   cart_ret
+6:      move.w  #0xFFFF, %d0
+        clr.w   %d1
+        bra.w   cart_err
+
+| Copies "SEGA_CD_ROM\0" (12 bytes) to (A1), using word writes when A1 is even (for $A12010)
+cart_copy_id:
+        lea     cart_footer_data + 32(%pc), %a2
+        move.l  %a1, %a4
+        move.l  %a4, %d0
+        btst    #0, %d0
+        bne.s   2f
+        moveq   #6 - 1, %d0
+1:      move.w  (%a2)+, (%a4)+
+        dbra    %d0, 1b
+        rts
+2:      moveq   #12 - 1, %d0
+3:      move.b  (%a2)+, (%a4)+
+        dbra    %d0, 3b
+        rts
+
+| Checks that footer + 32 starts with "SEGA_CD_ROM". Z = 1 if formatted. Preserves D0
+cart_check_footer:
+        lea     cart_footer_data + 32(%pc), %a2
+        move.l  %a6, %d2
+        add.l   #32, %d2
+        cart_place %d2, %a3
+        moveq   #11 - 1, %d2
+1:      move.b  (%a3), %d3
+        addq.l  #2, %a3
+        cmp.b   (%a2)+, %d3
+        bne.s   2f
+        dbra    %d2, 1b
+        moveq   #0, %d2
+2:      rts
+
+| Reads big-endian word at cartridge byte offset D0.l into D0.l (upper word 0). Clobbers A3
+cart_read_word:
+        cart_place %d0, %a3
+        moveq   #0, %d0
+        move.b  (%a3), %d0
+        lsl.w   #8, %d0
+        move.b  2(%a3), %d0
+        rts
+
+| Writes word D0.w to cartridge byte offset D1.l. Clobbers A3
+cart_write_word:
+        cart_place %d1, %a3
+        move.b  %d0, 2(%a3)
+        ror.w   #8, %d0
+        move.b  %d0, (%a3)
+        ror.w   #8, %d0
+        rts
+
+| D2.w = file count
+cart_count_files:
+        move.l  %a6, %d0
+        add.l   #24, %d0
+        bsr.s   cart_read_word
+        cmp.w   #CART_MOST_FILES, %d0
+        bls.s   1f
+        move.w  #CART_MOST_FILES, %d0
+1:      move.w  %d0, %d2
+        rts
+
+| D5.l = byte offset of directory entry D0.w
+cart_file_entry:
+        and.l   #0xFFFF, %d0
+        lsl.l   #4, %d0
+        move.l  %a6, %d5
+        sub.l   #16, %d5
+        sub.l   %d0, %d5
+        rts
+
+| D0.w = free blocks, D2.w = file count, D6.w = blocks used by files. Clobbers D3, D5, A3
+cart_free_blocks:
+        bsr.s   cart_count_files
+        moveq   #0, %d6
+        moveq   #0, %d3
+1:      cmp.w   %d2, %d3
+        bcc.s   2f
+        move.w  %d3, %d0
+        bsr.s   cart_file_entry
+        move.l  %d5, %d0
+        add.l   #14, %d0
+        bsr.s   cart_read_word
+        add.w   %d0, %d6
+        addq.w  #1, %d3
+        bra.s   1b
+2:      move.w  %d2, %d3
+        addq.w  #4, %d3
+        lsr.w   #2, %d3
+        move.l  %a6, %d0
+        lsr.l   #6, %d0
+        subq.w  #1, %d0                 | total_blocks - 2
+        sub.w   %d3, %d0
+        sub.w   %d6, %d0
+        bpl.s   3f
+        clr.w   %d0
+3:      rts
+
+| Updates the 4 copies of free blocks in the footer. Clobbers D0-D2, D5, D6, A3
+cart_write_free:
+        bsr.s   cart_free_blocks
+        move.l  %a6, %d1
+        add.l   #16, %d1
+        moveq   #4 - 1, %d2
+1:      bsr.w   cart_write_word
+        addq.l  #2, %d1
+        dbra    %d2, 1b
+        rts
+
+| Finds 11-byte name at A0. Z = 1 if found: D4.w = blocks, D5.l = entry offset, D6.w = index
+| Preserves D0's upper word (uses D3 for scratch)
+cart_find_file:
+        move.l  %d0, -(%sp)
+        bsr.s   cart_count_files
+        moveq   #0, %d6
+1:      cmp.w   %d2, %d6
+        bcc.s   4f
+        move.w  %d6, %d0
+        bsr.s   cart_file_entry
+        cart_place %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d3
+2:      move.b  (%a4)+, %d4
+        cmp.b   (%a3), %d4
+        bne.s   3f
+        addq.l  #2, %a3
+        dbra    %d3, 2b
+        move.l  %d5, %d0
+        add.l   #14, %d0
+        bsr.w   cart_read_word
+        move.w  %d0, %d4
+        move.l  (%sp)+, %d0
+        moveq   #0, %d3
+        rts
+3:      addq.w  #1, %d6
+        bra.s   1b
+4:      move.l  (%sp)+, %d0
+        moveq   #1, %d3
+        rts
+
+| For entry at D5.l with D4.w blocks: A3 = first data byte, D1.l = byte length, D3.b = flag
+cart_file_bytes:
+        move.l  %d5, %d0
+        add.l   #12, %d0
+        bsr.w   cart_read_word
+        lsl.l   #6, %d0
+        move.l  %d0, -(%sp)
+        move.l  %d5, %d0
+        add.l   #11, %d0
+        cart_place %d0, %a3
+        move.b  (%a3), %d3
+        moveq   #0, %d1
+        move.w  %d4, %d1
+        lsl.l   #5, %d1
+        tst.b   %d3
+        bne.s   1f
+        add.l   %d1, %d1
+1:      move.l  (%sp)+, %d0
+        cart_place %d0, %a3
+        rts
+
+| Deletes file found by cart_find_file (D4 = blocks, D5 = entry offset, D6 = index)
+cart_delete_file:
+        move.l  %d5, %d0
+        add.l   #12, %d0
+        bsr.w   cart_read_word
+        move.w  %d0, -(%sp)             | 4(SP): first block
+        move.w  %d6, -(%sp)             | 2(SP): index
+        move.w  %d4, -(%sp)             | (SP): blocks
+        bsr.w   cart_free_blocks
+        moveq   #0, %d1
+        move.w  %d6, %d1                | End of last file in bytes
+        addq.l  #1, %d1
+        lsl.l   #6, %d1
+        moveq   #0, %d0
+        move.w  4(%sp), %d0
+        lsl.l   #6, %d0                 | Dest byte offset
+        moveq   #0, %d4
+        move.w  (%sp), %d4
+        lsl.l   #6, %d4
+        add.l   %d0, %d4                | Source byte offset
+        cart_place %d0, %a4
+        cart_place %d4, %a5
+        sub.l   %d4, %d1
+        bls.s   2f
+1:      move.b  (%a5), (%a4)
+        addq.l  #2, %a5
+        addq.l  #2, %a4
+        subq.l  #1, %d1
+        bne.s   1b
+2:      move.w  2(%sp), %d6
+3:      addq.w  #1, %d6
+        cmp.w   %d2, %d6
+        bcc.s   5f
+        move.w  %d6, %d0
+        bsr.w   cart_file_entry
+        cart_place %d5, %a5
+        add.l   #16, %d5
+        cart_place %d5, %a4
+        moveq   #16 - 1, %d1
+4:      move.b  (%a5), (%a4)
+        addq.l  #2, %a5
+        addq.l  #2, %a4
+        dbra    %d1, 4b
+        move.l  %d5, %d0
+        add.l   #12, %d0
+        bsr.w   cart_read_word
+        sub.w   (%sp), %d0
+        move.l  %d5, %d1
+        add.l   #12, %d1
+        bsr.w   cart_write_word
+        bra.s   3b
+5:      subq.w  #1, %d2
+        move.w  %d2, %d0
+        move.l  %a6, %d1
+        add.l   #24, %d1
+        bsr.w   cart_write_word
+        addq.l  #6, %sp
+        bra.w   cart_write_free
+
+cart_footer_data:
+        .ascii  "___________"
+        .byte   0, 0, 0, 0, 0x40
+        .word   0x7FD, 0x7FD, 0x7FD, 0x7FD
+        .long   0, 0
+        .ascii  "SEGA_CD_ROM"
+        .byte   0, 1, 0, 0, 0
+        .ascii  "RAM_CARTRIDGE___"
         .balign 2
 
         .org    0x2000                  | The sub CPU's code, which the console copies. boot.rs has the place too

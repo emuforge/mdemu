@@ -102,10 +102,19 @@
 //!   new program's first entry right after, without setting D0, and that entry takes D0 as a command from 0 to 4. With what
 //!   was in D0 before ($4E75), it stopped with CHK when a game was started. With 0 it goes on to its story and map, and with
 //!   1, 2, 3 or 4 it stays black. Whether a real one gives 0 on purpose is not known. Our own: the other registers are kept
-//! - Games also call $FFFDA8 (Android Assault) and $FFFDAE as subroutines, so both end with RTS. 54 of 419
-//!   discs call $FFFDAE, for saves in a cartridge, with a number in D0. There is none here, so it sets carry and D1 is 0.
-//!   With carry clear, Lunar: The Silver Star lists saves that are not there. With D1 as it was, Urusei Yatsura
-//!   says that the cartridge is not formatted, and with 1 or 2, Wing Commander and Shining Force CD nearly stop.
+//! - Games also call $FFFDA8 (Android Assault) and $FFFDAE as subroutines, so both end with RTS.
+//!   $FFFDAE manages saves in the 128 KB backup RAM cartridge ($400001 size byte, $600001 odd-byte
+//!   RAM, $700001 write enable) with the same command numbers (D0 = 0..8) and file layout as $5F16
+//!   (`sub.s`), using 32-bit offsets for 2,048 blocks of 64 bytes (2,045 free when formatted, matching
+//!   `backup::formatted()`). Watched where Sega's BIOS meets the game in Aoki Ookami, Dynamic Country
+//!   Club, Lunar: The Silver Star, Shin Megami Tensei, Shining Force CD, Urusei Yatsura and Wing
+//!   Commander: D0 = 0 copies `"SEGA_CD_ROM\0"` (12 bytes) to (A1) and returns D0 = size byte ($04)
+//!   and D1 = 12 with carry clear (or D1 = 1 and carry set if unformatted, D1 = 0 if none); D0 = 1
+//!   copies `"SEGA_CD_ROM\0"` to (A1), caches free blocks x4 at $FFFEDE..$FFFEE5 and returns D0.w =
+//!   free blocks and D1.w = file count; D0 = 2..6 and 8 search, read, write, delete, format and verify;
+//!   D0 = 7 lists matching entries (pattern at A0 with `*`/`?`, D1 = skip << 16 | max) into A1 and
+//!   returns D0.w = 0 and D1 = (remaining << 16) | matched (or D0.w = $FFFF with carry set if full).
+//!   (Previously $FFFDAE returned carry set and D1 = 0 to report no cartridge.)
 //! - The drive's state is at the sub CPU's $5E80, where the stack ends, and games also read it there without asking
 //!   for its place. The Ninja Warriors starts music, and then waits for the byte at $5E80: of all 256 values, only 1 lets it
 //!   go on, which is what the state's first byte is while music plays. Night Striker, Illusion City and Sonic CD read it too.

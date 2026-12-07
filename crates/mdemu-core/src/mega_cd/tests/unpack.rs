@@ -1038,3 +1038,245 @@ fn pad_calls_read_buttons_and_identify_peripherals() {
         );
     }
 }
+
+#[test]
+fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
+    let mut console = Console::new();
+    let header_addr = Console::FROM + 0xC000;
+    let buf_addr = Console::FROM + 0xC100;
+    let read_addr = Console::FROM + 0xC200;
+    let dir_addr = Console::FROM + 0xC300;
+    let write_bytes = |c: &mut Console, addr: u32, bytes: &[u8]| {
+        let mut padded = bytes.to_vec();
+        if !padded.len().is_multiple_of(2) {
+            padded.push(0);
+        }
+        let words: Vec<u16> =
+            padded.chunks_exact(2).map(|w| u16::from_be_bytes([w[0], w[1]])).collect();
+        c.write(addr, words);
+    };
+    let read_bytes = |c: &mut Console, addr: u32, len: usize| -> Vec<u8> {
+        let mut out = Vec::with_capacity(len);
+        for off in (0..len as u32).step_by(2) {
+            out.extend_from_slice(&c.read(addr + off).to_be_bytes());
+        }
+        out.truncate(len);
+        out
+    };
+
+    // D0 = 0 (init): returns D0 = 4 (128 KB), D1 = 12, copies "SEGA_CD_ROM\0" to (A1)
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 0;
+            r[1] = 0x1234_5678;
+            r[8] = header_addr;
+            r[8 + 1] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 4;
+            r[1] = 12;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    assert_eq!(&read_bytes(&mut console, buf_addr, 12), b"SEGA_CD_ROM\0");
+
+    // D0 = 1 (stat): returns D0.w = $07FD (2045 free blocks), D1.w = 0 files, caches $07FD x4 at $FFFEDE
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 1;
+            r[1] = 0x001F_0004;
+            r[8 + 1] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 0x07FD;
+            r[1] = 0x001F_0000;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    assert_eq!(console.0.ram()[0xFEDE / 2..0xFEE6 / 2], [0x07FD; 4]);
+
+    // D0 = 2 (search): missing file clears D0.w and D1.w while keeping upper words
+    write_bytes(&mut console, header_addr, b"TESTFILE_01\0\x00\x02");
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 0x0023_0002;
+            r[1] = 0x0000_000E;
+            r[8] = header_addr;
+        },
+        |r, _| {
+            r[0] = 0x0023_0000;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+
+    // D0 = 4 (write): 2 blocks (flag = 0 -> 128 bytes)
+    let payload: Vec<u8> = (0..128_u8).map(|i| i.wrapping_mul(7).wrapping_add(3)).collect();
+    write_bytes(&mut console, buf_addr, &payload);
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 4;
+            r[1] = 0;
+            r[8] = header_addr;
+            r[8 + 1] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 2;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+
+    // D0 = 1 (stat): 1 file, 2043 free blocks ($07FB)
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 1;
+            r[1] = 0;
+            r[8 + 1] = read_addr;
+        },
+        |r, _| {
+            r[0] = 0x07FB;
+            r[1] = 1;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+
+    // D0 = 2 (search) & D0 = 3 (read) & D0 = 8 (verify)
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 2;
+            r[1] = 0;
+            r[8] = header_addr;
+        },
+        |r, _| {
+            r[0] = 2;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 3;
+            r[1] = 0;
+            r[8] = header_addr;
+            r[8 + 1] = read_addr;
+        },
+        |r, _| {
+            r[0] = 2;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    assert_eq!(read_bytes(&mut console, read_addr, 128), payload);
+
+    // D0 = 7 (dir): wildcard "TEST*" matches 1 file out of 31 slots -> D1 = (30 << 16) | 1
+    write_bytes(&mut console, dir_addr, b"TEST*      ");
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 7;
+            r[1] = 0x0000_001F;
+            r[8] = dir_addr;
+            r[8 + 1] = dir_addr + 0x20;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0x001E_0001;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    let entry = read_bytes(&mut console, dir_addr + 0x20, 16);
+    assert_eq!(&entry[..12], b"TESTFILE_01\0");
+    assert_eq!(&entry[12..16], &[0x00, 0x02, 0x00, 0x00]);
+
+    // D0 = 8 (verify): succeeds on identical buffer
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 8;
+            r[1] = 0;
+            r[8] = header_addr;
+            r[8 + 1] = read_addr;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+
+    // D0 = 5 (delete): restores 0 files, 2045 free blocks ($07FD)
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 5;
+            r[1] = 0;
+            r[8] = header_addr;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 1;
+            r[1] = 0;
+            r[8 + 1] = read_addr;
+        },
+        |r, _| {
+            r[0] = 0x07FD;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+
+    // D0 = 6 (format): keeps cartridge formatted with $07FD free blocks and 0 files
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 6;
+            r[1] = 0;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+    console.call_with(
+        0xFDAE,
+        &[],
+        |r| {
+            r[0] = 1;
+            r[1] = 0;
+            r[8 + 1] = read_addr;
+        },
+        |r, _| {
+            r[0] = 0x07FD;
+            r[1] = 0;
+            r[8 + 6] = 0xFFFF_FDAE;
+        },
+    );
+}

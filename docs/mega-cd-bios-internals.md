@@ -64,7 +64,7 @@ at level 2. What the fourth is for is not known.
 | `$FFFD06`, `$FFFD0C`, `$FFFD12` | Jumps for level 6 (the picture), level 4 and level 2 |
 | `$FFFD18` | Jumps for TRAP 0 to 15 |
 | `$FFFDA8` | A jump that is called at each picture, which is a guess |
-| `$FFFDAE` | A jump for saves in a cartridge. Ours says that there is none |
+| `$FFFDAE` | A jump for saves in the 128 KB RAM cartridge (`D0 = 0..8`) |
 | `$FFFDB4` | A copy of the video chip's 19 registers, as the words that set them |
 | `$FFFDDE`, `$FFFDDF` | Copies of both flags, for the exchange |
 | `$FFFDE0`, `$FFFDF0` | 16 bytes for the sub CPU, and 16 from it |
@@ -264,10 +264,11 @@ and less those for all entries **and one more**. So formatted memory has 125. Wh
 
 ### Saves in a cartridge
 
-mdemu's hardware also has the 128 KB cartridge for saves, as jgenesis does. It is always there, and is formatted
-and saved with the rest. **Our BIOS does not use it.** `$FFFDAE` says that there is none: carry is set, and D1 is 0.
-A game that looks at the hardware itself could find it. Whether any game does that and then also
-asks the BIOS was not looked into. Using the cartridge through the BIOS is still to be done.
+mdemu's hardware also has the 128 KB cartridge for saves (`$400001` size byte `4`, `$600001` odd-byte RAM, `$700001`
+write enable), as jgenesis does. It is always there, and starts formatted with 2,045 free blocks (`$07FD`) and saved
+with the rest. `$FFFDAE` implements `D0 = 0..8` (init, stat, search, read, write, delete, format, dir, verify) on it
+using the same file layout as `$5F16` with 32-bit offsets for 2,048 blocks. As with internal saves, the file layout
+is our own, so saves from other emulators and consoles cannot be used.
 
 ## Differences between regions
 
