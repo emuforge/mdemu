@@ -78,6 +78,12 @@
         bra.w   fill_bytes
         .elseif n == 0x2C4
         bra.w   draw_tiles
+        .elseif n == 0x2C8
+        bra.w   draw_byte_tiles
+        .elseif n == 0x334
+        bra.w   fill_col_tiles
+        .elseif n == 0x36C
+        bra.w   fill_seq_tiles
         .elseif n == 0x2D8
         bra.w   display_on
         .elseif n == 0x2DC
@@ -668,6 +674,81 @@ cd_command:
         rts
 10:     clr.w   %d0
         move.w  %d3, TALK
+        rts
+
+| $2C8: draws tiles from a byte array at A1, putting each byte into the low byte of D3. D0 to D2
+| and row stride are as for draw_tiles. Leaves D0 at the row after the last, A1 after the bytes,
+| D3 with the last tile, $FFFF in the low words of D2 and D5, and the VDP's data port in A5. Seen
+| in Sega's BIOS, watched where it meets the game (docs/development.md, "Watching the original"),
+| in Egawa Suguru no Super League CD (Japan) and Pro Yakyuu Super League CD (Japan)
+draw_byte_tiles:
+        movem.l %d4, -(%sp)
+        move.w  VDP_COPY + 2 * 16, %d4
+        and.w   #3, %d4
+        addq.w  #1, %d4
+        lsl.w   #6, %d4
+        swap    %d4
+        clr.w   %d4
+        lea     VDP_DATA, %a5
+1:      move.l  %d0, VDP_CONTROL
+        move.w  %d1, %d5
+2:      move.b  (%a1)+, %d3
+        move.w  %d3, (%a5)
+        dbra    %d5, 2b
+        add.l   %d4, %d0
+        dbra    %d2, 1b
+        movem.l (%sp)+, %d4
+        rts
+
+| $36C: draws sequential tiles starting at D3, across each row then down. D0 to D2 and row stride
+| are as for draw_tiles. Leaves D0 at the row after the last, D3 at the tile after the last, $FFFF
+| in the low words of D2 and D5, and the VDP's data port in A5. Seen in Sega's BIOS, watched where
+| it meets the game, in Egawa Suguru no Super League CD (Japan)
+fill_seq_tiles:
+        movem.l %d4, -(%sp)
+        move.w  VDP_COPY + 2 * 16, %d4
+        and.w   #3, %d4
+        addq.w  #1, %d4
+        lsl.w   #6, %d4
+        swap    %d4
+        clr.w   %d4
+        lea     VDP_DATA, %a5
+1:      move.l  %d0, VDP_CONTROL
+        move.w  %d1, %d5
+2:      move.w  %d3, (%a5)
+        addq.w  #1, %d3
+        dbra    %d5, 2b
+        add.l   %d4, %d0
+        dbra    %d2, 1b
+        movem.l (%sp)+, %d4
+        rts
+
+| $334: draws sequential tiles starting at D3, down each column then across (stepping by rows =
+| D2.w + 1 across a row). D0 to D2 and row stride are as for draw_tiles. Leaves D0 at the row after
+| the last, D2.w = $FFFF, D3.w = start + rows, D5.w = start + rows - 1 + cols * rows, D6.w = rows,
+| and the VDP's data port in A5. Seen in Sega's BIOS, watched where it meets the game, in F1 Circus
+| CD (Japan)
+fill_col_tiles:
+        movem.l %d4/%d7, -(%sp)
+        move.w  VDP_COPY + 2 * 16, %d4
+        and.w   #3, %d4
+        addq.w  #1, %d4
+        lsl.w   #6, %d4
+        swap    %d4
+        clr.w   %d4
+        move.w  %d2, %d6
+        addq.w  #1, %d6
+        lea     VDP_DATA, %a5
+1:      move.l  %d0, VDP_CONTROL
+        move.w  %d1, %d7
+        move.w  %d3, %d5
+        addq.w  #1, %d3
+2:      move.w  %d5, (%a5)
+        add.w   %d6, %d5
+        dbra    %d7, 2b
+        add.l   %d4, %d0
+        dbra    %d2, 1b
+        movem.l (%sp)+, %d4/%d7
         rts
 
 | Draws the tile in D3 at each place of a rectangle. D0 to D2 are as for draw_tiles, and so is the

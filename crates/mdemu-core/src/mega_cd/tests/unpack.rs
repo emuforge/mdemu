@@ -88,6 +88,17 @@ impl Console {
         data: &[u8],
         leaves: impl Fn(&mut [u32; 16]),
     ) -> Unpacked {
+        self.call_with(place, data, |r| r[0] = 0x8192_0000 | u32::from(d0), leaves)
+    }
+
+    /// Calls `place` after letting `setup` adjust initial registers D0 to A5.
+    fn call_with(
+        &mut self,
+        place: u16,
+        data: &[u8],
+        setup: impl Fn(&mut [u32; 16]),
+        leaves: impl Fn(&mut [u32; 16]),
+    ) -> Unpacked {
         let words = |long: u32| [(long >> 16) as u16, long as u16];
         self.write(Self::FROM, [0; 0x5000]);
         let pair = |bytes: &[u8]| u16::from_be_bytes([bytes[0], *bytes.get(1).unwrap_or(&0)]);
@@ -95,9 +106,9 @@ impl Console {
         self.write(Self::TO - 0x100, vec![UNUSED; (0x100 + Self::LEN as usize) / 2]);
         let mut registers: [u32; 16] =
             std::array::from_fn(|n| 0x8192_A3B4 + 0x0101_0101 * n as u32);
-        registers[0] = 0x8192_0000 | u32::from(d0);
         registers[8 + 1] = Self::FROM;
         registers[8 + 2] = Self::TO;
+        setup(&mut registers);
         self.write(Self::ASKED + 0x10, registers[..14].iter().copied().flat_map(words));
         self.write(Self::ASKED, [place]);
         for _ in 0..1000 {
@@ -564,4 +575,92 @@ fn line_interrupt_calls_set_and_clear_the_handler_and_vdp_enable() {
     assert_eq!(jump_target(&console.0), Console::FROM);
     assert_eq!(line_vector(&mut console.0), Console::FROM as u16);
     assert_eq!(console.0.ram()[0xFDB4 / 2] & 0x0010, 0x0010);
+}
+
+#[test]
+fn tilemap_rectangle_calls_draw_bytes_row_seq_and_col_seq() {
+    let mut console = Console::new();
+    // Set plane size register 16 to 64x32 (stride = 128 bytes = 64 words = 0x0080_0000 in VDP cmd)
+    let list = [0x90_u8, 0x01, 0x8F, 0x02, 0, 0];
+    console.call(0x2B0, 0, &list, |r| {
+        r[0] = 0;
+        r[1] = r[1] & 0xFFFF_0000 | 0x8F02;
+        r[8 + 1] = Console::FROM + 4;
+        r[8 + 2] = 0xFFFF_FDB4;
+    });
+    // Start at VRAM $C000 -> VDP write command $4000_0003
+    let cmd = 0x4000_0003_u32;
+    let stride = 0x0080_0000_u32;
+
+    // $2C8: 3x2 rectangle from byte array with base tile $8100
+    let bytes = [0x11_u8, 0x22, 0x33, 0x44, 0x55, 0x66];
+    console.write_vram(0xC000, [UNUSED; 0x100]);
+    console.call_with(
+        0x2C8,
+        &bytes,
+        |r| {
+            r[0] = cmd;
+            r[1] = 0x1111_0002; // 3 cols - 1
+            r[2] = 0x2222_0001; // 2 rows - 1
+            r[3] = 0x3333_8100;
+        },
+        |r| {
+            r[0] = cmd + 2 * stride;
+            r[2] = 0x2222_FFFF;
+            r[3] = 0x3333_8166;
+            r[5] = r[5] & 0xFFFF_0000 | 0xFFFF;
+            r[8 + 1] = Console::FROM + 6;
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xC000, 3), [0x8111, 0x8122, 0x8133]);
+    assert_eq!(console.read_vram(0xC080, 3), [0x8144, 0x8155, 0x8166]);
+
+    // $36C: 3x2 row-major sequential fill starting at $2080
+    console.write_vram(0xC000, [UNUSED; 0x100]);
+    console.call_with(
+        0x36C,
+        &[],
+        |r| {
+            r[0] = cmd;
+            r[1] = 0x1111_0002; // 3 cols - 1
+            r[2] = 0x2222_0001; // 2 rows - 1
+            r[3] = 0x3333_2080;
+        },
+        |r| {
+            r[0] = cmd + 2 * stride;
+            r[2] = 0x2222_FFFF;
+            r[3] = 0x3333_2086;
+            r[5] = r[5] & 0xFFFF_0000 | 0xFFFF;
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xC000, 3), [0x2080, 0x2081, 0x2082]);
+    assert_eq!(console.read_vram(0xC080, 3), [0x2083, 0x2084, 0x2085]);
+
+    // $334: 3x2 column-major sequential fill starting at $0400 (rows = 2)
+    console.write_vram(0xC000, [UNUSED; 0x100]);
+    console.call_with(
+        0x334,
+        &[],
+        |r| {
+            r[0] = cmd;
+            r[1] = 0x1111_0002; // 3 cols - 1
+            r[2] = 0x2222_0001; // 2 rows - 1
+            r[3] = 0x3333_0400;
+        },
+        |r| {
+            r[0] = cmd + 2 * stride;
+            r[2] = 0x2222_FFFF;
+            r[3] = 0x3333_0402;
+            r[5] = r[5] & 0xFFFF_0000 | 0x0407; // 0x0400 + 1 + 3*2
+            r[6] = r[6] & 0xFFFF_0000 | 0x0002; // rows = 2
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xC000, 3), [0x0400, 0x0402, 0x0404]);
+    assert_eq!(console.read_vram(0xC080, 3), [0x0401, 0x0403, 0x0405]);
 }

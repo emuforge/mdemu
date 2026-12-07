@@ -585,6 +585,11 @@ What was found so:
   but writes A1's low word directly to `$A12006` (for handlers in main RAM), seen in all 7 discs that call it
   (Dune, MegaRace, The Space Adventure - Cobra). `$318` clears bit 4 of VDP register 0 and its copy, seen in all 7
   discs that call it (Alshark, F1 Circus CD, Formula One, Heavenly Symphony, Mary Shelley's Frankenstein).
+- **`$2C8`, `$334` and `$36C`** were ones that did nothing. All three draw a D1 + 1 by D2 + 1 tilemap rectangle at
+  D0 with the same row stride from VDP register 16 as `$2C4` and `$2CC`: `$2C8` reads a byte array at A1 into the low
+  byte of D3 (Egawa Suguru no Super League CD and Pro Yakyuu Super League CD), `$36C` fills sequential tiles row by
+  row starting at D3 (Egawa Suguru no Super League CD), and `$334` fills sequential tiles column by column starting at
+  D3, stepping across each row by D2.w + 1 (F1 Circus CD). All three match Sega's BIOS in writes and registers.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
