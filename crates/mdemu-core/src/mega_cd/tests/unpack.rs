@@ -852,3 +852,82 @@ fn prng_call_advances_state_and_returns_product_and_sum() {
         assert_eq!(console.0.ram()[0xFE2A / 2], expected_state);
     }
 }
+
+#[test]
+fn ascii_font_and_print_calls_expand_glyphs_and_draw_strings() {
+    let mut console = Console::new();
+    let regs = [0x8F_u8, 0x02, 0x90, 0x11, 0, 0];
+    console.call(0x2B0, 0, &regs, |r| {
+        r[0] = 0;
+        r[1] = r[1] & 0xFFFF_0000 | 0x9011;
+        r[8 + 1] = Console::FROM + 4;
+        r[8 + 2] = 0xFFFF_FDB4;
+    });
+
+    // $328 loads 96 tiles ($20..$7F) to VRAM $0400 with colour 1 on 0 (D1 = $00011011)
+    console.write_vram(0x0400, [UNUSED; 0x600]);
+    console.call_with(
+        0x328,
+        &[],
+        |_| {},
+        |r, actual| {
+            r[0] = 0x4400_0000;
+            r[1] = 0x0001_1011;
+            r[2] = r[2] & 0xFFFF_0000 | 0xFFFF;
+            r[3] = 0;
+            r[4] = 0;
+            r[8 + 1] = actual[8 + 1];
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    // Tile $20 (space) at $0400 is all 0; tile $48 ('H') at $0400 + ($48 - $20) * 32 = $0900 has row 0 = 0x66 -> 0x01100110
+    assert_eq!(console.read_vram(0x0400, 16), [0; 16]);
+    assert_eq!(console.read_vram(0x0900, 2), [0x0110, 0x0110]);
+
+    // $324 loads the same font to custom VDP command D0 ($A000) and custom 2-pixel colour LUT D1 ($999AA9AA)
+    console.write_vram(0xA000, [UNUSED; 16]);
+    console.call_with(
+        0x324,
+        &[],
+        |r| {
+            r[0] = 0x6000_0002;
+            r[1] = 0x999A_A9AA;
+        },
+        |r, actual| {
+            r[2] = r[2] & 0xFFFF_0000 | 0xFFFF;
+            r[3] = 0;
+            r[4] = 0;
+            r[8 + 1] = actual[8 + 1];
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    // Space tile ($20) at $A000 uses bg colour 9 everywhere
+    assert_eq!(console.read_vram(0xA000, 4), [0x9999; 4]);
+    // 'H' at $A000 + ($48 - $20) * 32 = $A500 has row 0 = 0x66 (0110_0110) -> 9AA9_9AA9
+    assert_eq!(console.read_vram(0xA500, 2), [0x9AA9, 0x9AA9]);
+
+    // $31C prints multi-line ASCII string with $00 newline and $FF terminator
+    let msg = b"HI\0CD\xFF";
+    console.write_vram(0xC200, [UNUSED; 0x100]);
+    console.call_with(
+        0x31C,
+        msg,
+        |r| {
+            r[0] = 0x4200_0003;
+            r[1] = 0x0001_1011;
+        },
+        |r, _| {
+            r[0] = 0x4280_0003;
+            r[1] = 0x0001_0000;
+            r[2] = 0x0000_00FF;
+            r[8 + 1] = Console::FROM + 6;
+            r[8 + 5] = 0x00C0_0000;
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xC200, 2), [0x0048, 0x0049]);
+    assert_eq!(console.read_vram(0xC280, 2), [0x0043, 0x0044]);
+}
