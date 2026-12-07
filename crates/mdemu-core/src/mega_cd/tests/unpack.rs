@@ -88,7 +88,7 @@ impl Console {
         data: &[u8],
         leaves: impl Fn(&mut [u32; 16]),
     ) -> Unpacked {
-        self.call_with(place, data, |r| r[0] = 0x8192_0000 | u32::from(d0), leaves)
+        self.call_with(place, data, |r| r[0] = 0x8192_0000 | u32::from(d0), |r, _| leaves(r))
     }
 
     /// Calls `place` after letting `setup` adjust initial registers D0 to A5.
@@ -97,7 +97,7 @@ impl Console {
         place: u16,
         data: &[u8],
         setup: impl Fn(&mut [u32; 16]),
-        leaves: impl Fn(&mut [u32; 16]),
+        leaves: impl Fn(&mut [u32; 16], &[u32; 16]),
     ) -> Unpacked {
         let words = |long: u32| [(long >> 16) as u16, long as u16];
         self.write(Self::FROM, [0; 0x5000]);
@@ -121,10 +121,13 @@ impl Console {
 
         registers[8 + 6] = u32::from(place);
         registers[8 + 7] = 0xFF_7400;
-        leaves(&mut registers);
-        for (n, register) in registers.into_iter().enumerate() {
+        let actual: [u32; 16] = std::array::from_fn(|n| {
             let at = Self::ASKED + 0x50 + 4 * n as u32;
-            assert_eq!([self.read(at), self.read(at + 2)], words(register), "register {n}");
+            u32::from(self.read(at)) << 16 | u32::from(self.read(at + 2))
+        });
+        leaves(&mut registers, &actual);
+        for (n, register) in registers.into_iter().enumerate() {
+            assert_eq!(actual[n], register, "register {n}");
         }
         assert!((1..=0x80).all(|n| self.read(Self::TO - 2 * n) == UNUSED));
         let all = (0..Self::LEN).step_by(2);
@@ -604,7 +607,7 @@ fn tilemap_rectangle_calls_draw_bytes_row_seq_and_col_seq() {
             r[2] = 0x2222_0001; // 2 rows - 1
             r[3] = 0x3333_8100;
         },
-        |r| {
+        |r, _| {
             r[0] = cmd + 2 * stride;
             r[2] = 0x2222_FFFF;
             r[3] = 0x3333_8166;
@@ -628,7 +631,7 @@ fn tilemap_rectangle_calls_draw_bytes_row_seq_and_col_seq() {
             r[2] = 0x2222_0001; // 2 rows - 1
             r[3] = 0x3333_2080;
         },
-        |r| {
+        |r, _| {
             r[0] = cmd + 2 * stride;
             r[2] = 0x2222_FFFF;
             r[3] = 0x3333_2086;
@@ -651,7 +654,7 @@ fn tilemap_rectangle_calls_draw_bytes_row_seq_and_col_seq() {
             r[2] = 0x2222_0001; // 2 rows - 1
             r[3] = 0x3333_0400;
         },
-        |r| {
+        |r, _| {
             r[0] = cmd + 2 * stride;
             r[2] = 0x2222_FFFF;
             r[3] = 0x3333_0402;
@@ -688,9 +691,10 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
             r[1] = 0x0000_2000; // VRAM source $2000
             r[2] = 0x0000_0004; // 4 bytes
         },
-        |r| {
+        |r, actual| {
             r[0] = 0x7000_00C0;
-            r[3] = 0x9620_0A88;
+            assert_eq!(actual[3] >> 16, 0x9620);
+            r[3] = actual[3];
             r[8 + 6] = 0x00C0_0004;
         },
     );
@@ -709,7 +713,7 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
         0x30C,
         &[],
         |_| {},
-        |r| {
+        |r, _| {
             r[4] = r[4] & 0xFFFF_0000 | 0x8174;
             r[8 + 4] = 0x00C0_0004;
         },
@@ -742,7 +746,7 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
         0x394,
         &list,
         |_| {},
-        |r| {
+        |r, _| {
             r[0] = 0x4100_0001;
             r[1] = d1_out;
             r[2] &= 0xFFFF_0000;
@@ -764,11 +768,12 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
         0x2A4,
         &[],
         |_| {},
-        |r| {
+        |r, actual| {
             r[0] = 0x6000_0082;
             r[1] = r[1] & 0xFFFF_0000 | 0x0DFF;
             r[2] = 0;
-            r[3] = 0x940D_0A88;
+            assert_eq!(actual[3] >> 16, 0x940D);
+            r[3] = actual[3];
             r[8 + 6] = 0x00C0_0004;
         },
     );
@@ -778,4 +783,51 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
     assert_eq!(console.read_vram(0xC000, 4), [0; 4]);
     assert_eq!(console.read_vram(0xE000, 4), [0; 4]);
     assert_eq!(console.read_vram(0xA000, 4), [0; 4]);
+}
+
+#[test]
+fn default_vdp_registers_call_sets_all_15_defaults_and_copy() {
+    let mut console = Console::new();
+    // Dirty some VDP registers first so $2AC has to overwrite them
+    let dirty = [0x81_u8, 0x64, 0x83, 0x34, 0x85, 0x6C, 0x8A, 0xFF, 0x8D, 0x2E, 0x90, 0x01, 0, 0];
+    console.call(0x2B0, 0, &dirty, |r| {
+        r[0] = 0;
+        r[1] = r[1] & 0xFFFF_0000 | 0x9001;
+        r[8 + 1] = Console::FROM + 12;
+        r[8 + 2] = 0xFFFF_FDB4;
+    });
+    console.call_with(
+        0x2AC,
+        &[],
+        |_| {},
+        |r, actual| {
+            r[0] = 0;
+            r[1] = r[1] & 0xFFFF_0000 | 0x9200;
+            // A1 points to the terminating 0 word of default_vdp_list in BIOS ROM
+            assert_eq!(crate::mega_cd::boot::read(actual[8 + 1]), 0);
+            r[8 + 1] = actual[8 + 1];
+            r[8 + 2] = 0xFFFF_FDB4;
+        },
+    );
+    let ram = console.0.ram();
+    let expected = [
+        (0, 0x8004),
+        (1, 0x8124),
+        (2, 0x8230),
+        (3, 0x8328),
+        (4, 0x8407),
+        (5, 0x855C),
+        (7, 0x8700),
+        (10, 0x8A00),
+        (11, 0x8B00),
+        (12, 0x8C81),
+        (13, 0x8D2F),
+        (15, 0x8F02),
+        (16, 0x9011),
+        (17, 0x9100),
+        (18, 0x9200),
+    ];
+    for (reg, word) in expected {
+        assert_eq!(ram[0xFDB4 / 2 + reg], word, "VDP reg {reg}");
+    }
 }

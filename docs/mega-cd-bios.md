@@ -599,6 +599,11 @@ What was found so:
   of word-RAM-to-VDP DMA transfers `(len.w, dest.l, src.l)` (starting at `src + 2` and writing the first long at `src`
   directly to `VDP_DATA`), seen in Ishii Hisaichi no Daiseikai, Sega Classics Arcade Collection and WonderMega
   Collection. All four match Sega's BIOS in writes, memory and registers.
+- **`$2AC`** was one that did nothing. Sega's writes the 15 default VDP registers through `$2B0` (`$8004`, `$8124`
+  display off, `$8230` Plane A `$C000`, `$8328` Window `$A000`, `$8407` Plane B `$E000`, `$855C` sprites `$B800`,
+  `$8700`, `$8A00`, `$8B00`, `$8C81`, `$8D2F` H-scroll `$BC00`, `$8F02`, `$9011` 64x64 planes, `$9100`, `$9200`) and
+  updates `$FFFDB4`, leaving `D0 = 0`, `D1.w = $9200`, `A2 = $FFFFFDB4` and `X`/`Z` set. Tested across Daihoushinden,
+  Jangou World Cup, Panic!, Sega Classics and Switch: all 15 VDP registers and `$FFFDB4` bytes match Sega's BIOS.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -625,8 +630,8 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$2AC` and `$2F4` are called by games
-  that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
+- **Calls of the console that do nothing yet:** `$2F4` is called by WonderMega Collection (550 calls) and looks related
+  to building sprites before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
 - **Times:** how long real calls take. Ours are choices that let games work.

@@ -66,6 +66,8 @@
         bra.w   read_pads
         .elseif n == 0x308
         bra.w   wait_picture
+        .elseif n == 0x2AC
+        bra.w   default_registers
         .elseif n == 0x2B0
         bra.w   set_registers
         .elseif n == 0x2B4
@@ -509,6 +511,20 @@ read_pad:
         move.b  %d0, (%a0)+
         move.b  %d1, (%a0)+
         rts
+
+| $2AC: sets the 15 default VDP registers (display off, Plane A $C000, Window $A000, Plane B $E000,
+| sprites $B800, backdrop 0, H-int counter 0, H40, H-scroll $BC00, auto-increment 2, 64x64 planes,
+| window H/V 0) via set_registers ($2B0), updating VDP_COPY ($FFFDB4) and leaving D0 = 0, D1.w =
+| $9200, A2 = $FFFFFDB4, and X and Z set. Seen in Sega's BIOS, watched where it meets the game
+| (docs/development.md, "Watching the original"), across 25 discs (Arcus, Daihoushinden, Jangou
+| World Cup, Keio, Panic!, Sega Classics, Switch, Wakusei Woodstock): all 15 VDP registers and
+| VDP_COPY bytes match byte for byte; A1 points to our table's 0 word in ROM
+default_registers:
+        lea     default_vdp_list(%pc), %a1
+        bra.s   set_registers
+default_vdp_list:
+        .word   0x8004, 0x8124, 0x8230, 0x8328, 0x8407, 0x855C, 0x8700
+        .word   0x8A00, 0x8B00, 0x8C81, 0x8D2F, 0x8F02, 0x9011, 0x9100, 0x9200, 0x0000
 
 | A1 has words that set the VDP's registers, up to a 0. The copy gets them too. After it, A1 is
 | at the 0, D0 is that word, D1 the last word that set a register, and A2 is where the copy is,

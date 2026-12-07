@@ -41,6 +41,7 @@
 //!   | $29C | Gives what is held on the pad at A6 in D7, as $298 has it: marks in all of D0 to D7 showed that two games keep D7's low byte. That the rest of D7 stays is a guess, and so is the order of its bits |
 //!   | $2A0 | Clears planes A and B, the window and the sprites' table in VRAM, where the copy of the registers at $FFFDB4 says they are. The planes' size is from register 16, and the window's (32 or 64 cells wide) and the table's (64 or 80 sprites) from bit 0 of register 12. **This is from one game,** Dark Wizard (USA): it calls this before it draws its title and its menu, and what was drawn before stayed on both without it, in the planes and as sprites. With only the planes cleared, the sprites stayed. What D0 is for is not known: it was 0, and $FFFF before the menu. Our own: all registers are kept |
 //!   | $2A4 | Clears the first sprite entry (4 bytes) in RAM $FFF900 and VRAM $B800, then DMA-fills the default plane and window regions with 0: $C000 ($2000 bytes), $E000 ($2000 bytes) and $A000 ($0E00 bytes), leaving D0 = $60000082, D1.w = $0DFF, D2 = 0, D3 = $940D0000 \| VDP status and A6 = $00C00004: **seen in Sega's BIOS**, watched where it meets the game, in Alshark (Japan), Ishii Hisaichi no Daiseikai (Japan), Sega Classics Arcade Collection (USA) and WonderMega Collection (Japan) |
+//!   | $2AC | Sets the 15 default VDP registers via $2B0 (display off $8124, Plane A $C000, Window $A000, Plane B $E000, sprites $B800, H-int counter 0, H40, H-scroll $BC00, auto-increment 2, 64x64 planes, window H/V 0), updating $FFFDB4 and leaving D0 = 0, D1.w = $9200, A2 = $FFFFFDB4, and X and Z set: **seen in Sega's BIOS**, watched where it meets the game, across 25 discs (Daihoushinden, Jangou World Cup, Panic!, Sega Classics, Switch) |
 //!   | $2B0 | Sets the VDP's registers from the words at A1, up to a 0. All 34 lists of 20 games are like this. After it, A1 is at the 0, D0 is that word (its upper half 0), D1 the last word that set a register, A2 is $FFFFFDB4, and X and Z are set (X matters to Daihoushinden, Jangou World Cup and Keio Flying Squadron): **seen in Sega's BIOS**, watched where it meets the game, in Blackhole Assault (USA), whose writes to the VDP were the same and which went on otherwise with these kept |
 //!   | $2B4, $2B8 | Writes D2, or 0, to D1 + 1 words of the VDP's memory. D0 is the command for where. Games have the sizes of planes and all of VSRAM |
 //!   | $2BC, $2C0 | Writes 0, or D2, to D1 + 1 bytes with the VDP's fill. Nostalgia 1907 has the size of one tile |
@@ -194,7 +195,7 @@
 //!   gives back D0 = 0 with Z set and A6 = $FFFFFDF0: **seen in Sega's BIOS**, watched where it meets the game,
 //!   in all 14 discs that call it, such as Final Fight CD. $344, $360 and the picture interrupt set bit 0 of
 //!   $A12000 on what is read there, as Sega's writes $81 where bit 7 reads as 1.
-//! - **Not known:** what $2AC, $2F4 and the remaining places from $280 on are for. All of them come back at once. The
+//! - **Not known:** what $2F4 and the remaining places from $280 on are for. All of them come back at once. The
 //!   security code of all 36 games calls $364.
 //!
 //! Nothing here is from a BIOS, a disassembly of one, or its maker's manual, and nothing is from the
