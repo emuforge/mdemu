@@ -264,10 +264,10 @@ colours:
         dbra    %d0, 1b
         rts
 
-some_colours:
-        .word   0x0203, 0x222, 0x444, 0x666, 0x888
-many_colours:
-        .word   0x3E0F, 0xAAA, 0xCCC, 0xEEE, 0x00E
+some_colours:                           | The first byte is where they go, in bytes: 4 is the third
+        .word   0x0403, 0x222, 0x444, 0x666, 0x888
+many_colours:                           | From the 63rd
+        .word   0x7C0F, 0xAAA, 0xCCC, 0xEEE, 0x00E
 by_four:
         .word   0x8F04, 0
 by_two: .word   0x8F02, 0

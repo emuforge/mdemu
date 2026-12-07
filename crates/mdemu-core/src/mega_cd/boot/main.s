@@ -607,24 +607,29 @@ fill_tiles:
         movem.l (%sp)+, %d0-%d5/%a0
         rts
 
-| A1 has the first colour, how many there are less one, and the colours. They go to the ones for
-| the VDP, which are then sent. That the first byte is the first colour is a guess
+| A1 has where the first colour goes, in bytes from the first of the 64, how many there are less
+| one, and the colours. They go to the ones for the VDP, which are then sent. That the first byte
+| counts bytes is from Alshark (Japan), whose list 02 00 0EEE gives Sega's BIOS colour 1 (at
+| $FFFB82), where all games seen before had 0; whether it can be odd is not known. After it, A1
+| is just after the colours and D0 is $0000FFFF, and the others are kept. Seen in Sega's BIOS,
+| watched where it meets the game (docs/development.md, "Watching the original"): in 23 discs that
+| call it, these two were what differed from ours, which kept them, and with ours 8 of them went on
+| otherwise
 load_colours:
-        movem.l %d0-%d1/%a0-%a1, -(%sp)
-        moveq   #0, %d0
-        move.b  (%a1)+, %d0
+        movem.l %d1/%a0, -(%sp)
         moveq   #0, %d1
         move.b  (%a1)+, %d1
-        and.w   #0x3F, %d0
+        moveq   #0, %d0
+        move.b  (%a1)+, %d0
+        and.w   #0x7E, %d1
         lea     COLOURS, %a0
-        add.w   %d0, %d0
-        add.w   %d0, %a0
+        add.w   %d1, %a0
 1:      cmp.l   #COLOURS + 128, %a0     | No more than there are
         bcc     2f
         move.w  (%a1)+, (%a0)+
-        dbra    %d1, 1b
+        dbra    %d0, 1b
 2:      move.b  #1, NEW_COLOURS
-        movem.l (%sp)+, %d0-%d1/%a0-%a1
+        movem.l (%sp)+, %d1/%a0
         rts
 
 | The 64 colours go to the VDP when the game wants that, once
