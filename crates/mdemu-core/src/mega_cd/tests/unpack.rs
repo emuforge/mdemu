@@ -831,3 +831,24 @@ fn default_vdp_registers_call_sets_all_15_defaults_and_copy() {
         assert_eq!(ram[0xFDB4 / 2 + reg], word, "VDP reg {reg}");
     }
 }
+
+#[test]
+fn prng_call_advances_state_and_returns_product_and_sum() {
+    let mut console = Console::new();
+    console.0.bus_for_tests().memory.write_main::<true>(0xFE2A, 0xFDD9);
+    for (expected_d0, expected_state) in [
+        (0xFF8B_ED66_u32, 0xED66_u16),
+        (0xFC11_102B, 0x102B),
+        (0x0368_0368 & 0xFFFF | (0x102B_i16 as i32 * 0x3619_i32) as u32 & 0xFFFF_0000, 0x0368),
+    ] {
+        console.call_with(
+            0x33C,
+            &[],
+            |_| {},
+            |r, _| {
+                r[0] = expected_d0;
+            },
+        );
+        assert_eq!(console.0.ram()[0xFE2A / 2], expected_state);
+    }
+}

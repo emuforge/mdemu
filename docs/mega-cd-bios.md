@@ -604,6 +604,10 @@ What was found so:
   `$8700`, `$8A00`, `$8B00`, `$8C81`, `$8D2F` H-scroll `$BC00`, `$8F02`, `$9011` 64x64 planes, `$9100`, `$9200`) and
   updates `$FFFDB4`, leaving `D0 = 0`, `D1.w = $9200`, `A2 = $FFFFFDB4` and `X`/`Z` set. Tested across Daihoushinden,
   Jangou World Cup, Panic!, Sega Classics and Switch: all 15 VDP registers and `$FFFDB4` bytes match Sega's BIOS.
+- **`$33C`** was one that did nothing. Sega's advances the 16-bit PRNG state at `$FFFE2A` (`muls.w #13849; add.w #23861`,
+  storing the low word back to `$FFFE2A` and returning the 32-bit `D0` with the product's upper word), deduced from 10
+  consecutive input/output pairs in Arcus I, II, III (Japan), where all calls match Sega's BIOS in registers, flags and
+  memory.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,

@@ -8,6 +8,7 @@
         .equ    PADS, 0xFFFE20          | For each of two, what is held and what was just pressed
         .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
         .equ    NEW_COLOURS, 0xFFFE29   | Whether they go to the VDP
+        .equ    RANDOM, 0xFFFE2A        | 16-bit PRNG state ($33C)
         .equ    COLOURS, 0xFFFB80       | 64 of them
         .equ    FADE_FIRST, 0xFFFE46    | A fade's first colour, how many there are less one, how
         .equ    FADE_COUNT, 0xFFFE47    | dark they are yet (14 to 0), and where they are
@@ -84,6 +85,8 @@
         bra.w   draw_byte_tiles
         .elseif n == 0x334
         bra.w   fill_col_tiles
+        .elseif n == 0x33C
+        bra.w   random
         .elseif n == 0x36C
         bra.w   fill_seq_tiles
         .elseif n == 0x2D8
@@ -625,6 +628,18 @@ exchange:
 5:      bsr     tell_sub
         bset    #1, MAIN_FLAG           | The game clears this at the end of its handler
         movem.l (%sp)+, %d0/%a0-%a1
+        rts
+
+| $33C: advances the 16-bit PRNG state at $FFFE2A with state = (state * 13849 + 23861) mod 65536
+| (signed 16x16 multiply followed by 16-bit add, keeping the product's upper word in D0's upper
+| half). Seen in Sega's BIOS, watched where it meets the game (docs/development.md, "Watching the
+| original"), in Arcus I, II, III (Japan) (10 consecutive input/output pairs uniquely determine
+| a = $3619 and c = $5D35, matching D0, $FFFE2A and SR across all 518 calls)
+random:
+        move.w  RANDOM, %d0
+        muls.w  #0x3619, %d0
+        add.w   #0x5D35, %d0
+        move.w  %d0, RANDOM
         rts
 
 | A command for the sub CPU: D0, with D1. It has four of them: the first is for $5F22, and the
