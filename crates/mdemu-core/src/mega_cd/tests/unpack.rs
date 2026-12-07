@@ -77,6 +77,17 @@ impl Console {
     /// Calls this place. All registers have to stay, and nothing may be written before A2. After
     /// the data, there are only zeros.
     fn unpack(&mut self, place: u16, d0: u16, data: &[u8]) -> Unpacked {
+        self.call(place, d0, data, |_| {})
+    }
+
+    /// The same, but `leaves` changes the registers that the place changes, D0 to A7.
+    fn call(
+        &mut self,
+        place: u16,
+        d0: u16,
+        data: &[u8],
+        leaves: impl Fn(&mut [u32; 16]),
+    ) -> Unpacked {
         let words = |long: u32| [(long >> 16) as u16, long as u16];
         self.write(Self::FROM, [0; 0x5000]);
         let pair = |bytes: &[u8]| u16::from_be_bytes([bytes[0], *bytes.get(1).unwrap_or(&0)]);
@@ -99,6 +110,7 @@ impl Console {
 
         registers[8 + 6] = u32::from(place);
         registers[8 + 7] = 0xFF_7400;
+        leaves(&mut registers);
         for (n, register) in registers.into_iter().enumerate() {
             let at = Self::ASKED + 0x50 + 4 * n as u32;
             assert_eq!([self.read(at), self.read(at + 2)], words(register), "register {n}");
@@ -468,7 +480,13 @@ fn the_planes_the_window_and_the_sprites_are_cleared_where_the_registers_say() {
         // $2B0 sets them, and its copy, as Dark Wizard (USA) does around its calls of $2A0
         let set = [(12, wide), (16, size)].into_iter().chain(places.map(|(n, v, _)| (n, v)));
         let list: Vec<u8> = set.flat_map(|(n, value)| [0x80 | n, value]).chain([0, 0]).collect();
-        console.unpack(0x2B0, 0, &list);
+        // It leaves A1 at the 0, the 0 in D0, the last word in D1 and its copy's place in A2
+        console.call(0x2B0, 0, &list, |registers| {
+            registers[0] = 0;
+            registers[1] = registers[1] & 0xFFFF_0000 | 0x856C;
+            registers[8 + 1] = Console::FROM + 12;
+            registers[8 + 2] = 0xFFFF_FDB4;
+        });
         console.write_vram(0, vec![UNUSED; 0x8000]);
         for _ in 0..20 {
             console.0.run_frame([Pad::default(); 2]);

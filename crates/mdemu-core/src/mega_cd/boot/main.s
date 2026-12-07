@@ -486,22 +486,34 @@ read_pad:
         move.b  %d1, (%a0)+
         rts
 
-| A1 has words that set the VDP's registers, up to a 0. The copy gets them too
+| A1 has words that set the VDP's registers, up to a 0. The copy gets them too. After it, A1 is
+| at the 0, D0 is that word, D1 the last word that set a register, and A2 is where the copy is,
+| with Z set. Seen in Sega's BIOS, watched where it meets the game (docs/development.md, "Watching
+| the original"): in Blackhole Assault (USA) its writes to the VDP were the same as ours, and only
+| these registers differed, when ours kept them all; with ours, 3 bytes of RAM went on otherwise in
+| 60 frames. X is set too: Daihoushinden, Jangou World Cup and Keio Flying Squadron each went on
+| otherwise in a byte of RAM with only X clear, and Sega's had it set in all calls seen. That D1 and
+| X stay as they were when no word set a register is a guess
 set_registers:
-        movem.l %d0-%d1/%a0-%a1, -(%sp)
-        lea     VDP_COPY, %a0
+        movem.l %d2, -(%sp)
+        movea.w #VDP_COPY & 0xFFFF, %a2 | All of its bits above are set, as the original gives it
+        moveq   #0, %d0                 | Its upper half is 0 after it too, as Shin Megami Tensei shows
 1:      move.w  (%a1)+, %d0
         bpl     2f                      | 0, or what does not set one
         move.w  %d0, VDP_CONTROL
         move.w  %d0, %d1
-        lsr.w   #8, %d1
-        and.w   #0x1F, %d1
-        cmp.w   #19, %d1
+        move.w  %d0, %d2
+        lsr.w   #8, %d2
+        and.w   #0x1F, %d2
+        cmp.w   #19, %d2
         bcc     1b
-        add.w   %d1, %d1
-        move.w  %d0, (%a0, %d1.w)
+        add.w   %d2, %d2
+        move.w  %d0, (%a2, %d2.w)
         bra     1b
-2:      movem.l (%sp)+, %d0-%d1/%a0-%a1
+2:      subq.l  #2, %a1                 | At the 0
+        movem.l (%sp)+, %d2
+        tst.w   %d0                     | Z and N of that word, and X set
+        ori.b   #0x10, %ccr
         rts
 
 | $340: clears the console's flag and its eight words for the sub CPU, at $A1200E and $A12010 to
