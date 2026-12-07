@@ -38,8 +38,9 @@ static BUTTONS: [Button; 12] = [
 const REGION: usize = 0;
 const CONTROLLERS: usize = 1;
 const DISC_32X: usize = 2;
+const RAM_CARTRIDGE: usize = 3;
 
-static SETTINGS: [Setting; 3] = [
+static SETTINGS: [Setting; 4] = [
     Setting {
         name: "region",
         label: "Region",
@@ -71,6 +72,16 @@ static SETTINGS: [Setting; 3] = [
         on_controls: false,
         excludes: "",
     },
+    Setting {
+        name: "ram-cartridge",
+        label: "RAM cartridge",
+        // An optional 128 KB backup RAM cartridge in the cartridge slot for Mega CD discs.
+        values: Values::Toggle,
+        default: 0,
+        at_reset: true,
+        on_controls: false,
+        excludes: "",
+    },
 ];
 
 /// What forge-app runs.
@@ -81,6 +92,7 @@ pub static EMULATOR: Emulator = Emulator {
     files: &["md", "gen", "smd", "bin", "32x"],
     buttons: &BUTTONS,
     settings: &SETTINGS,
+    own_screen: false,
     help: "\
 Keys: arrows or W A S D, C (A), Z (B), X (C), 1 (X), V (Y), 2 (Z), Enter (start),
       Backspace (mode)
@@ -117,6 +129,7 @@ fn console_settings(settings: &[i32]) -> Settings {
             _ => None,
         },
         disc_32x: settings[DISC_32X] == 1,
+        ram_cartridge: settings[RAM_CARTRIDGE] == 1,
         controllers: controllers(settings[CONTROLLERS]),
         ..Settings::default()
     }
@@ -127,20 +140,22 @@ struct Game {
     /// What its id is made from: a cartridge's data, without what a copier added, or what
     /// [`disc_data`] gives.
     data: Vec<u8>,
+    /// Whether a Mega CD disc is loaded (and not a cartridge).
+    is_disc: bool,
 }
 
 impl Game {
     fn load(game: &[u8], settings: &[i32]) -> Result<Self, String> {
         let console = MegaDrive::load(game, None, &console_settings(settings));
         let console = console.map_err(|e| e.to_string())?;
-        Ok(Self { console, data: mdemu_core::cartridge_data(game) })
+        Ok(Self { console, data: mdemu_core::cartridge_data(game), is_disc: false })
     }
 
     fn load_disc(disc: forge_disc::Disc, settings: &[i32]) -> Result<Self, String> {
         let mut disc = Box::new(Disc(disc));
         let data = disc_data(&mut *disc);
         let console = MegaDrive::load_disc(disc, None, &console_settings(settings));
-        Ok(Self { console: console.map_err(|e| e.to_string())?, data })
+        Ok(Self { console: console.map_err(|e| e.to_string())?, data, is_disc: true })
     }
 }
 
@@ -193,6 +208,13 @@ impl Console for Game {
     fn set(&mut self, setting: usize, value: i32) {
         if setting == CONTROLLERS {
             self.console.set_controllers(controllers(value));
+        }
+    }
+
+    fn shows_setting(&self, setting: usize) -> bool {
+        match setting {
+            DISC_32X | RAM_CARTRIDGE => self.is_disc,
+            _ => true,
         }
     }
 
@@ -261,12 +283,23 @@ mod tests {
     fn each_setting_is_where_it_is_used() {
         let names = SETTINGS.each_ref().map(|setting| setting.name);
         assert_eq!(
-            [names[REGION], names[CONTROLLERS], names[DISC_32X]],
-            ["region", "controllers", "disc-32x"]
+            [names[REGION], names[CONTROLLERS], names[DISC_32X], names[RAM_CARTRIDGE]],
+            ["region", "controllers", "disc-32x", "ram-cartridge"]
         );
         assert!(SETTINGS.iter().all(|setting| setting.default == 0));
-        assert!(!console_settings(&[0, 0, 0]).disc_32x && console_settings(&[0, 0, 1]).disc_32x);
-        assert_eq!(console_settings(&[2, 0, 1]).region, Some(Region::Japan));
+        assert!(
+            !console_settings(&[0, 0, 0, 0]).disc_32x && console_settings(&[0, 0, 1, 0]).disc_32x
+        );
+        assert!(
+            !console_settings(&[0, 0, 0, 0]).ram_cartridge
+                && console_settings(&[0, 0, 0, 1]).ram_cartridge
+        );
+        assert_eq!(console_settings(&[2, 0, 1, 0]).region, Some(Region::Japan));
+        let mut rom = vec![0; 0x400];
+        rom[0x100..0x110].copy_from_slice(b"SEGA MEGA DRIVE ");
+        let cart = Game::load(&rom, &[0, 0, 0, 0]).unwrap();
+        assert!(cart.shows_setting(REGION) && cart.shows_setting(CONTROLLERS));
+        assert!(!cart.shows_setting(DISC_32X) && !cart.shows_setting(RAM_CARTRIDGE));
     }
 
     #[test]

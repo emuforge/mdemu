@@ -45,6 +45,9 @@ pub struct Settings {
     /// A disc gets a 32X also when its header does not say that it is for one, as some that need
     /// one do not. Cartridges are not changed by this.
     pub disc_32x: bool,
+    /// A disc gets a 128 KB backup RAM cartridge in the console's cartridge slot. Cartridges are
+    /// not changed by this.
+    pub ram_cartridge: bool,
     /// What is in the first two ports.
     pub controllers: [ControllerKind; 2],
     /// What every byte of the console's memory holds when it is turned on.
@@ -133,7 +136,8 @@ impl MegaDrive {
         }
         let region = settings.region.or_else(|| security_region(&sector));
         let region = region.unwrap_or_else(|| Cartridge::header_region(&sector[16..]));
-        let mut mega_cd = MegaCd::new(Some(Inserted::new(disc)?), region.timing());
+        let mut mega_cd =
+            MegaCd::new(Some(Inserted::new(disc)?), region.timing(), settings.ram_cartridge);
         if let Some(save) = save {
             mega_cd.load_saves(save);
         }

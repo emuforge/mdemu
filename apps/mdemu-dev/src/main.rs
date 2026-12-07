@@ -40,6 +40,7 @@ usage: mdemu-dev COMMAND GAME [options]
   --skip N        `run` does not time the first N frames
   --region KIND   americas, japan or europe (default: what the game says)
   --32x           a disc gets a 32X, also when it does not say that it is for one
+  --ram-cartridge a disc gets a 128 KB backup RAM cartridge in the cartridge slot
   --times N       `run` runs this often (default 1)
   --firmware F    with the `firmware` feature only: runs the BIOS from F, a dump of your own
                   console, in place of ours. F can be a folder: the dump for the disc's region is
@@ -274,7 +275,8 @@ fn run(args: &[String]) -> Result<(), String> {
         Some(other) => return Err(format!("--region {other}?")),
     };
     let disc_32x = args.iter().any(|arg| arg == "--32x");
-    let settings = Settings { region, disc_32x, ..Settings::default() };
+    let ram_cartridge = args.iter().any(|arg| arg == "--ram-cartridge");
+    let settings = Settings { region, disc_32x, ram_cartridge, ..Settings::default() };
     let start = match get("--start") {
         None => 0..0,
         Some(text) => {

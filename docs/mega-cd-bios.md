@@ -631,8 +631,8 @@ What was found so:
   the peripheral on port `A6` (writing `$40` to `6(A6)` and checking `D3|D2` and `D1|D0` with TH high and low while
   holding the Z80 bus), returning the 4-bit ID in `D7` (`$0D` for a 3- or 6-button pad, `$0F` for none) and preserving
   `CCR`. All four games diverged on `$29C` before and now match Sega's BIOS.
-- **`$FFFDAE` (backup RAM cartridge)** previously returned carry set and `D1 = 0` ("no cartridge"), even though
-  mdemu's hardware always provides a formatted 128 KB RAM cartridge (`$400001`/`$600001`/`$700001`), which caused 54 of
+- **`$FFFDAE` (backup RAM cartridge)** previously returned carry set and `D1 = 0` ("no cartridge") unconditionally,
+  even when a 128 KB RAM cartridge (`$400001`/`$600001`/`$700001`) was attached, which caused 54 of
   78 calling games to diverge against Sega's BIOS. Watching Sega's BIOS across Aoki Ookami, Dynamic Country Club,
   Lunar: The Silver Star, Shin Megami Tensei, Shining Force CD, Urusei Yatsura and Wing Commander showed the exact
   `D0 = 0..8` interface (`D0 = 0` copies `"SEGA_CD_ROM\0"` to `A1` and returns `D0 = $04`, `D1 = $0C`; `D0 = 1`
@@ -640,6 +640,9 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+  The 128 KB backup RAM cartridge is now an optional Mega CD setting (`ram-cartridge`, off by default — as on real
+  hardware, where an empty formatted cartridge triggers a 64 KB PRG RAM overflow bug in Third World War (USA)'s own
+  `$00E5B0` loop under both Sega's US BIOS and ours).
 - **`$2EC` / `$2F0` (Nemesis tile unpack)** replaced `mulu #$1111` in the run loop with a 16-entry nibble lookup
   table and switched the bit-loop counter to `dbra`, removing the `$2F0` timing divergence in Dark Wizard (Japan)
   without increasing stack usage (keeping the stack tree small for games with `SP` near `$FFFC96`).

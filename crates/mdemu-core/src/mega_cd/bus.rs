@@ -47,6 +47,8 @@ pub struct Bus {
     /// What keeps saves: the console's memory, and then the cartridge's.
     saves: Box<[u8; backup::LEN]>,
     saves_written: bool,
+    /// Whether a 128 KB backup RAM cartridge is plugged into the console's cartridge slot.
+    ram_cartridge: bool,
     ram_cartridge_writes_enabled: bool,
     pub registers: SegaCdRegisters,
     font: FontRegisters,
@@ -98,11 +100,11 @@ forge_state::state_struct!(Bus {
     control_writes,
     sound,
 } skip {
-    time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact, firmware, firmware_reads
+    ram_cartridge, time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact, firmware, firmware_reads
 });
 
 impl Bus {
-    pub fn new(disc: Option<Inserted>, timing: TimingMode) -> Self {
+    pub fn new(disc: Option<Inserted>, timing: TimingMode, ram_cartridge: bool) -> Self {
         Self {
             graphics: GraphicsCoprocessor::new(),
             pcm: Rf5c164::new(),
@@ -113,6 +115,7 @@ impl Bus {
             word_ram: WordRam::new(),
             saves: backup::formatted(),
             saves_written: false,
+            ram_cartridge,
             ram_cartridge_writes_enabled: true,
             registers: SegaCdRegisters::new(),
             font: FontRegisters::new(),
@@ -363,6 +366,9 @@ impl Bus {
 
     // $400000-$7FFFFF: the cartridge for saves, at odd addresses only
     pub fn read_ram_cartridge<const WORD: bool>(&self, address: u32) -> u16 {
+        if !self.ram_cartridge {
+            return if WORD { 0xFFFF } else { 0xFF };
+        }
         let address = if WORD { address | 1 } else { address };
         if !address.bit(0) {
             return 0x00;
@@ -377,6 +383,9 @@ impl Bus {
     }
 
     pub fn write_ram_cartridge<const WORD: bool>(&mut self, address: u32, value: u16) {
+        if !self.ram_cartridge {
+            return;
+        }
         let address = if WORD { address | 1 } else { address };
         match (address >> 20) & 3 {
             2 if address.bit(0) && self.ram_cartridge_writes_enabled => {

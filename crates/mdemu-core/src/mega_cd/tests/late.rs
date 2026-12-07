@@ -235,7 +235,7 @@ fn what_is_late_is_as_if_it_was_done_in_each_step() {
         let words = program(&mut random);
         let timing = random.of(&[TimingMode::Ntsc, TimingMode::Pal]);
         let made = || {
-            let mut cd = MegaCd::new(Some(inserted()), timing);
+            let mut cd = MegaCd::new(Some(inserted()), timing, false);
             cd.write_register::<true>(0xA12000, 0x0002);
             for (i, &word) in words.iter().enumerate() {
                 cd.write::<true>(0x020000 + 2 * i as u32, word);

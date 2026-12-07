@@ -31,12 +31,20 @@ impl Console {
     const LEN: u32 = 0x1_1000;
 
     fn new() -> Self {
+        Self::with(&Settings::default())
+    }
+
+    fn with_ram_cartridge() -> Self {
+        Self::with(&Settings { ram_cartridge: true, ..Settings::default() })
+    }
+
+    fn with(settings: &Settings) -> Self {
         let mut program = MORE.to_vec();
         // BRA.W over the word that this changes
         assert_eq!(program[..6], [0x60, 0, 0, 4, 0, 0]);
         program[5] = 1;
         let disc = Box::new(Programs(program.leak(), 3));
-        let mut console = MegaDrive::load_disc(disc, None, &Settings::default()).unwrap();
+        let mut console = MegaDrive::load_disc(disc, None, settings).unwrap();
         for _ in 0..300 {
             console.run_frame([Pad::default(); 2]);
         }
@@ -1040,8 +1048,38 @@ fn pad_calls_read_buttons_and_identify_peripherals() {
 }
 
 #[test]
-fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
+fn cartridge_saves_report_no_cartridge_when_unattached() {
     let mut console = Console::new();
+    let buf_addr = Console::FROM + 0xC100;
+    {
+        let mem = &mut console.0.bus_for_tests().memory;
+        for (i, word) in
+            [0x4EB8_u16, 0xFDAE, 0x40F9, 0x00FF, 0xF810, 0x4E75].into_iter().enumerate()
+        {
+            mem.write_main::<true>(0xF800 + (i as u32) * 2, word);
+        }
+    }
+    console.call_with(
+        0xF800,
+        &[],
+        |r| {
+            r[0] = 0;
+            r[1] = 0x1234_5678;
+            r[8 + 1] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0x1234_0000;
+            r[8 + 6] = 0xFFFF_F800;
+        },
+    );
+    let sr = console.0.ram()[0xF810 / 2];
+    assert_eq!(sr & 1, 1, "carry set when no RAM cartridge is attached: sr={sr:04X}");
+}
+
+#[test]
+fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
+    let mut console = Console::with_ram_cartridge();
     let header_addr = Console::FROM + 0xC000;
     let buf_addr = Console::FROM + 0xC100;
     let read_addr = Console::FROM + 0xC200;

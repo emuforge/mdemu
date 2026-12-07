@@ -61,7 +61,7 @@ fn a_disc_has_its_tracks_in_order_and_ends_where_one_can() {
 fn the_sub_cpu_reads_the_same_words_together_as_one_after_another() {
     use md_m68000::BusInterface as _;
 
-    let bus = &mut MegaCd::new(Some(inserted()), TimingMode::Ntsc).bus;
+    let bus = &mut MegaCd::new(Some(inserted()), TimingMode::Ntsc, false).bus;
     for address in (0..0x80000).step_by(2) {
         bus.write_word(address, (address.wrapping_mul(0x9E37) >> 8) as u16);
     }
@@ -128,7 +128,7 @@ fn no_command_stops_the_emulator() {
         random as u8
     };
     for disc in [true, false] {
-        let mut cd = MegaCd::new(disc.then(inserted), TimingMode::Ntsc);
+        let mut cd = MegaCd::new(disc.then(inserted), TimingMode::Ntsc, false);
         for n in 0..3000 {
             let mut command = [0; 10].map(|_| next());
             command[0] %= 16;
@@ -149,7 +149,7 @@ fn no_command_stops_the_emulator() {
 
 #[test]
 fn a_short_seek_is_never_before_the_disc() {
-    let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc);
+    let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc, false);
     send(&mut cd.bus.drive, &[2]);
     send(&mut cd.bus.drive, &[4, 0, 0, 0, 0, 3, 0, 0]);
     // Two of its seven clocks, and then to another place. That takes seven again, and not the
@@ -166,7 +166,7 @@ fn a_short_seek_is_never_before_the_disc() {
 
 #[test]
 fn the_sub_cpu_runs_when_the_console_lets_it() {
-    let mut cd = MegaCd::new(None, TimingMode::Ntsc);
+    let mut cd = MegaCd::new(None, TimingMode::Ntsc, false);
     // Its stack, where it starts, and: move.w #$1234, $FF8020, and a jump to itself
     let program = [0x0007, 0xFF00, 0x0000, 0x0100];
     let code = [0x33FC, 0x1234, 0x00FF, 0x8020, 0x60FE];
@@ -189,7 +189,7 @@ fn the_sub_cpu_runs_when_the_console_lets_it() {
 
 #[test]
 fn the_console_and_the_sub_cpu_each_have_word_ram_in_turn() {
-    let mut cd = MegaCd::new(None, TimingMode::Ntsc);
+    let mut cd = MegaCd::new(None, TimingMode::Ntsc, false);
     cd.write::<true>(0x200000, 0xBEEF);
     assert_eq!(cd.read::<true>(0x200000), 0xBEEF);
     let mut open_bus = 0x1111;
@@ -255,6 +255,23 @@ impl Disc for MadeFor32X {
         }
         read
     }
+}
+
+#[test]
+fn a_setting_gives_a_disc_a_backup_ram_cartridge() {
+    let mut without = MegaDrive::load_disc(made(), None, &Settings::default()).unwrap();
+    let with_settings = Settings { ram_cartridge: true, ..Settings::default() };
+    let mut with = MegaDrive::load_disc(made(), None, &with_settings).unwrap();
+    let cd_without = without.bus_for_tests().mega_cd.as_mut().unwrap();
+    assert_eq!(cd_without.read::<false>(0x400001), 0xFF);
+    assert_eq!(cd_without.read::<true>(0x400000), 0xFFFF);
+    cd_without.write::<false>(0x600001, 0xAB);
+    assert!(!cd_without.take_saves_written());
+    let cd_with = with.bus_for_tests().mega_cd.as_mut().unwrap();
+    assert_eq!(cd_with.read::<false>(0x400001), 0x04);
+    cd_with.write::<false>(0x600001, 0xAB);
+    assert!(cd_with.take_saves_written());
+    assert_eq!(cd_with.read::<false>(0x600001), 0xAB);
 }
 
 #[test]
@@ -766,7 +783,8 @@ fn our_code_does_more_of_what_games_call() {
     for (region, letter) in
         [(Region::Japan, b'J'), (Region::Americas, b'U'), (Region::Europe, b'E')]
     {
-        let settings = Settings { region: Some(region), ..Settings::default() };
+        let settings =
+            Settings { region: Some(region), ram_cartridge: true, ..Settings::default() };
         let mut console =
             MegaDrive::load_disc(Box::new(Programs(MORE, 12)), None, &settings).unwrap();
         for _ in 0..1500 {
@@ -973,7 +991,7 @@ fn a_state_with_other_boot_code_is_refused_and_changes_nothing() {
 #[test]
 fn values_that_it_cannot_have_are_found() {
     let valid = |damage: fn(&mut MegaCd)| {
-        let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc);
+        let mut cd = MegaCd::new(Some(inserted()), TimingMode::Ntsc, false);
         damage(&mut cd);
         cd.is_sane()
     };
@@ -1002,7 +1020,7 @@ fn values_that_it_cannot_have_are_found() {
 #[test]
 fn the_layout_of_a_state_is_the_one_of_its_version() {
     let mut io = StateIo::probe();
-    MegaCd::new(None, TimingMode::Ntsc).state(&mut io);
+    MegaCd::new(None, TimingMode::Ntsc, false).state(&mut io);
     assert_eq!(io.shape_hash(), 5647547217278582682);
 }
 

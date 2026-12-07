@@ -18,7 +18,7 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 | Standard button mapping, with every control able to be mapped again | started: every button in the menu, with one mapping for all |
 | The console's own saves | done |
 | Ten savestate slots for each game, with pictures, and starting from a state | done |
-| Settings kept between runs, and changed while a game runs | done. The region and "32X with discs" wait for a reset, as they are which console it is |
+| Settings kept between runs, and changed while a game runs | done. Region, "32X with discs" and "RAM cartridge" wait for a reset, as they are which console it is; the two disc settings are shown only when a Mega CD disc is loaded |
 | Rewind and fast forward, from forge | started: fast forward, in the app |
 | What the base has for some consoles (3D picture options, widescreen, rumble, disc speed, CPU choice, host performance) | to be surveyed |
 
@@ -45,7 +45,7 @@ that every emuforge core has, and emulates the Mega Drive / Genesis's hardware. 
 |---|---|
 | Its 68000, graphics, PCM sound, CD controller and drive, and CD audio | started: the hardware is there, and games play music from discs |
 | CUE/BIN and CHD images, with a part from forge, and games on several discs | started: the app opens them, also in a `.zip`, and it cannot change discs |
-| Backup memory, and the cartridge with more of it | started: both are there, and formatted. Games save in the console's memory, and not through our BIOS in the cartridge |
+| Backup memory, and the cartridge with more of it | done: the console's 8 KB backup RAM is always there and formatted, and the 128 KB backup RAM cartridge can be turned on in the menu for Mega CD discs (off by default, as on real hardware; saves work through `$FFFDAE` in our BIOS too) |
 | Our own replacement for its BIOS | started: many games get into their intros, menus or the game with it, and others stop before (`docs/status.md`) |
 | A cartridge and a disc together | planned |
 | The 32X with the Mega CD | started: a disc that says that it needs one has it |

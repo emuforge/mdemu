@@ -134,10 +134,10 @@ impl Waits {
 ///   change what it uses. So both only see each other as they would in each step. When it starts
 ///   something that makes the devices due sooner, it only runs up to the step before that.
 impl MegaCd {
-    pub fn new(disc: Option<Inserted>, timing: TimingMode) -> Self {
+    pub fn new(disc: Option<Inserted>, timing: TimingMode, ram_cartridge: bool) -> Self {
         Self {
             sub_cpu: M68000::new(true),
-            bus: Bus::new(disc, timing),
+            bus: Bus::new(disc, timing, ram_cartridge),
             sub_cpu_wait: 0,
             sub_cycles: 0,
             waits: Waits::default(),
