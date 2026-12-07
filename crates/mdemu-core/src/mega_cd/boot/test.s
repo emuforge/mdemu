@@ -790,10 +790,13 @@ near:   lea     first(%pc), %a0
         move.b  %d2, 0x1401C
         move.b  1(%a0), 0x1F002         | It is looked for, and for as long as that takes
         st      0x1F004
-1:      bsr     state
+1:      move.w  #0x81, %d0              | Both bytes in one read: an interrupt can change them between two
+        jsr     0x5F22
+        move.w  (%a0), %d0
+        move.w  %d0, %d2
+        lsr.w   #8, %d2
         cmp.b   #8, %d2
         bne     2f
-        move.b  1(%a0), %d0
         and.b   %d0, 0x1F004
         bra     1b
 2:      bsr     wait

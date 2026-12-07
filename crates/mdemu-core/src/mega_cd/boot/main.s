@@ -1032,9 +1032,13 @@ unpack_tiles_vdp:
         addq.l  #4, %a2
         bra.s   17b
 
-| The sub CPU gets level 2
+| The sub CPU gets level 2. Bit 0 is set on what is read there, and the rest is written back as it
+| is: Sega's BIOS writes $81 here, in $344, $360 and its picture interrupt, where bit 7 reads as 1
+| as the sub CPU has level 2 on (watched where it meets the game, docs/development.md, "Watching
+| the original"). That it is set on what is read, and not $81 always, is a guess: no game was seen
+| to call these while the sub CPU has level 2 off
 tell_sub:
-        move.b  #1, INTERRUPT_SUB
+        bset    #0, INTERRUPT_SUB
         rts
 
 | A1 is where the picture interrupt goes
@@ -1066,7 +1070,7 @@ licence:
 | The picture interrupt, which the sub CPU gets too
 picture:
         movem.l %d0-%d7/%a0-%a6, -(%sp)
-        move.b  #1, INTERRUPT_SUB
+        bset    #0, INTERRUPT_SUB       | As in tell_sub
         clr.b   WAITS
         jsr     JUMPS + 0xA8
         movem.l (%sp)+, %d0-%d7/%a0-%a6
