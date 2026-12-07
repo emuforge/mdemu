@@ -538,3 +538,30 @@ fn cd_command_writes_slot_0_and_leaves_d0_and_d3() {
         assert_eq!(talk(&console.0), cmd << 16 | d1_low, "{code:X}");
     }
 }
+
+#[test]
+fn line_interrupt_calls_set_and_clear_the_handler_and_vdp_enable() {
+    let mut console = Console::new();
+    let jump_target = |c: &MegaDrive| {
+        let ram = c.ram();
+        u32::from(ram[0xFD0E / 2]) << 16 | u32::from(ram[0xFD10 / 2])
+    };
+    let line_vector =
+        |c: &mut MegaDrive| c.bus_for_tests().mega_cd.as_mut().unwrap().bus.main_read_register::<true>(0xA12006);
+
+    // $294 sets the jump at $FFFD0C to A1, points $A12006 to $FD0C, and sets bit 4 of VDP reg 0
+    console.call(0x294, 0, &[], |_| {});
+    assert_eq!(jump_target(&console.0), Console::FROM);
+    assert_eq!(line_vector(&mut console.0), 0xFD0C);
+    assert_eq!(console.0.ram()[0xFDB4 / 2] & 0x0010, 0x0010);
+
+    // $318 clears bit 4 of VDP reg 0 in the copy and the VDP
+    console.call(0x318, 0, &[], |_| {});
+    assert_eq!(console.0.ram()[0xFDB4 / 2] & 0x0010, 0);
+
+    // $314 writes A1's low word directly to $A12006 as well as to $FFFD0E, and turns bit 4 on
+    console.call(0x314, 0, &[], |_| {});
+    assert_eq!(jump_target(&console.0), Console::FROM);
+    assert_eq!(line_vector(&mut console.0), Console::FROM as u16);
+    assert_eq!(console.0.ram()[0xFDB4 / 2] & 0x0010, 0x0010);
+}

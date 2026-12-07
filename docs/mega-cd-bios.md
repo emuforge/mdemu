@@ -579,6 +579,12 @@ What was found so:
   or `(cmd << 16) | D1.w`) and sets D0.w to `$00FF` for track commands (`$16`/`$18`/`$50`) and `$0000` for the others
   (keeping D0's upper word). Without it, 7 of 18 discs went on otherwise within 60 frames; with it, all 8 seen
   commands match Sega's byte for byte.
+- **`$294`, `$314` and `$318`** were ones that did nothing. `$294` sets the line interrupt (level 4) handler to A1
+  through the jump at `$FFFD0C` (`$A12006 = $FD0C`, `$FFFD0E = A1`) and enables it in VDP register 0 and its copy
+  (`$FFFDB5` bit 4), seen in Alshark (Japan), Mighty Mighty Missile (USA) and My Paint (USA). `$314` does the same
+  but writes A1's low word directly to `$A12006` (for handlers in main RAM), seen in all 7 discs that call it
+  (Dune, MegaRace, The Space Adventure - Cobra). `$318` clears bit 4 of VDP register 0 and its copy, seen in all 7
+  discs that call it (Alshark, F1 Circus CD, Formula One, Heavenly Symphony, Mary Shelley's Frankenstein).
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -605,7 +611,7 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$294`, `$2A4`, `$2AC`, `$2F4`, `$318`, `$30C` and `$394` are called by games
+- **Calls of the console that do nothing yet:** `$2A4`, `$2AC`, `$2F4`, `$30C` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.

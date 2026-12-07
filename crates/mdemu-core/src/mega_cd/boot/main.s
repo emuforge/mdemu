@@ -122,6 +122,12 @@
         bra.w   clear_vsram
         .elseif n == 0x378
         bra.w   cd_command
+        .elseif n == 0x294
+        bra.w   set_hint
+        .elseif n == 0x314
+        bra.w   set_hint_direct
+        .elseif n == 0x318
+        bra.w   clear_hint
         .else
         bra.w   nothing
         .endif
@@ -1143,6 +1149,36 @@ tell_sub:
 | A1 is where the picture interrupt goes
 set_picture:
         move.l  %a1, JUMPS + 0x06 + 2
+        rts
+
+| $294: sets the line (level 4) interrupt handler to A1 through the jump at $FFFD0C, and turns it
+| on in VDP register 0 and its copy. Seen in Sega's BIOS, watched where it meets the game
+| (docs/development.md, "Watching the original"), in Alshark (Japan), Mighty Mighty Missile (USA)
+| and My Paint (USA): writes $FD0C to $A12006, sets $FFFD0E to A1, sets bit 4 of $FFFDB5 and writes
+| $FFFDB4 to $C00004, keeping all registers
+set_hint:
+        move.l  %a1, JUMPS + 0x0C + 2
+        move.w  #0xFD0C, LINE_VECTOR
+        bra.s   hint_on
+
+| $314: sets the line interrupt handler to A1 directly in $A12006 (its low word, in main RAM), also
+| writes A1 to the jump at $FFFD0C, and turns it on in VDP register 0 and its copy. Seen in Sega's
+| BIOS, watched where it meets the game, in all 7 discs that call it (Dune, MegaRace, The Space
+| Adventure - Cobra)
+set_hint_direct:
+        move.l  %a1, JUMPS + 0x0C + 2
+        move.w  %a1, LINE_VECTOR
+hint_on:
+        bset    #4, VDP_COPY + 1
+        move.w  VDP_COPY, VDP_CONTROL
+        rts
+
+| $318: turns the line interrupt off in VDP register 0 and its copy, keeping all registers. Seen in
+| Sega's BIOS, watched where it meets the game, in all 7 discs that call it (Alshark, F1 Circus CD,
+| Formula One, Heavenly Symphony, Mary Shelley's Frankenstein)
+clear_hint:
+        bclr    #4, VDP_COPY + 1
+        move.w  VDP_COPY, VDP_CONTROL
         rts
 
 | On a Japanese console this takes more than 180 pictures. Three games' sub CPUs wait for as many
