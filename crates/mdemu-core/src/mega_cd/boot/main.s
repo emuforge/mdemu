@@ -621,42 +621,51 @@ clear_talk:
         moveq   #0, %d0
         rts
 
-| The game's 16 bytes go to the sub CPU and are cleared here, and its 16 bytes and its flag come
-| back. The two take turns: bit 0 of the copy of the game's flag changes each time, and bit 1 of the
-| sub CPU's when it has seen that. Without its answer to the last one, this waits for it. Then the
-| sub CPU gets level 2, also when there was no exchange. How long this waits at most is our own
+| $344: exchanges the two CPUs' 16 bytes, and sends level 2 to the sub CPU. Clears bit 1 and sets
+| bit 0 ("main ready") on MAIN_FLAG ($A1200E) and clears bit 1 of its copy ($FFFDDE). When the sub
+| CPU runs and bit 0 of SUB_FLAG ($A1200F) is set, toggles bit 0 of $FFFDDE, waits for bit 1 of
+| SUB_FLAG to match, copies 16 bytes each way ($FFFDE0 -> $A12010 and $A12020 -> $FFFDF0) and
+| leaves A4 = $00A12030, A5 = $00A12001, A6 = $FFFFFE00; otherwise leaves A4 = $00A1200F, A5 =
+| $00A12001, A6 = $FFFFFDDE. Seen in Sega's BIOS, watched where it meets the game
+| (docs/development.md, "Watching the original"), in Lords of Thunder (USA) (which diverged when
+| bit 0 of $A1200E was left 0 after $340), F1 Circus CD (Japan) and Final Fight CD
 exchange:
-        movem.l %d0/%a0-%a1, -(%sp)
-        bclr    #1, MAIN_FLAG
-        bclr    #1, TALK - 2
-        move.b  CONTROL_SUB, %d0        | The sub CPU has to run, and to have its program
-        and.b   #3, %d0
-        subq.b  #1, %d0
-        bne     5f
-        btst    #0, SUB_FLAG
-        beq     5f
-        bset    #1, TALK - 2
+        lea     SUB_FLAG, %a4           | $00A1200F
+        lea     CONTROL_SUB, %a5        | $00A12001
+        movea.w #(TALK - 2) & 0xFFFF, %a6 | $FFFFFDDE
+        move.w  %d0, -(%sp)
+        move.b  -1(%a4), %d0            | MAIN_FLAG ($A1200E)
+        bset    #0, %d0                 | Main CPU ready
+        bclr    #1, %d0                 | Exchanging
+        move.b  %d0, -1(%a4)
+        move.w  (%sp)+, %d0
+        bclr    #1, (%a6)
+        btst    #0, (%a5)               | The sub CPU has to run (bit 0 = 1, bit 1 = 0)
+        beq.s   5f
+        btst    #1, (%a5)
+        bne.s   5f
+        btst    #0, (%a4)
+        beq.s   5f
+        bset    #1, (%a6)
         move.w  #0x7FFF, %d0            | How often to look for its answer to the last one
-        bchg    #0, TALK - 2
-        beq     2f
-1:      btst    #1, SUB_FLAG
+        bchg    #0, (%a6)
+        beq.s   2f
+1:      btst    #1, (%a4)
         dbeq    %d0, 1b
-        bra     3f
-2:      btst    #1, SUB_FLAG
+        bra.s   3f
+2:      btst    #1, (%a4)
         dbne    %d0, 2b
-3:      move.b  SUB_FLAG, TALK - 1
-        lea     TALK, %a0
-        lea     0xA12010, %a1
+3:      move.b  (%a4)+, 1(%a6)          | SUB_FLAG -> $FFFDDF; A4 now $A12010
+        addq.l  #2, %a6                 | A6 now $FFFDE0
         moveq   #4 - 1, %d0
-4:      move.l  (%a0), (%a1)+
-        clr.l   (%a0)+
+4:      move.l  (%a6), (%a4)+
+        clr.l   (%a6)+
         dbra    %d0, 4b
-        moveq   #4 - 1, %d0             | Both go on: to $FFFDF0, from $A12020
-4:      move.l  (%a1)+, (%a0)+
+        moveq   #4 - 1, %d0             | Both go on: to $FFFDF0..$FFFFFE00, from $A12020..$A12030
+4:      move.l  (%a4)+, (%a6)+
         dbra    %d0, 4b
-5:      bsr     tell_sub
+5:      bset    #0, -1(%a5)             | INTERRUPT_SUB ($A12000)
         bset    #1, MAIN_FLAG           | The game clears this at the end of its handler
-        movem.l (%sp)+, %d0/%a0-%a1
         rts
 
 | $31C: writes a string of ASCII tile bytes from A1 to the tilemap starting at VDP command D0.

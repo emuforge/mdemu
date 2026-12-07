@@ -640,6 +640,12 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+- **`$344` (CPU comms exchange)** previously only cleared bit 1 of `$A1200E` (`MAIN_FLAG`) and preserved `A4`–`A6`
+  and `D0`. When Lords of Thunder (USA) called `$340` (clearing `$A1200E` to `$00`) and then `$344`, Sega's BIOS wrote
+  `$01` (setting bit 0, "main ready") then `$03`, where ours wrote `$00` then `$02` and diverged within 60 frames.
+  Setting bit 0 while clearing bit 1 on `$A1200E`, and leaving `A4` (`$00A1200F`/`$00A12030`), `A5` (`$00A12001`),
+  `A6` (`$FFFFFDDE`/`$FFFFFE00`) and `D0` (`$0000FFFF` after an exchange) as in Sega's BIOS, brings Lords of Thunder
+  from 0% to 99.2% identical calls (1,673/1,686) with 0 divergences.
 - **`$310` (copy and jump)** previously copied words and masked `D0` to 16 bits, which was 3x slower than Sega's
   BIOS and copied two extra bytes when WonderMega Collection passed `D0 = $42`. Watching Sega's BIOS across F1 Circus
   CD (`$5000`), Sega Classics (`$40`) and WonderMega Collection (`$42`) showed it copies 4-byte longwords (`D0 >> 2`),

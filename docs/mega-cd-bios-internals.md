@@ -124,7 +124,7 @@ emulator and not the BIOS (see [how it was made](mega-cd-bios.md#a-change-to-the
 Games can use the flags and the 32 bytes of shared registers themselves. They can also call `$344`, the BIOS's
 exchange, at each picture:
 
-1. It clears bit 1 of the console's flag. When the sub CPU does not run, or bit 0 of its flag is 0, it goes to step 5.
+1. It sets bit 0 ("main ready") and clears bit 1 of the console's flag (`$A1200E`), and clears bit 1 of its copy (`$FFFDDE`). When the sub CPU does not run, or bit 0 of its flag is 0, it goes to step 5.
 2. It changes bit 0 of its copy of the console's flag. It then waits until bit 1 of the sub CPU's flag
    shows that the last exchange was seen. It looks at most 32,768 times, which is our own choice.
 3. The 16 bytes at `$FFFDE0` go to `$A12010`, and are cleared.

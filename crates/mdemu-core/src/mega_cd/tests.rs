@@ -445,10 +445,10 @@ fn console_calls_were_right(console: &mut MegaDrive) {
     assert_eq!(part(console, 5)[..4], [0x1004, 0x1005, 0x1006, 0]);
     // The game's program starts at $FFFF0000
     assert_eq!([ram(console, 0xFF87A0), ram(console, 0xFF87A2)], [0xFFFF, 0]);
-    // $344 does not exchange anything while the sub CPU is not ready, or is stopped. It sets bit 1
-    // of the console's flag, and not that of its copy
+    // $344 does not exchange anything while the sub CPU is not ready, or is stopped. It sets bits 0
+    // and 1 of the console's flag, and clears bit 1 of its copy
     let none = [0xFF8690, 0xFF8692, 0xFF8694, 0xFF8696].map(|at| ram(console, at));
-    assert_eq!(none, [0xBEEF, 0x2001, 0x8210, 0xBEEF]);
+    assert_eq!(none, [0xBEEF, 0x2001, 0x8310, 0xBEEF]);
     // Then it does: 8 words each way, and the sub CPU's flag. Bit 1 of both of the console's is
     // set, and bit 0 of the copy is the other one
     let words =
@@ -678,8 +678,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert_eq!([second[0], second[1], second[2]], [0x0100, 0x0800, 0x0805]);
     // It is also 5 when the drive is paused after $18
     assert_eq!(prg[0x1F008 / 2] >> 8, 5);
-    // Bit 1 of the console's flag is 0 while $344 waits
-    assert_eq!(prg[0x1F006 / 2], 0x40FF);
+    // Bit 1 of the console's flag is 0 and bit 0 is 1 while $344 waits
+    assert_eq!(prg[0x1F006 / 2], 0x41FF);
     assert_eq!(prg[0x1401E / 2] >> 8, 0);
     let places = [0x140C0, 0x140C4].map(|at| [prg[at / 2], prg[at / 2 + 1] >> 8]);
     assert_eq!(places, [[0x0044, 0x00], [0x0002, 0x20]]);
