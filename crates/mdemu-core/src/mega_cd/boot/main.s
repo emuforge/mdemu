@@ -118,6 +118,8 @@
         bra.w   unpack_map
         .elseif n == 0x340
         bra.w   clear_talk
+        .elseif n == 0x2A8
+        bra.w   clear_vsram
         .else
         bra.w   nothing
         .endif
@@ -514,6 +516,21 @@ set_registers:
         movem.l (%sp)+, %d2
         tst.w   %d0                     | Z and N of that word, and X set
         ori.b   #0x10, %ccr
+        rts
+
+| $2A8: clears VSRAM, all 40 of its words, from the first. D0 is the command for that after it, with
+| only Z set, and the others are kept. Seen in Sega's BIOS, watched where it meets the game
+| (docs/development.md, "Watching the original"): in Shin Megami Tensei (Japan) it writes $4000 and
+| $0010 to the VDP's control port and 40 words of 0 to its data port, and nothing else. They are
+| written one after another, and not in a loop: with a loop, ours took longer than Sega's, and the
+| game's own interrupt came during it in Heavenly Symphony
+clear_vsram:
+        move.l  #0x40000010, %d0
+        move.l  %d0, VDP_CONTROL
+        .rept   40
+        move.w  #0, VDP_DATA
+        .endr
+        move.w  #4, %ccr                | Only Z set, as in Sega's
         rts
 
 | $340: clears the console's flag and its eight words for the sub CPU, at $A1200E and $A12010 to
