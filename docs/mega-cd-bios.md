@@ -640,6 +640,9 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+- **`$2EC` / `$2F0` (Nemesis tile unpack)** replaced `mulu #$1111` in the run loop with a 16-entry nibble lookup
+  table and switched the bit-loop counter to `dbra`, removing the `$2F0` timing divergence in Dark Wizard (Japan)
+  without increasing stack usage (keeping the stack tree small for games with `SP` near `$FFFC96`).
 - **`$330` (Enigma map unpack)** previously read 1 bit at a time via subroutine calls, taking ~3x longer than Sega's
   BIOS on Dark Wizard's large maps (~1.4M vs ~456k master cycles), which hit extra V-blank interrupts and caused both
   Dark Wizard (USA) and Dark Wizard (Japan) to diverge. Switching to a 32-bit word-refilled bit buffer cuts `$330`

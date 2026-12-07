@@ -1352,8 +1352,7 @@ clear_planes_default:
 | The next bit of A1, in X and C. D7 has the rest of a byte, and D6 how many bits that is. The first
 | one is the byte's highest, which the first page does not say, and both calls have right pictures with it
 next_bit:
-        subq.w  #1, %d6
-        bpl     1f
+        dbra    %d6, 1f
         move.b  (%a1)+, %d7
         moveq   #8 - 1, %d6
 1:      add.b   %d7, %d7
@@ -1610,14 +1609,13 @@ unpack_tiles_vdp:
         bne.s   14f
 11:     moveq   #0, %d0                 | From node 0 on, until it is no node
         moveq   #0, %d1
-12:     subq.w  #1, %d6                 | As next_bit does, which would be slower
-        bpl.s   1f
+12:     dbra    %d6, 1f                 | Inline next_bit
         move.b  (%a1)+, %d7
         moveq   #8 - 1, %d6
 1:      add.b   %d7, %d7
         addx.w  %d1, %d0
         move.b  (%a3, %d0.w), %d0
-        bpl.s   13f             | A short branch is faster when it is not taken
+        bpl.s   13f                     | A short branch is faster when it is not taken
         ext.w   %d0
         add.w   %d0, %d0
         cmp.w   #-2 * 128, %d0
@@ -1627,10 +1625,9 @@ unpack_tiles_vdp:
         move.w  %d1, %d0
 13:     moveq   #0xF, %d1
         and.w   %d0, %d1
-        mulu    #0x1111, %d1
-        move.w  %d1, %d5
-        swap    %d1
-        move.w  %d5, %d1
+        add.w   %d1, %d1
+        add.w   %d1, %d1
+        move.l  nibble_fill(%pc, %d1.w), %d1
         and.w   #0x70, %d0
         lsr.w   #2, %d0
         addq.w  #4, %d0
@@ -1658,6 +1655,12 @@ unpack_tiles_vdp:
 18:     move.l  %d3, 0xC00000           | $2EC
         addq.l  #4, %a2
         bra.s   17b
+
+nibble_fill:
+        .long   0x00000000, 0x11111111, 0x22222222, 0x33333333
+        .long   0x44444444, 0x55555555, 0x66666666, 0x77777777
+        .long   0x88888888, 0x99999999, 0xAAAAAAAA, 0xBBBBBBBB
+        .long   0xCCCCCCCC, 0xDDDDDDDD, 0xEEEEEEEE, 0xFFFFFFFF
 
 | The sub CPU gets level 2. Bit 0 is set on what is read there, and the rest is written back as it
 | is: Sega's BIOS writes $81 here, in $344, $360 and its picture interrupt, where bit 7 reads as 1
