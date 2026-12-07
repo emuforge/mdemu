@@ -40,6 +40,9 @@ the way. It is for people who want to check it, go on with it or use the same wa
   [ATTRIBUTION.md](https://github.com/emuforge/mdemu/blob/main/ATTRIBUTION.md). That calls of the BIOS use these formats comes from a game ([how](#what-was-found-on-2026-12-01)).
 - **One thing from another project:** the README of `bgyss/snatcher-port` names the two addresses
   where a disc's programs go. Space Ace runs from them. Nothing else from that project is in our BIOS.
+- **Sega's BIOS, watched where it meets the game:** dumps of a developer's own console run the game in `mdemu-dev`, and
+  at each of the game's calls the same call runs with ours from the same state ([how](#watching-segas-bios)). Each part
+  that rests on this says so, with the disc.
 
 **Not used:**
 
@@ -540,6 +543,48 @@ Sound, what comes later, and what is between the pictures were not compared.
 
 517 values are all 256 of each byte with 0 in the other one, each bit, and a few patterns. They are not all 65,536.
 
+## Watching Sega's BIOS
+
+`mdemu-dev compare` runs a disc with Sega's BIOS, from a dump of the developer's own console, and at each call
+of the game's into it runs the same call with ours, from the same state ([how](development.md#watching-the-original)).
+What is compared is what crosses where they meet: registers, the return, memory, the video memory and registers,
+the shared words, and the writes to ports in order. Nothing inside Sega's BIOS is logged, values that could be its
+bytes are hidden, and no dump, log or picture from it is published. forge's `tools/firmware.py` runs all discs
+and ranks the calls by how many games ours makes go on otherwise.
+
+What was found so:
+
+- **`$340`** was one that did nothing. Sega's clears the console's flag and its eight words for the sub CPU, in
+  nine writes, and gives back D0 = 0 and A6 = $FFFFFDF0. It was the same in all 14 discs that call it, such as
+  Final Fight CD, and without these registers, Alshark, F1 Circus CD and Aoki Ookami went on otherwise. A6 has all
+  of its upper bits set, as Sega's gives it: with $00FFFDF0, the same place, one byte of their RAM still went on otherwise.
+- **`$2B0`** kept all registers in ours. Sega's leaves A1 at the list's 0, that word in D0, the last word that set a
+  register in D1, and A2 at the copy of the registers. D0's upper half is 0 too (Shin Megami Tensei),
+  and X is set: Daihoushinden, Jangou World Cup and Keio Flying Squadron went on otherwise without it.
+  Its writes to the VDP were the same. Blackhole Assault
+  (USA) went on otherwise without these.
+- **`$2C4` and `$2CC`** kept all registers in ours. Sega's leave D0 at the row after the last, A1 after the tiles
+  (`$2C4`), $FFFF in the low words of the counters, and the VDP's data port in A5. Dynamic Country Club, Egawa
+  Suguru no Super League CD and Pro Yakyuu Super League CD go on drawing from there: with ours, thousands of bytes of
+  VRAM were otherwise within 60 frames.
+- **`$2A8`** did nothing. Sega's clears VSRAM, all 40 words (Shin Megami Tensei).
+- **`$2E4`**: the list's first byte counts **bytes** from the first colour, and not colours. Alshark (Japan) has
+  02 00 0EEE, which Sega's puts at $FFFB82, and ours put one colour later. All games seen before had 0 there. A1 is
+  just after the colours afterwards, and D0 is $0000FFFF.
+- **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
+  $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
+  nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
+  and that showed a fault in our own test program: it read the drive's state in two reads, and an interrupt
+  between them could pair an old byte with a new one.
+
+What looked like differences, and were not:
+
+- **Ours takes longer** in the picture interrupt (it keeps all registers), so the sub CPU can answer level 2 before
+  ours returns, and after Sega's does. Following then takes only what the console's processor wrote in our call.
+- **An interrupt can come at another place** in a call that is slower in ours, as in Ishii Hisaichi no Daiseikai's
+  `$2B0`.
+- **Flags** that no game was seen to use. A flag can matter, though: X after `$2B0` does.
+
 ## What is not known
 
 Of 46 releases that showed 10 pictures or fewer with the old BIOS, **35 show more now, and 11 do not.** More pictures do
@@ -552,13 +597,14 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$294`, `$2A4` to `$2AC`, `$2F4`, `$318`, `$30C`, `$340`, `$378` and `$394` are called by games
+- **Calls of the console that do nothing yet:** `$294`, `$2A4`, `$2AC`, `$2F4`, `$318`, `$30C`, `$378` and `$394` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.
 - **Times:** how long real calls take. Ours are choices that let games work.
-- **The real BIOS:** nothing here was compared with one. A game that works shows that our answer was good enough for what it
-  did, and not that the real one is the same.
+- **The real BIOS:** only the console's calls are compared with Sega's so far ([how](#watching-segas-bios)), and only
+  in the first 3,000 frames of each disc. Elsewhere, a game that works shows that our answer was good enough for what it
+  did, and not that the real one is the same. The sub CPU's calls are not compared yet.
 
 ## How to check this, or go on with it
 

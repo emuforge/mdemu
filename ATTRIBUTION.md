@@ -76,6 +76,16 @@ descriptions, read on 2026-12-01. Nothing else of the pages was used, such as th
 - ["Enigma compression"](https://segaretro.org/Enigma_compression), revision 375031, by the contributors to Sega Retro. Its
   license was not read, and none of its text or its example is here.
 
+Some of its calls are checked against Sega's BIOS, run from dumps of a developer's own console and watched only
+where it meets the game ([how](docs/development.md#watching-the-original); the harness's
+[rules](https://github.com/emuforge/harness/blob/main/guides/firmware.md)). It was never disassembled, none of its
+bytes are in this repository, and each part that rests on watching it says so in `boot.rs` and `boot/main.s`, with
+the disc that showed it. What that cannot rule out: a routine that does the same as Sega's where it meets the game
+can be written in the same way, and an agent that wrote it may have known of Sega's from its training. Only the
+SHA-1s of the dumps that the tool knows are here, as facts, with the names that the list of BIOS files on
+[libretro's page for Genesis Plus GX](https://docs.libretro.com/library/genesis_plus_gx/) gives files with the same
+MD5s.
+
 ## Others
 
 - **forge,** emuforge's shared parts, for the app, its menu and savestates:
