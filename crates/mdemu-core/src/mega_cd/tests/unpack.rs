@@ -932,3 +932,17 @@ fn ascii_font_and_print_calls_expand_glyphs_and_draw_strings() {
     assert_eq!(console.read_vram(0xC200, 2), [0x0048, 0x0049]);
     assert_eq!(console.read_vram(0xC280, 2), [0x0043, 0x0044]);
 }
+
+#[test]
+fn set_fade_stores_fade_state_and_advances_a1_past_header() {
+    let mut console = Console::new();
+    let list = [0x02_u8, 0x0F, 0x0E, 0xEE, 0x00, 0xE0];
+    console.call(0x390, 0, &list, |r| {
+        r[8 + 1] = Console::FROM + 2;
+    });
+    let ram = console.0.ram();
+    assert_eq!(ram[0xFE46 / 2], 0x020F);
+    assert_eq!(ram[0xFE48 / 2], 0x000E);
+    let target = u32::from(ram[0xFE4A / 2]) << 16 | u32::from(ram[0xFE4C / 2]);
+    assert_eq!(target, Console::FROM + 2);
+}

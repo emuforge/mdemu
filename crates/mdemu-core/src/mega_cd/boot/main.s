@@ -408,15 +408,15 @@ fade_out_step:
         movem.l (%sp)+, %d0-%d4/%a0
         rts
 
-| A1 has the first colour, how many there are less one, and the colours that a fade from black ends
-| with. That they are as for load_colours is a guess
+| $390: sets up a fade from black from A1 (first colour byte, count - 1 byte, then colours). Leaves
+| A1 pointing at the colours (A1 + 2), matching Sega's BIOS, watched where it meets the game in
+| Alshark (Japan), F1 Circus CD (Japan) and WonderMega Collection (Japan), where keeping A1 made
+| Alshark and F1 Circus CD diverge within 60 frames
 set_fade:
-        move.l  %a1, -(%sp)
         move.b  (%a1)+, FADE_FIRST
         move.b  (%a1)+, FADE_COUNT
         move.w  #0xE, FADE_DARK
         move.l  %a1, FADE_TO
-        move.l  (%sp)+, %a1
         rts
 
 | A step of that fade: each colour without how dark it is, which gets less by 2

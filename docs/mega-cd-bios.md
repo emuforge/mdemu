@@ -613,6 +613,9 @@ What was found so:
   `$324` expands 96 1bpp 8x8 ASCII glyphs (`$20..$7F`) to 4bpp tiles at `D0` using the 4-byte 2-pixel colour lookup
   table in `D1` (F1 Circus CD), and `$328` loads them to VRAM `$0400` with `D1 = $00011011` (Heavy Nova, The Ninja
   Warriors). The glyph bitmaps are our own original 8x8 drawings, never taken from Sega's BIOS.
+- **`$390`** kept `A1` in ours, where Sega's leaves `A1` pointing at the colours (`A1 + 2`). That difference made
+  Alshark (Japan) and F1 Circus CD (Japan) diverge within 60 frames. Leaving `A1` at `A1 + 2` matches Sega's BIOS
+  across Alshark, F1 Circus CD and WonderMega Collection (Japan).
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
