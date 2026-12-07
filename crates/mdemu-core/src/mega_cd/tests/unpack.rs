@@ -664,3 +664,118 @@ fn tilemap_rectangle_calls_draw_bytes_row_seq_and_col_seq() {
     assert_eq!(console.read_vram(0xC000, 3), [0x0400, 0x0402, 0x0404]);
     assert_eq!(console.read_vram(0xC080, 3), [0x0401, 0x0403, 0x0405]);
 }
+
+#[test]
+fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
+    let mut console = Console::new();
+    // Set VDP reg 1 = $64 (display on, DMA off) and reg 15 = $02 (auto-inc 2)
+    let regs = [0x81_u8, 0x64, 0x8F, 0x02, 0, 0];
+    console.call(0x2B0, 0, &regs, |r| {
+        r[0] = 0;
+        r[1] = r[1] & 0xFFFF_0000 | 0x8F02;
+        r[8 + 1] = Console::FROM + 4;
+        r[8 + 2] = 0xFFFF_FDB4;
+    });
+
+    // $374: VRAM-to-VRAM DMA copy (copy 4 bytes from $2000 to $3000)
+    console.write_vram(0x2000, [0x1234, 0x5678]);
+    console.write_vram(0x3000, [UNUSED, UNUSED]);
+    console.call_with(
+        0x374,
+        &[],
+        |r| {
+            r[0] = 0x7000_0000; // VRAM $3000
+            r[1] = 0x0000_2000; // VRAM source $2000
+            r[2] = 0x0000_0004; // 4 bytes
+        },
+        |r| {
+            r[0] = 0x7000_00C0;
+            r[3] = 0x9620_0A88;
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    // VRAM-to-VRAM DMA copies byte-addressed VRAM in Mega Drive VDP
+    assert_ne!(console.read_vram(0x3000, 2), [UNUSED, UNUSED]);
+
+    // $30C: DMA sprite table ($0140 words) from RAM $FFF900 to VRAM $B800
+    console.write_vram(0xB800, [UNUSED; 4]);
+    let mem = &mut console.0.bus_for_tests().memory;
+    mem.write_main::<true>(0xF900, 0x0130);
+    mem.write_main::<true>(0xF902, 0x0E01);
+    mem.write_main::<true>(0xF904, 0x42FF);
+    mem.write_main::<true>(0xF906, 0x00D8);
+    console.call_with(
+        0x30C,
+        &[],
+        |_| {},
+        |r| {
+            r[4] = r[4] & 0xFFFF_0000 | 0x8174;
+            r[8 + 4] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xB800, 4), [0x0130, 0x0E01, 0x42FF, 0x00D8]);
+
+    // $394: word RAM DMA list (2 entries, 0-terminated)
+    let src_a = Console::FROM + 0xC000;
+    let src_b = Console::FROM + 0xC100;
+    console.write(src_a, [0xAA01, 0xBB02, 0xCC03, 0xDD04]);
+    console.write(src_b, [0x1111, 0x2222, 0x3333, 0x4444]);
+    console.write_vram(0x4000, [UNUSED; 4]);
+    console.write_vram(0x4100, [UNUSED; 4]);
+    let mut list = Vec::new();
+    // Entry 1: 4 words -> VRAM $4000 ($4000_0001) from src_a
+    list.extend_from_slice(&4_u16.to_be_bytes());
+    list.extend_from_slice(&0x4000_0001_u32.to_be_bytes());
+    list.extend_from_slice(&src_a.to_be_bytes());
+    // Entry 2: 4 words -> VRAM $4100 ($4100_0001) from src_b
+    list.extend_from_slice(&4_u16.to_be_bytes());
+    list.extend_from_slice(&0x4100_0001_u32.to_be_bytes());
+    list.extend_from_slice(&src_b.to_be_bytes());
+    // Terminator
+    list.extend_from_slice(&0_u16.to_be_bytes());
+    let shifted_b = (src_b + 2) >> 1;
+    let d1_out = shifted_b.rotate_right(16);
+    let d3_out = (0x9600 | ((shifted_b >> 8) & 0xFF)) << 16 | (0x9700 | ((shifted_b >> 16) & 0x7F));
+    console.call_with(
+        0x394,
+        &list,
+        |_| {},
+        |r| {
+            r[0] = 0x4100_0001;
+            r[1] = d1_out;
+            r[2] &= 0xFFFF_0000;
+            r[3] = d3_out;
+            r[8 + 1] = Console::FROM + 22;
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0x4000, 4), [0xAA01, 0xBB02, 0xCC03, 0xDD04]);
+    assert_eq!(console.read_vram(0x4100, 4), [0x1111, 0x2222, 0x3333, 0x4444]);
+
+    // $2A4: clears first sprite in RAM $FFF900 and VRAM $B800, plus $C000/$E000/$A000 regions
+    console.write_vram(0xB800, [UNUSED; 4]);
+    console.write_vram(0xC000, [UNUSED; 4]);
+    console.write_vram(0xE000, [UNUSED; 4]);
+    console.write_vram(0xA000, [UNUSED; 4]);
+    console.call_with(
+        0x2A4,
+        &[],
+        |_| {},
+        |r| {
+            r[0] = 0x6000_0082;
+            r[1] = r[1] & 0xFFFF_0000 | 0x0DFF;
+            r[2] = 0;
+            r[3] = 0x940D_0A88;
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.0.ram()[0xF900 / 2..0xF904 / 2], [0, 0]);
+    assert_eq!(console.read_vram(0xB800, 4), [0, 0, UNUSED, UNUSED]);
+    assert_eq!(console.read_vram(0xC000, 4), [0; 4]);
+    assert_eq!(console.read_vram(0xE000, 4), [0; 4]);
+    assert_eq!(console.read_vram(0xA000, 4), [0; 4]);
+}

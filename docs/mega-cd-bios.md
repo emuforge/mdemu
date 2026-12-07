@@ -590,6 +590,15 @@ What was found so:
   byte of D3 (Egawa Suguru no Super League CD and Pro Yakyuu Super League CD), `$36C` fills sequential tiles row by
   row starting at D3 (Egawa Suguru no Super League CD), and `$334` fills sequential tiles column by column starting at
   D3, stepping across each row by D2.w + 1 (F1 Circus CD). All three match Sega's BIOS in writes and registers.
+- **`$2A4`, `$30C`, `$374` and `$394`** were ones that did nothing. `$2A4` clears the first sprite entry (4 bytes) in
+  RAM `$FFF900` and VRAM `$B800` and DMA-fills the default planes and window (`$C000`, `$E000` for `$2000` bytes each,
+  and `$A000` for `$0E00` bytes), seen in Alshark, Ishii Hisaichi no Daiseikai, Sega Classics Arcade Collection and
+  WonderMega Collection. `$30C` DMAs the 80-sprite table (`$0140` words) from RAM `$FFF900` to VRAM `$B800` while holding
+  the Z80 bus, seen in Panic!, Switch and WonderMega Collection. `$374` performs a VRAM-to-VRAM DMA copy (`D0` dest,
+  `D1.w` source, `D2.w` bytes), seen in Nobunaga no Yabou - Haouden (168 calls). `$394` runs a 0-terminated list at `A1`
+  of word-RAM-to-VDP DMA transfers `(len.w, dest.l, src.l)` (starting at `src + 2` and writing the first long at `src`
+  directly to `VDP_DATA`), seen in Ishii Hisaichi no Daiseikai, Sega Classics Arcade Collection and WonderMega
+  Collection. All four match Sega's BIOS in writes, memory and registers.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
@@ -616,7 +625,7 @@ Still open:
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$2A4`, `$2AC`, `$2F4`, `$30C` and `$394` are called by games
+- **Calls of the console that do nothing yet:** `$2AC` and `$2F4` are called by games
   that were looked at. `$2F4` could have to do with sprites, as WonderMega gives it a place just before its colours.
 - **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
 - **Saves in a cartridge:** mdemu's hardware has one, and our BIOS says that there is none ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)). To use it through the BIOS is still to be done. Aoki Ookami starts without one when C is pressed. When it goes back to the console's menu instead, it is black, as our BIOS has no menu.

@@ -120,6 +120,14 @@
         bra.w   unpack_tiles_vdp
         .elseif n == 0x2A0
         bra.w   clear_screen
+        .elseif n == 0x2A4
+        bra.w   clear_planes_default
+        .elseif n == 0x30C
+        bra.w   dma_sprites
+        .elseif n == 0x374
+        bra.w   dma_vram_copy
+        .elseif n == 0x394
+        bra.w   dma_list_word_ram
         .elseif n == 0x330
         bra.w   unpack_map
         .elseif n == 0x340
@@ -906,6 +914,173 @@ dma:
         movem.l %d0-%d3/%a0, -(%sp)
         bsr     send_dma
         movem.l (%sp)+, %d0-%d3/%a0
+        rts
+
+| $374: VRAM-to-VRAM DMA copy. D0 is the VDP destination command, D1.w the VRAM source address,
+| and D2.w the byte count. Sets auto-increment to 1, runs DMA copy ($97C0, D0 |= $C0), waits for
+| DMA busy to clear, and restores VDP registers 1 and 15 from VDP_COPY. Leaves D0 |= $C0, D3 with
+| (0x9600 | hi(D1)) in the upper word and VDP status in the lower word, and A6 = $00C00004. Seen in
+| Sega's BIOS, watched where it meets the game (docs/development.md, "Watching the original"), in
+| Nobunaga no Yabou - Haouden (Japan) (168 calls)
+dma_vram_copy:
+        lea     VDP_CONTROL, %a6
+        move.w  #0x8F01, (%a6)
+        move.w  VDP_COPY + 2, %d3
+        bset    #4, %d3
+        move.w  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d2, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9400, %d3
+        swap    %d3
+        move.w  #0x9300, %d3
+        move.b  %d2, %d3
+        move.l  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d1, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9600, %d3
+        swap    %d3
+        move.w  #0x9500, %d3
+        move.b  %d1, %d3
+        move.l  %d3, (%a6)
+        move.w  #0x97C0, (%a6)
+        or.w    #0x00C0, %d0
+        move.l  %d0, (%a6)
+1:      move.w  (%a6), %d3
+        btst    #1, %d3
+        bne.s   1b
+        move.w  VDP_COPY + 2, (%a6)
+        move.w  VDP_COPY + 2 * 15, (%a6)
+        rts
+
+| $30C: DMAs the 80-sprite attribute table ($0140 words) from RAM $FFF900 to VRAM $B800 while
+| holding the Z80 bus, then writes the first word of $FFF900 to VRAM $B800. Leaves D4.w =
+| (VDP_COPY + 2) | $10 and A4 = $00C00004. Seen in Sega's BIOS, watched where it meets the game,
+| in Panic! (USA), Switch (Japan) and WonderMega Collection (Japan)
+dma_sprites:
+        lea     VDP_CONTROL, %a4
+        move.w  VDP_COPY + 2, %d4
+        bset    #4, %d4
+        move.w  %d4, (%a4)
+        move.w  %d0, -(%sp)
+        move.w  #0x0100, 0xA11100
+        move.w  #1000, %d0
+1:      btst    #0, 0xA11100
+        dbeq    %d0, 1b
+        move.w  (%sp)+, %d0
+        move.l  #0x94019340, (%a4)
+        move.l  #0x96FC9580, (%a4)
+        move.w  #0x977F, (%a4)
+        move.l  #0x78000082, -(%sp)
+        move.w  (%sp)+, (%a4)
+        move.w  (%sp)+, (%a4)
+        move.w  #0x0000, 0xA11100
+        move.w  VDP_COPY + 2, (%a4)
+        move.l  #0x78000002, (%a4)
+        move.w  0xFFF900, VDP_DATA
+        tst.w   %d4
+        rts
+
+| $394: processes a list of word-RAM-to-VDP DMA transfers at A1. Each entry is length in words (2
+| bytes, 0 ends the list), VDP destination command (4 bytes), and source address in word RAM (4
+| bytes). Because word RAM DMA lags by one word, transfers start at src + 2 and the first two words
+| at src are written directly to VDP_DATA afterwards. Leaves A1 after the terminating 0 word, D0 at
+| the last destination command, D1 = swap((src + 2) >> 1), D2.w = 0, D3 = (96xx << 16) | 97xx, and
+| A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in Ishii Hisaichi no
+| Daiseikai (Japan), Sega Classics Arcade Collection (USA) and WonderMega Collection (Japan)
+dma_list_word_ram:
+        move.l  %a0, -(%sp)
+        lea     VDP_CONTROL, %a6
+1:      move.w  (%a1)+, %d2
+        beq.s   2f
+        move.w  #0x8F02, (%a6)
+        move.w  VDP_COPY + 2, %d3
+        bset    #4, %d3
+        move.w  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d2, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9400, %d3
+        swap    %d3
+        move.w  #0x9300, %d3
+        move.b  %d2, %d3
+        move.l  %d3, (%a6)
+        move.l  (%a1)+, %d0
+        move.l  (%a1)+, %d1
+        move.l  %d1, %a0
+        addq.l  #2, %d1
+        lsr.l   #1, %d1
+        moveq   #0, %d3
+        move.w  %d1, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9600, %d3
+        swap    %d3
+        move.w  #0x9500, %d3
+        move.b  %d1, %d3
+        move.l  %d3, (%a6)
+        swap    %d1
+        move.w  #0x9700, %d3
+        move.b  %d1, %d3
+        and.w   #0x977F, %d3
+        move.w  %d3, (%a6)
+        move.l  %d0, -(%sp)
+        or.w    #0x0080, 2(%sp)
+        move.w  (%sp)+, (%a6)
+        move.w  (%sp)+, (%a6)
+        move.w  VDP_COPY + 2, (%a6)
+        move.l  %d0, (%a6)
+        move.l  (%a0), VDP_DATA
+        move.w  VDP_COPY + 2 * 15, (%a6)
+        bra.s   1b
+2:      move.l  (%sp)+, %a0
+        rts
+
+| $2A4: clears the first sprite entry (4 bytes) in RAM $FFF900 and VRAM $B800, then DMA-fills the
+| default plane and window regions with 0: $C000 ($2000 bytes), $E000 ($2000 bytes), and $A000
+| ($0E00 bytes). Leaves D0 = $60000082, D1.w = $0DFF, D2 = 0, D3 = $940D0000 | VDP status, and
+| A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in Alshark (Japan), Ishii
+| Hisaichi no Daiseikai (Japan), Sega Classics Arcade Collection (USA) and WonderMega Collection
+clear_planes_default:
+        clr.l   0xFFF900
+        lea     VDP_CONTROL, %a6
+        move.l  #0x78000002, (%a6)
+        move.l  #0, VDP_DATA
+        moveq   #0, %d2
+        move.l  #0x40000003, %d0
+        move.w  #0x1FFF, %d1
+        bsr.s   1f
+        move.l  #0x60000003, %d0
+        move.w  #0x1FFF, %d1
+        bsr.s   1f
+        move.l  #0x60000002, %d0
+        move.w  #0x0DFF, %d1
+1:      move.w  #0x8F01, (%a6)
+        move.w  VDP_COPY + 2, %d3
+        bset    #4, %d3
+        move.w  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d1, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9400, %d3
+        swap    %d3
+        move.w  #0x9300, %d3
+        move.b  %d1, %d3
+        move.l  %d3, (%a6)
+        move.w  #0x9780, (%a6)
+        or.w    #0x0080, %d0
+        move.l  %d0, (%a6)
+        move.b  %d2, VDP_DATA
+2:      move.w  (%a6), %d3
+        btst    #1, %d3
+        bne.s   2b
+        move.w  VDP_COPY + 2, (%a6)
+        move.w  VDP_COPY + 2 * 15, (%a6)
         rts
 
 | The same from word RAM, whose words come one late: so from the next one, and then the first one
