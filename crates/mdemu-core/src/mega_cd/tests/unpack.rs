@@ -1082,9 +1082,19 @@ fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
     );
     assert_eq!(&read_bytes(&mut console, buf_addr, 12), b"SEGA_CD_ROM\0");
 
-    // D0 = 1 (stat): returns D0.w = $07FD (2045 free blocks), D1.w = 0 files, caches $07FD x4 at $FFFEDE
+    // D0 = 1 (stat): returns D0.w = $07FD (2045 free blocks), D1.w = 0 files, caches $07FD x4 at $FFFEDE,
+    // and leaves X = 1, Z = 1, C = 0 in SR (Sonic CD and Yumimi Mix save SR immediately after D0 = 1).
+    // Trampoline at $FFF800: jsr ($FDAE).w; move.w %sr, ($FFF810).l; rts
+    {
+        let mem = &mut console.0.bus_for_tests().memory;
+        for (i, word) in
+            [0x4EB8_u16, 0xFDAE, 0x40F9, 0x00FF, 0xF810, 0x4E75].into_iter().enumerate()
+        {
+            mem.write_main::<true>(0xF800 + (i as u32) * 2, word);
+        }
+    }
     console.call_with(
-        0xFDAE,
+        0xF800,
         &[],
         |r| {
             r[0] = 1;
@@ -1094,10 +1104,11 @@ fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
         |r, _| {
             r[0] = 0x07FD;
             r[1] = 0x001F_0000;
-            r[8 + 6] = 0xFFFF_FDAE;
+            r[8 + 6] = 0xFFFF_F800;
         },
     );
     assert_eq!(console.0.ram()[0xFEDE / 2..0xFEE6 / 2], [0x07FD; 4]);
+    assert_eq!(console.0.ram()[0xF810 / 2] & 0x1F, 0x14, "D0=1 must leave X=1, Z=1, C=0");
 
     // D0 = 2 (search): missing file clears D0.w and D1.w while keeping upper words
     write_bytes(&mut console, header_addr, b"TESTFILE_01\0\x00\x02");

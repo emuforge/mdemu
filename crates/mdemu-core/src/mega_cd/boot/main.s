@@ -1821,7 +1821,7 @@ cart_stat:
         move.w  %d0, (%a4)+
         move.w  %d0, (%a4)+
         tst.w   %d1
-        and.b   #0xFE, %ccr
+        or.b    #0x10, %ccr             | X set, C clear, Z = (D1 == 0), as Sega's BIOS leaves SR
         bra.s   cart_ret
 
 cart_search:

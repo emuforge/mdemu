@@ -111,7 +111,8 @@
 //!   Commander: D0 = 0 copies `"SEGA_CD_ROM\0"` (12 bytes) to (A1) and returns D0 = size byte ($04)
 //!   and D1 = 12 with carry clear (or D1 = 1 and carry set if unformatted, D1 = 0 if none); D0 = 1
 //!   copies `"SEGA_CD_ROM\0"` to (A1), caches free blocks x4 at $FFFEDE..$FFFEE5 and returns D0.w =
-//!   free blocks and D1.w = file count; D0 = 2..6 and 8 search, read, write, delete, format and verify;
+//!   free blocks and D1.w = file count with X set and C clear (Sonic CD and Yumimi Mix save SR right
+//!   after D0 = 1); D0 = 2..6 and 8 search, read, write, delete, format and verify;
 //!   D0 = 7 lists matching entries (pattern at A0 with `*`/`?`, D1 = skip << 16 | max) into A1 and
 //!   returns D0.w = 0 and D1 = (remaining << 16) | matched (or D0.w = $FFFF with carry set if full).
 //!   (Previously $FFFDAE returned carry set and D1 = 0 to report no cartridge.)
