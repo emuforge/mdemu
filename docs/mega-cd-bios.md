@@ -640,6 +640,10 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+- **`$330` (Enigma map unpack)** previously read 1 bit at a time via subroutine calls, taking ~3x longer than Sega's
+  BIOS on Dark Wizard's large maps (~1.4M vs ~456k master cycles), which hit extra V-blank interrupts and caused both
+  Dark Wizard (USA) and Dark Wizard (Japan) to diverge. Switching to a 32-bit word-refilled bit buffer cuts `$330`
+  nearly in half and clears both Dark Wizard divergences (0 interrupt/port/RAM/word diffs).
 - **`$344` (CPU comms exchange)** previously only cleared bit 1 of `$A1200E` (`MAIN_FLAG`) and preserved `A4`–`A6`
   and `D0`. When Lords of Thunder (USA) called `$340` (clearing `$A1200E` to `$00`) and then `$344`, Sega's BIOS wrote
   `$01` (setting bit 0, "main ready") then `$03`, where ours wrote `$00` then `$02` and diverged within 60 frames.

@@ -253,7 +253,7 @@ fn maps_have_each_kind_of_entry_each_flag_and_a_starting_tile() {
             let unpacked = console.unpack(MAP, start, &data);
             let expected: Vec<u16> = words.iter().map(|word| word.wrapping_add(start)).collect();
             assert!(unpacked.words == expected, "{width} {mask:X} {start:X}");
-            assert_eq!(unpacked.stack, 58);
+            assert_eq!(unpacked.stack, 56);
         }
     }
     // Nothing at all

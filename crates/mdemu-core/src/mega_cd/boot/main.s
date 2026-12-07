@@ -1368,86 +1368,146 @@ next_bits:
 2:      dbra    %d0, 1b
         rts
 
-| A map of tiles ("Enigma"). D0 is the tile that is added to each word. At most 58 bytes
-| of the stack are used, and 4 more for where this goes back to
+| A map of tiles ("Enigma"). D0 is the tile that is added to each word. Uses a 32-bit left-aligned
+| bit buffer in D7 with D6 = valid_bits - 16 (word-refilled whenever D6 < 0) so large Dark Wizard
+| maps unpack at Sega's speed (~450k master cycles instead of ~1.4M). At most 56 bytes of stack are
+| used, and 4 more for where this goes back to
 unpack_map:
-        movem.l %d0-%d7/%a0-%a2, -(%sp)
+        movem.l %d0-%d7/%a0-%a3, -(%sp)
         move.w  %d0, %d2
         move.l  %a1, %a0                | How many bits a value has, which flags come with it, and two words
         move.w  2(%a0), %d3             | The incremental word. It goes on from one entry to the next, which
         addq.l  #6, %a1                 | was seen
-        moveq   #0, %d6
-1:      move.l  %a2, %d0                | Data without an end stops after 64 KB, at the end of an entry. That
-        sub.l   4 * 10(%sp), %d0        | is our own: the VDP's largest plane has 8 KB
-        cmp.l   #0x10000, %d0
-        bcc     8f
-        moveq   #2, %d0                 | The kind: 0, 1, or 4 to 7
-        bsr     next_bits
-        cmp.w   #2, %d1
-        bcs     2f
-        bsr     next_bit
-        addx.w  %d1, %d1
-2:      move.w  %d1, %d5
-        moveq   #4, %d0                 | How many words, less one
-        bsr     next_bits
-        move.w  %d1, %d4
+        movea.l %a2, %a3                | Data without an end stops after 64 KB, at the end of an entry
+        adda.l  #0x10000, %a3
+        move.w  (%a1)+, %d7             | Fill 32-bit left-aligned bit buffer (D6 = valid_bits - 16)
+        swap    %d7
+        move.w  (%a1)+, %d7
+        moveq   #16, %d6
+1:      cmpa.l  %a3, %a2
+        bcc.s   8f
+        tst.w   %d6                     | Guarantee >= 16 valid bits for kind (2-3) + count (4)
+        bpl.s   11f
+        bsr.s   enigma_refill
+11:     moveq   #0, %d5                 | The kind: 0, 1, or 4 to 7
+        add.l   %d7, %d7
+        addx.w  %d5, %d5
+        add.l   %d7, %d7
+        addx.w  %d5, %d5
+        subq.w  #2, %d6
+        cmp.w   #2, %d5
+        bcs.s   2f
+        add.l   %d7, %d7
+        addx.w  %d5, %d5
+        subq.w  #1, %d6
+2:      move.l  %d7, %d4                | How many words, less one (4 bits)
+        rol.l   #4, %d4
+        and.w   #15, %d4
+        lsl.l   #4, %d7
+        subq.w  #4, %d6
 
         move.w  %d3, %d1                | From here on, D1 is the first word, and D5 what is added to it
         tst.w   %d5                     | after each one
-        bne     3f
+        bne.s   3f
         add.w   %d4, %d3                | 0: the incremental word, which is then the one after the last
         addq.w  #1, %d3
         moveq   #1, %d5
-        bra     5f
+        bra.s   5f
 3:      subq.w  #1, %d5
-        bne     4f
+        bne.s   4f
         move.w  4(%a0), %d1             | 1: the literal word, and 0 is added
-        bra     5f
+        bra.s   5f
 4:      subq.w  #3, %d5
         cmp.w   #3, %d5
-        beq     6f
-        bsr     inline_tile             | 4 and 5: 0 or 1 is added to a value
+        beq.s   6f
+        bsr.s   inline_tile             | 4 and 5: 0 or 1 is added to a value
         cmp.w   #2, %d5
-        bne     5f
+        bne.s   5f
         moveq   #-1, %d5                | 6: 1 is taken away
 5:      move.w  %d1, %d0
         add.w   %d2, %d0
         move.w  %d0, (%a2)+
         add.w   %d5, %d1
         dbra    %d4, 5b
-        bra     1b
+        bra.s   1b
 
 6:      cmp.w   #15, %d4                | 7: values that are each written once, or the end
-        beq     8f
-7:      bsr     inline_tile
+        beq.s   8f
+7:      bsr.s   inline_tile
         add.w   %d2, %d1
         move.w  %d1, (%a2)+
         dbra    %d4, 7b
-        bra     1b
-8:      movem.l (%sp)+, %d0-%d7/%a0-%a2
+        bra.s   1b
+8:      movem.l (%sp)+, %d0-%d7/%a0-%a3
+        rts
+
+| Refills D7 with the next 16 bits from (A1)+ when D6 < 0 (valid_bits = D6 + 16 in 0..15)
+enigma_refill:
+        moveq   #0, %d0
+        move.w  (%a1)+, %d0
+        neg.w   %d6                     | shift = 16 - valid_bits (1..16)
+        lsl.l   %d6, %d0
+        or.l    %d0, %d7
+        sub.w   #16, %d6
+        neg.w   %d6                     | D6 += 16 (now in 0..15 -> 16..31 valid bits)
         rts
 
 | An inline value for unpack_map, in D1: a bit for each flag that A0's second byte has, and then
 | as many bits as its first one says. Those of a value with more than 11 bits are put together with
 | the flags by OR, which is a guess. It changes D0
 inline_tile:
-        moveq   #0, %d1
-        moveq   #5 - 1, %d0             | Priority, two bits for the colours, and both flips
-1:      add.w   %d1, %d1
-        btst    %d0, 1(%a0)
-        beq     2f
-        bsr     next_bit
-        bcc     2f
-        addq.w  #1, %d1
-2:      dbra    %d0, 1b
-        moveq   #11, %d0                | To their places, above the tile's number
-        lsl.w   %d0, %d1
-        move.w  %d1, -(%sp)
-        moveq   #0, %d0
+        tst.w   %d6                     | Guarantee >= 16 valid bits for up to 5 flag bits
+        bpl.s   10f
+        bsr.s   enigma_refill
+10:     moveq   #0, %d1
+        move.b  1(%a0), %d0             | Priority, two bits for the colours, and both flips
+        beq.s   3f
+        btst    #4, %d0
+        beq.s   11f
+        subq.w  #1, %d6
+        add.l   %d7, %d7
+        bcc.s   11f
+        or.w    #0x8000, %d1
+11:     btst    #3, %d0
+        beq.s   12f
+        subq.w  #1, %d6
+        add.l   %d7, %d7
+        bcc.s   12f
+        or.w    #0x4000, %d1
+12:     btst    #2, %d0
+        beq.s   13f
+        subq.w  #1, %d6
+        add.l   %d7, %d7
+        bcc.s   13f
+        or.w    #0x2000, %d1
+13:     btst    #1, %d0
+        beq.s   14f
+        subq.w  #1, %d6
+        add.l   %d7, %d7
+        bcc.s   14f
+        or.w    #0x1000, %d1
+14:     btst    #0, %d0
+        beq.s   3f
+        subq.w  #1, %d6
+        add.l   %d7, %d7
+        bcc.s   3f
+        or.w    #0x0800, %d1
+3:      tst.w   %d6                     | Guarantee >= 16 valid bits for value bits
+        bpl.s   15f
+        bsr.s   enigma_refill
+15:     moveq   #0, %d0
         move.b  (%a0), %d0
-        bsr     next_bits
+        beq.s   17f
+        sub.w   %d0, %d6
+        move.w  %d1, -(%sp)
+        move.l  %d7, %d1
+        lsl.l   %d0, %d7
+        neg.w   %d0
+        add.w   #16, %d0
+        swap    %d1
+        lsr.w   %d0, %d1
         or.w    (%sp)+, %d1
-        rts
+17:     rts
 
 | Tiles ("Nemesis"). The codes go to a tree on the stack, which is our own, as it only needs memory
 | for the codes that there are. A node is two bytes, for a 0 and a 1 as the next bit:
