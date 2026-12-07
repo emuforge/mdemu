@@ -1707,8 +1707,10 @@ clear_hint:
         rts
 
 | On a Japanese console this takes more than 180 pictures. Three games' sub CPUs wait for as many
-| before they do anything. Those that call the BIOS before do not wait: our drive is faster than a
-| real one, and with the whole time they would be ahead of the console. That is our own
+| before they do anything. Those that call the BIOS before wait one more picture after $5F22 is
+| first called (so games like Burai let their sub CPU finish its boot handshake before the console
+| takes over V-blank), and do not wait the rest: our drive is faster than a real one, and with the
+| whole time they would be ahead of the console. That is our own
 licence:
         move.l  %d0, -(%sp)
         btst    #7, 0xA10001
@@ -1724,6 +1726,7 @@ licence:
         dbra    %d0, 1b
         bra     3f
 4:      move.b  #1, CONTROL_SUB
+        stop    #0x2000
 3:      move.l  (%sp)+, %d0
         rts
 

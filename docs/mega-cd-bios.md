@@ -663,7 +663,9 @@ What was found so:
   `$FFFD06`), Star Wars - Rebel Assault (saving all registers took ~2,734 master cycles vs ~872 in Sega's BIOS, letting
   the sub CPU advance into PRG RAM and diverge within 60 frames) and Jaguar XJ220 (whose `$FFFDA8` callback saves its
   own registers) showed `$FFFD06` only sends level 2 and calls `$FFFDA8` without saving registers or clearing `$FFFE26`.
-  `$364` now waits for V-blank with `stop #$2000` instead of calling `$308`, clearing all 7 `$FFFD06` divergences.
+  `$364` now waits for V-blank with `stop #$2000` instead of calling `$308` (and waits one extra picture after
+  `SUB_CALLED` becomes non-zero so Japanese games like Burai let the sub CPU finish its boot handshake before the
+  console installs its V-blank handler), clearing all 7 `$FFFD06` divergences without regressing Burai.
 - **Level 2 for the sub CPU** (`$344`, `$360`, the picture interrupt): Sega's writes $81 to $A12000, where ours wrote
   $01. Bit 7 reads as 1 while the sub CPU has level 2 on, so ours now sets bit 0 on what it reads. Our hardware does
   nothing with bit 7, so this changes no game here, and the writes are the same now. It takes a little longer,
