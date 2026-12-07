@@ -640,6 +640,11 @@ What was found so:
   `D1.w = 0` with `X` set and `C` clear — Sonic CD and Yumimi Mix save `SR` right after `D0 = 1`; `D0 = 7` returns
   `D1 = (remaining << 16) | matched`). Implementing all nine operations (`0..8`) using
   our own `$5F16` file layout with 32-bit offsets removes the divergences and enables cartridge saves in our BIOS.
+- **`$310` (copy and jump)** previously copied words and masked `D0` to 16 bits, which was 3x slower than Sega's
+  BIOS and copied two extra bytes when WonderMega Collection passed `D0 = $42`. Watching Sega's BIOS across F1 Circus
+  CD (`$5000`), Sega Classics (`$40`) and WonderMega Collection (`$42`) showed it copies 4-byte longwords (`D0 >> 2`),
+  leaving `D0 = ((D0 >> 2) << 16) | $FFFF`, `D1.w = $FFFF`, `A0`/`A1` advanced by `D0 & ~3`, and `CCR = 0`. All three
+  games now match Sega's BIOS on `$310`.
 - **The picture interrupt (`$FFFD06`)** previously saved all 15 registers (`movem.l`) and cleared `$FFFE26` (`WAITS`)
   so that `$364` could wait via `$308`. Watching Sega's BIOS in After Armageddon Gaiden (`$FFFE26` stayed `$FF` across
   `$FFFD06`), Star Wars - Rebel Assault (saving all registers took ~2,734 master cycles vs ~872 in Sega's BIOS, letting

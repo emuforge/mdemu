@@ -756,9 +756,9 @@ fn more_of_the_console_was_right(console: &MegaDrive) {
     // The 128 KB backup RAM cartridge starts formatted (carry clear, D1 = 12)
     assert_eq!((ram(0xFF800E) >> 8, long(0xFF8024)), (0, 12));
 
-    // $310 copied its program, and no more, and started it after its first instruction
+    // $310 copied its program (rounded down to longwords), and no more, and started it after its first instruction
     assert_eq!(ram(0xFF800C), 0x1234);
-    assert_eq!([0xFF9000, 0xFF900C, 0xFF900E].map(ram), [0x60FE, 0x5A5A, 0]);
+    assert_eq!([0xFF9000, 0xFF900C, 0xFF900E, 0xFF9010].map(ram), [0x60FE, 0x5A5A, 0x7C7C, 0]);
 }
 
 #[test]

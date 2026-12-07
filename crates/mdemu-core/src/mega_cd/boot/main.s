@@ -456,17 +456,22 @@ fade_step:
 4:      movem.l (%sp)+, %d0-%d5/%a0-%a1
         rts
 
-| D0 bytes go from A0 to A1, and then the program at A2 goes on
+| $310: copies D0 bytes (rounded down to 4-byte longwords) from A0 to A1, then jumps to A2.
+| Leaves D0 = ((D0 >> 2) << 16) | $FFFF, D1.w = $FFFF, A0/A1 advanced by D0 & ~3, and CCR = 0.
+| Seen in Sega's BIOS, watched where it meets the game (docs/development.md, "Watching the original"),
+| in F1 Circus CD (Japan, D0 = $5000), Sega Classics Arcade Collection (D0 = $40) and WonderMega
+| Collection (Japan, D0 = $42: Sega's copied $40 bytes and left D0 = $0010FFFF, D1 = $0000FFFF,
+| A0/A1 += $40, SR = $2000; copying $42 bytes made WonderMega Collection diverge in 60 frames)
 start_program:
-        and.l   #0xFFFF, %d0
-        addq.l  #1, %d0
-        lsr.l   #1, %d0
-1:      tst.l   %d0
-        beq     2f
-        move.w  (%a0)+, (%a1)+
-        subq.l  #1, %d0
-        bra     1b
-2:      jmp     (%a2)
+        and.b   #0xFC, %d0              | Round down to longwords; bit 1 is 0 so lsr clears X
+        lsr.l   #2, %d0
+        move.w  %d0, %d1
+        swap    %d0
+        bra.s   2f
+1:      move.l  (%a0)+, (%a1)+
+2:      dbra    %d1, 1b
+        dbra    %d0, 1b
+        jmp     (%a2)
 
 | $298: reads both controller ports ($A10003 and $A10005) while holding the Z80 bus, storing held
 | and newly pressed buttons (Start, A, C, B, Right, Left, Down, Up from bit 7 to 0) at $FFFE20..23.

@@ -75,10 +75,10 @@ first:  move.w  asked(%pc), %d0
         scs     0xFF800E
         move.l  %d1, 0xFF8024
 
-        lea     moved(%pc), %a0         | A program that is copied and then goes on, not at its start
+        lea     moved(%pc), %a0         | A program that is copied (in longwords) and goes on after its start
         lea     0xFF9000, %a1
         lea     0xFF9002, %a2
-        move.l  #0xABCD0000 + moved_end - moved, %d0
+        move.l  #moved_end - moved + 2, %d0 | +2 tests that $310 rounds down to 4-byte longwords
         jsr     0x310
         bra     .
 
@@ -88,7 +88,7 @@ fade:   .byte   3, 2                    | Three colours from the fourth one on
 moved:  bra.s   .
         move.w  #0x1234, 0xFF800C
 1:      bra.s   1b
-        .word   0x5A5A
+        .word   0x5A5A, 0x7C7C
 moved_end:
         .word   0x6B6B
 
