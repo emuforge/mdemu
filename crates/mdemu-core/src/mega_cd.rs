@@ -270,9 +270,48 @@ impl MegaCd {
                 (control_writes, self.bus.sub_used_more) = (false, true);
             }
             let (pc, opcode) = (self.sub_cpu.pc(), self.sub_cpu.next_opcode());
+            #[cfg(feature = "firmware")]
+            let sub_interrupt = self.bus.sub_watch.is_active()
+                && self.sub_cpu.takes_interrupt(self.bus.interrupt());
             #[cfg(feature = "trace")]
             crate::trace::before(crate::trace::Cpu::Sub, pc);
             self.sub_cpu_wait = self.sub_cpu.execute_instruction(&mut self.bus).into();
+            #[cfg(feature = "firmware")]
+            if self.bus.sub_watch.is_active() {
+                let mut watch = mem::take(&mut self.bus.sub_watch);
+                let prg = self.bus.prg_ram();
+                let word = self.bus.word_ram.ram();
+                watch.after_step(
+                    pc,
+                    self.sub_cpu.pc(),
+                    opcode,
+                    sub_interrupt,
+                    self.sub_cpu.stack_pointer(),
+                    until - cycles,
+                    self.sub_cpu.data_registers(),
+                    self.sub_cpu.address_registers(),
+                    self.sub_cpu.status_register(),
+                    |addr| {
+                        let a = (addr & 0xF_FFFF) as usize;
+                        if (crate::firmware::SUB_PROGRAM_END as usize..0x8_0000).contains(&a) {
+                            (0..16)
+                                .filter_map(|i| {
+                                    let p = a + i;
+                                    prg.get(p / 2).map(|w| w.to_be_bytes()[p & 1])
+                                })
+                                .collect()
+                        } else if (0x8_0000..0xC_0000).contains(&a) {
+                            let off = a - 0x8_0000;
+                            word.get(off..off.saturating_add(16).min(word.len()))
+                                .unwrap_or(&[])
+                                .to_vec()
+                        } else {
+                            Vec::new()
+                        }
+                    },
+                );
+                self.bus.sub_watch = watch;
+            }
             #[cfg(feature = "trace")]
             crate::trace::after(
                 crate::trace::Cpu::Sub,
@@ -301,7 +340,10 @@ impl MegaCd {
             if self.sub_cpu.pc() == pc {
                 cycles -= self.count_down(opcode, cycles);
             }
-            if self.waits.cycles.is_none() && self.sub_cpu.pc() <= pc {
+            if self.waits.cycles.is_none()
+                && !self.bus.sub_watch.is_active()
+                && self.sub_cpu.pc() <= pc
+            {
                 let next = until - cycles + self.sub_cpu_wait;
                 if let Some(wait) = self.waits.find(&self.sub_cpu, &mut self.bus, next) {
                     cycles %= wait;
@@ -508,6 +550,12 @@ impl MegaCd {
         {
             *word = u16::from_be_bytes([words[2 + 2 * i], words[3 + 2 * i]]);
         }
+    }
+
+    /// Boundary watcher for sub CPU calls ([`crate::firmware::SubWatch`]).
+    #[cfg(feature = "firmware")]
+    pub fn sub_watch(&mut self) -> &mut crate::firmware::SubWatch {
+        &mut self.bus.sub_watch
     }
 
     /// PRG RAM.

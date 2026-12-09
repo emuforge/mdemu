@@ -28,6 +28,9 @@ usage: mdemu-dev COMMAND GAME [options]
            your own console, and at each call of the game's into it, runs the same call with ours
            from the same state, and says what differs where they meet the game (forge's
            forge-firmware). The frames are those of --plays and the others (default 2,400)
+  sub-watch only with `--features firmware` and --firmware: watches sub CPU calls into `< $6000`
+           strictly at the boundary (entry/exit registers, flags, hardware port I/O, game memory
+           writes; no instructions inside `< $6000` logged and values matching BIOS reads hidden)
 
   --plays N       N frames: Start and A in turn for 2,400 frames, and then mostly to the right
   --random N      N frames: Start at first, and then buttons that look random, and are the same
@@ -52,6 +55,11 @@ Only for `compare`:
   --watch M:ADDR  8 bytes of the memory M (ram, vram, cram, vsram, vdp, shared, word, prg) at ADDR
   --follow N      frames that a call is followed, to see whether it changes the game (default 60)
   --writes N      writes to ports shown of each side, from the first that differs (default 6)
+
+Only for `sub-watch`:
+  --call ADDR     only calls entering this address in hex (e.g. 5F22 or 5F16)
+  --cmd HEX       only calls whose D0 low byte matches this hex byte (e.g. 84 or 96)
+  --detail N      maximum calls to print (default 20)
 
 Only for `trace` (docs/development.md). It also has a line for the picture after each frame of --at:
   --bios-reads    what the game's own code reads as data where the BIOS is
@@ -416,6 +424,124 @@ fn run(args: &[String]) -> Result<(), String> {
             let mut machine = compare::MegaCd::new(load()?, dump, &ours)?;
             let input = |frame: usize| compare::encode(play.pad(frame - 1));
             print!("{}", forge_firmware::compare(&mut machine, &input, &options).text());
+        }
+        #[cfg(feature = "firmware")]
+        "sub-watch" => {
+            let Some(dump) = dump.clone() else { return Err("sub-watch needs --firmware".into()) };
+            let hex = |name: &str, text: &str| {
+                u32::from_str_radix(text.trim_start_matches('$'), 16)
+                    .map_err(|_| format!("{name} {text}?"))
+            };
+            let entry = get("--call").map(|text| hex("--call", text)).transpose()?;
+            let cmd = get("--cmd")
+                .map(|text| {
+                    u8::from_str_radix(text.trim_start_matches('$'), 16)
+                        .map_err(|_| format!("--cmd {text}?"))
+                })
+                .transpose()?;
+            let limit = number("--detail", 20)?;
+            let run_frames = if frames == 0 { 2400 } else { frames };
+            let mut console = load()?;
+            console.set_firmware(Some(dump));
+            console.power_on_again();
+            console.start_sub_watch(mdemu_core::firmware::SubWatchFilter { entry, cmd, limit });
+            for frame in 0..run_frames {
+                console.set_sub_watch_frame(frame as u32);
+                play.step(&mut console, frame);
+            }
+            for log in console.take_sub_watch() {
+                let bulk = log.sub_reads >= 64;
+                let hides_u32 =
+                    |v: u32| bulk || v.to_be_bytes().iter().any(|b| log.hidden.contains(b));
+                let hides_op = |v: u16, word: bool| {
+                    if bulk {
+                        true
+                    } else if word {
+                        v.to_be_bytes().iter().any(|b| log.hidden.contains(b))
+                    } else {
+                        log.hidden.contains(&(v as u8))
+                    }
+                };
+                let fmt_u32 = |v: u32| {
+                    if hides_u32(v) { "rom".into() } else { format!("{v:08X}") }
+                };
+                let fmt_ops = |ops: &[(u32, u16, bool)], mask: bool| -> String {
+                    ops.iter()
+                        .map(|&(addr, val, word)| {
+                            let v = if mask && hides_op(val, word) {
+                                "rom".into()
+                            } else if word {
+                                format!("{val:04X}")
+                            } else {
+                                format!("{:02X}", val as u8)
+                            };
+                            format!("{addr:06X}={v}")
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                };
+                println!(
+                    "sub ${:04X} D0={:08X} frame {} from {:06X} cycles {} returned={} sub_reads={}",
+                    log.entry,
+                    log.in_d[0],
+                    log.frame,
+                    log.from,
+                    log.cycles,
+                    log.returned,
+                    log.sub_reads
+                );
+                println!(
+                    "  in:  D1={:08X} D2={:08X} A0={:08X} A1={:08X} SR={:04X}",
+                    log.in_d[1], log.in_d[2], log.in_a[0], log.in_a[1], log.in_sr
+                );
+                if !log.in_a0.is_empty() {
+                    let s: Vec<_> = log.in_a0.iter().map(|b| format!("{b:02X}")).collect();
+                    println!("  (A0): {}", s.join(" "));
+                }
+                if !log.in_a1.is_empty() {
+                    let s: Vec<_> = log.in_a1.iter().map(|b| format!("{b:02X}")).collect();
+                    println!("  (A1): {}", s.join(" "));
+                }
+                let mut changed = Vec::new();
+                for i in 0..8 {
+                    if log.out_d[i] != log.in_d[i] {
+                        changed.push(format!("D{i}={}", fmt_u32(log.out_d[i])));
+                    }
+                }
+                for i in 0..7 {
+                    if log.out_a[i] != log.in_a[i] {
+                        changed.push(format!("A{i}={}", fmt_u32(log.out_a[i])));
+                    }
+                }
+                if log.out_sr != log.in_sr {
+                    changed.push(format!("SR={:04X} (in {:04X})", log.out_sr, log.in_sr));
+                }
+                println!(
+                    "  out: {}",
+                    if changed.is_empty() { "unchanged".into() } else { changed.join(" ") }
+                );
+                if !log.port_reads.is_empty() {
+                    println!(
+                        "  io_r ({}): {}",
+                        log.port_reads.len(),
+                        fmt_ops(&log.port_reads, false)
+                    );
+                }
+                if !log.port_writes.is_empty() {
+                    println!(
+                        "  io_w ({}): {}",
+                        log.port_writes.len(),
+                        fmt_ops(&log.port_writes, true)
+                    );
+                }
+                if !log.game_writes.is_empty() {
+                    println!(
+                        "  mem_w ({}): {}",
+                        log.game_writes.len(),
+                        fmt_ops(&log.game_writes, true)
+                    );
+                }
+            }
         }
         #[cfg(feature = "trace")]
         "trace" => {

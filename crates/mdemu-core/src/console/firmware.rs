@@ -227,6 +227,25 @@ impl MegaDrive {
         }
     }
 
+    /// Starts boundary watching of sub CPU calls into `< $6000`.
+    pub fn start_sub_watch(&mut self, filter: crate::firmware::SubWatchFilter) {
+        if let Some(mega_cd) = &mut self.bus.mega_cd {
+            mega_cd.sub_watch().start(filter);
+        }
+    }
+
+    /// Updates the frame number stored on recorded sub CPU boundary calls.
+    pub fn set_sub_watch_frame(&mut self, frame: u32) {
+        if let Some(mega_cd) = &mut self.bus.mega_cd {
+            mega_cd.sub_watch().set_frame(frame);
+        }
+    }
+
+    /// Stops sub CPU boundary watching and returns all recorded calls.
+    pub fn take_sub_watch(&mut self) -> Vec<crate::firmware::SubCallLog> {
+        self.bus.mega_cd.as_mut().map_or_else(Vec::new, |mega_cd| mega_cd.sub_watch().take())
+    }
+
     /// The master clock's cycles of a line.
     #[must_use]
     pub const fn line_mclk_cycles() -> u64 {

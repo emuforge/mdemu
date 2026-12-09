@@ -81,6 +81,8 @@ pub struct Bus {
     pub firmware: crate::firmware::Slot,
     /// What is noted of the reads of the console's program ([`crate::firmware`]).
     pub firmware_reads: crate::firmware::Reads,
+    /// Boundary watcher for sub CPU BIOS calls ([`crate::firmware::SubWatch`]).
+    pub sub_watch: crate::firmware::SubWatch,
 }
 
 forge_state::state_struct!(Bus {
@@ -100,7 +102,7 @@ forge_state::state_struct!(Bus {
     control_writes,
     sound,
 } skip {
-    ram_cartridge, time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact, firmware, firmware_reads
+    ram_cartridge, time, old_words, prg_ram_writes, sub_did_more, sub_changed_devices, sub_used_more, interrupt, interrupts_held, exact, firmware, firmware_reads, sub_watch
 });
 
 impl Bus {
@@ -133,6 +135,7 @@ impl Bus {
             interrupts_held: false,
             firmware: crate::firmware::Slot::default(),
             firmware_reads: crate::firmware::Reads::default(),
+            sub_watch: crate::firmware::SubWatch::default(),
         }
     }
 
@@ -1000,13 +1003,17 @@ impl md_m68000::BusInterface for Bus {
     #[inline]
     fn read_byte(&mut self, address: u32) -> u8 {
         self.firmware_reads.sub(address & 0xFFFFF, 1);
-        self.sub_read::<false>(address) as u8
+        let value = self.sub_read::<false>(address) as u8;
+        self.sub_watch.note_read(address, value.into(), false);
+        value
     }
 
     #[inline]
     fn read_word(&mut self, address: u32) -> u16 {
         self.firmware_reads.sub(address & 0xFFFFF, 2);
-        self.sub_read::<true>(address)
+        let value = self.sub_read::<true>(address);
+        self.sub_watch.note_read(address, value, true);
+        value
     }
 
     /// The same as [`Self::read_word`], but for what is noted of reads of the console's program.
@@ -1017,11 +1024,13 @@ impl md_m68000::BusInterface for Bus {
 
     #[inline]
     fn write_byte(&mut self, address: u32, value: u8) {
+        self.sub_watch.note_write(address, value.into(), false);
         self.sub_write::<false>(address, value.into());
     }
 
     #[inline]
     fn write_word(&mut self, address: u32, value: u16) {
+        self.sub_watch.note_write(address, value, true);
         self.sub_write::<true>(address, value);
     }
 
