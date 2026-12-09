@@ -282,6 +282,23 @@ again:  sf      ended
 1:      tst.b   ended
         beq     1b
         dbra    %d6, again
+
+        | $5F22 $82 writes TOC entries (BCD min, sec, frame | data<<7, track) read back by $83
+        lea     toc_entries(%pc), %a0
+        move.w  #0x82, %d0
+        jsr     0x5F22
+        scs     0x18070
+        moveq   #1, %d1
+        move.w  #0x83, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x18074
+        move.b  %d1, 0x18071
+        moveq   #2, %d1
+        move.w  #0x83, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x18078
+        move.b  %d1, 0x18072
+
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 
@@ -334,6 +351,10 @@ second: .word   2
 twelfth: .word  12
 two:    .long   40, 2
 four:   .long   40, 4
+toc_entries:
+        .byte   0x00, 0x02, 0xA5, 0x01  | Track 1: 00:02:25, data (bit 7 set)
+        .byte   0x01, 0x30, 0x56, 0x02  | Track 2: 01:30:56, audio
+        .long   0
         .balign 4
 other:  .ascii  "OTHER      "
         .byte   0

@@ -927,6 +927,8 @@ call:
         beq     call_play_from
         cmp.b   #0x15, %d0
         beq     call_seek_track
+        cmp.b   #0x82, %d0
+        beq     call_toc_write
         cmp.b   #0x83, %d0
         beq     call_track
         cmp.b   #0x85, %d0
@@ -1040,6 +1042,53 @@ call_play_from:
         bsr     send
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d3/%a0-%a1
+        bra     clear_carry
+
+| A0 has a table of 4-byte TOC entries (BCD min, BCD sec, BCD frame with bit 7 = data track, track
+| number), ending at a 0 longword or track 0 (up to 99 tracks). Stores them in `contents` so $83
+| returns them. Watched at Sega's BIOS boundary in Links - The Challenge of Golf and Dungeon Explorer
+call_toc_write:
+        movem.l %d0-%d4/%a0-%a2, -(%sp)
+        move.l  %a0, %a1
+        lea     contents, %a2
+        moveq   #1, %d4
+1:      cmp.w   #99, %d4
+        bhi     3f
+        tst.l   (%a1)
+        beq     3f
+        tst.b   3(%a1)
+        beq     3f
+        bsr     from_bcd
+        mulu    #60, %d0
+        move.l  %d0, %d2
+        bsr     from_bcd
+        add.l   %d0, %d2
+        mulu    #75, %d2
+        moveq   #0, %d3
+        move.b  (%a1)+, %d3
+        move.w  %d3, %d0
+        and.w   #0x7F, %d0
+        move.w  %d0, %d1
+        lsr.w   #4, %d1
+        mulu    #6, %d1
+        sub.w   %d1, %d0
+        add.l   %d0, %d2
+        btst    #7, %d3
+        beq     2f
+        bset    #31, %d2
+2:      addq.l  #1, %a1                 | Skip track byte
+        move.w  %d4, %d0
+        lsl.w   #2, %d0
+        move.l  %d2, (%a2, %d0.w)
+        addq.w  #1, %d4
+        bra     1b
+3:      subq.w  #1, %d4
+        beq     4f
+        cmp.w   last_track, %d4
+        bls     4f
+        move.w  %d4, last_track
+        move.b  %d4, status_block + 17
+4:      movem.l (%sp)+, %d0-%d4/%a0-%a2
         bra     clear_carry
 
 | D1 is a track. D0 is the time when it starts, as digits (minutes, seconds, sectors), and the

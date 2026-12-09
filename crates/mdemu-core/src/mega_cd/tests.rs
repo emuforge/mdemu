@@ -840,6 +840,10 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(long(0x18064), 0x5E80);
         // $5F22 matches D0's low byte, so sign-extended `moveq #$81, d0` ($FFFFFF81) also returns $5E80
         assert_eq!(long(0x18068), 0x5E80);
+        // $5F22 $82 writes TOC entries read back by $83 (data bit in frame byte bit 7)
+        assert_eq!(prg[0x18070 / 2].to_be_bytes(), [0, 0xFF]);
+        assert_eq!(prg[0x18072 / 2] >> 8, 0);
+        assert_eq!([long(0x18074), long(0x18078)], [0x0002_2501, 0x0130_5602]);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last
