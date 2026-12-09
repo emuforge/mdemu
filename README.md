@@ -9,7 +9,8 @@ that they need a 32X too have one. A game is all you need: mdemu never requires 
 boot ROM.
 
 It is early: `docs/status.md` says what works. Each commit to main is a
-[pre-release](https://github.com/emuforge/mdemu/releases) with packages for Linux.
+[pre-release](https://github.com/emuforge/mdemu/releases) with packages for Linux,
+macOS (universal), Android and WebAssembly.
 
 - **Documentation:** <https://emuforge.org/emulators/mdemu/docs/>
 - **What games do on it:** <https://emuforge.org/emulators/mdemu/compatibility/>

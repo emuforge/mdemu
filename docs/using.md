@@ -5,9 +5,11 @@ mdemu GAME
 ```
 
 `GAME` is a cartridge (`.md`, `.gen`, `.smd`, `.bin` or `.32x`) or a disc: a `.cue` file with its
-files beside it, or a `.chd` file. Either can be in a `.zip`. `mdemu --help` has the keys and the
+files beside it, or a `.chd` file. Either can be in a `.zip`. Starting `mdemu` with no arguments
+opens a file picker to choose a game. `mdemu --help` has the keys and the
 options. The menu (F1, Escape, or the gamepad's guide button) has the settings, the buttons and
-the savestates. On Linux, the saves, states, screenshots and settings are in `~/.local/share/mdemu`;
+the savestates. On Linux, the saves, states, screenshots and settings are in `~/.local/share/mdemu`
+(and `~/Library/Application Support/mdemu` on macOS);
 `--data-dir` gives another folder.
 
 No BIOS or boot ROM is needed or read. A disc starts with mdemu's own boot code, and its first
