@@ -268,7 +268,7 @@ impl Trace {
         }
         let is_call = match cpu {
             Cpu::Console => (0x280..0x400).contains(&to) && to.is_multiple_of(4),
-            Cpu::Sub => matches!(to, 0x5F0A | 0x5F10 | 0x5F16 | 0x5F22),
+            Cpu::Sub => matches!(to, 0x5F0A | 0x5F10 | 0x5F16 | 0x5F1C | 0x5F22),
         };
         if is_call && cpu.is_game(place) && self.options.calls.contains(&self.frame) {
             let (d, a) = ([d[0], d[1], d[2]], [a[0], a[1], a[2]]);
@@ -376,12 +376,17 @@ mod tests {
         step(Cpu::Console, 0xFF_0000, 0x378, &[]);
         step(Cpu::Console, 0x900, 0x2C4, &[]);
         step(Cpu::Console, 0xFF_0000, 0x37A, &[]);
+        step(Cpu::Sub, 0x6000, 0x5F1C, &[]);
         step(Cpu::Sub, 0x6000, 0x5F22, &[]);
         set_frame(2);
         step(Cpu::Console, 0xFF_0000, 0x378, &[]);
         let call =
             |cpu, place, to| Call { frame: 0, cpu, place, to, d: [1, 2, 3], a: [11, 12, 13] };
-        let expected = [call(Cpu::Console, 0xFF_0000, 0x378), call(Cpu::Sub, 0x6000, 0x5F22)];
+        let expected = [
+            call(Cpu::Console, 0xFF_0000, 0x378),
+            call(Cpu::Sub, 0x6000, 0x5F1C),
+            call(Cpu::Sub, 0x6000, 0x5F22),
+        ];
         assert_eq!(finish().calls, expected);
     }
 }

@@ -272,11 +272,13 @@ is our own, so saves from other emulators and consoles cannot be used.
 
 ## Differences between regions
 
-Our BIOS has two:
+Our BIOS has three:
 
 - **The letter at `$1F0`** is `J`, `U` or `E`.
 - **On a Japanese console, `$364` waits** up to 185 pictures, and stops when the sub CPU first calls `$5F22`. To
   look for that, it stops the sub CPU for a moment at each picture.
+- **On a PAL/European console (`$A10001` bit 6 set),** `$2AC` sets the window nametable to `$D000` (`$8334`)
+  and `$2A4` clears `$D000` (`$50000083`), instead of `$A000` (`$8328`/`$60000082`).
 
 **It never looks at which game runs.** There is no list of games, and no code for one of them.
 

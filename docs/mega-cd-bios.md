@@ -675,6 +675,26 @@ What was found so:
   and that showed a fault in our own test program: it read the drive's state in two reads, and an interrupt
   between them could pair an old byte with a new one.
 
+- **PAL/EU window nametable in `$2AC` and `$2A4`**: watching Sega's Mega CD EU BIOS in Sega Classics Arcade
+  Collection (Europe) and Formula One World Championship - Beyond the Limit (Europe) showed that PAL consoles
+  set VDP register 3 to `$8334` (window at `$D000`) in `$2AC` and DMA-fill `$D000` (`$50000083`) in `$2A4`
+  instead of `$8328`/`$A000`. Selecting the PAL table and address via bit 6 of `$A10001` makes `$2A4` match
+  byte for byte and removes the `$2AC` divergences on EU discs.
+- **Sub CPU `$5F22` dispatch and calls** (watched at Sega's BIOS boundary via `mdemu-dev sub-watch`):
+  - `$5F22` now matches command numbers on `D0.b` instead of `D0.w`, fixing 16 discs (Dracula Unleashed and
+    Sherlock Holmes Vol. I & II) that load `$81` with `moveq` (`$FFFFFF81`).
+  - **`$5F16` `D0 = 7`** (`BRMDIR`) now lists internal backup RAM files matching the 11-byte `*`/`?` pattern
+    at `A0` into `A1`, matching the `$FFFDAE` `D0 = 7` interface (called by 20 discs).
+  - **`$5F22` `$82`** (`TOCWRITE`) writes a 0-terminated table of 4-byte BCD TOC entries at `A0` (bit 7 of the
+    frame byte = data track) into the BIOS TOC returned by `$83`. Watching Sega's BIOS in Links - The Challenge
+    of Golf (USA) showed `$82` updating track 1 to `00:02:25`; implementing `$82` fixes the frame 138/161 crash
+    in both USA releases of Links.
+  - **`$5F22` `$87` and `$88`** (`CDCSTART`/`CDCSTARTP`) disable level 5, reset the CDC (`IFCTRL` `$38`/`$3A`,
+    `RESET`, `WA`/`PT` 0), clear the waiting queue, re-enable level 5 and start the CDC decoder without seeking
+    the drive (watched in Dracula Unleashed, Bouncers and Adventures of Willy Beamish).
+  - **`$5F22` `$95`** was observed to be a no-op in Sega's US and EU BIOS (Dracula Unleashed), and **`$84`**
+    sets the drive's pause-to-standby timeout with no hardware writes (AH3 - Thunderstrike).
+
 What looked like differences, and were not:
 
 - **An interrupt can come at another place** in a call that is slower in ours, as in Ishii Hisaichi no Daiseikai's
@@ -689,18 +709,20 @@ page in the [public results](https://emuforge.org/emulators/mdemu/compatibility/
 
 Still open:
 
-- **Games:** Links (2), Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
+- **Games:** Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.
-- **Calls of the console that do nothing yet:** `$2F4` is called by WonderMega Collection (550 calls) and looks related
-  to building sprites before its colours.
-- **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, what `$82` gives, and some of the numbers of `$5F22`.
+- **Calls of the console that do nothing yet:** `$2F4` (WonderMega Collection, sprite table builder), `$338`
+  (Formula One / Heavenly Symphony), `$280`/`$28C` (return to BIOS boot/BRAM menu), and `$290`/`$348`
+  (Heavy Nova Beta).
+- **Of the sub CPU:** the rest of the drive's state, how `$83` gives its answer, and remaining `$5F22` calls
+  (`$00`, `$01` tray open, `$90`, `$93`, `$96`).
 - **Saves in a cartridge:** `$FFFDAE` now uses mdemu's 128 KB RAM cartridge with our own `$5F16` file layout ([more](mega-cd-bios-internals.md#saves-in-a-cartridge)); as with internal saves, the on-cartridge layout is our own rather than Sega's.
 - **Times:** how long real calls take. Ours are choices that let games work.
-- **The real BIOS:** only the console's calls are compared with Sega's so far ([how](#watching-segas-bios)), and only
-  in the first 3,000 frames of each disc. Elsewhere, a game that works shows that our answer was good enough for what it
-  did, and not that the real one is the same. The sub CPU's calls are not compared yet.
+- **The real BIOS:** console calls are compared call-by-call with Sega's via `mdemu-dev compare`, and sub CPU
+  calls can be watched at the boundary via `mdemu-dev sub-watch` (`--features firmware`). Full sub CPU
+  call-by-call comparison is not built yet.
 
 ## How to check this, or go on with it
 

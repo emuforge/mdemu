@@ -120,6 +120,7 @@ FW=target/firmware/release/mdemu-dev
 
 $FW compare DISC.zip --firmware DUMPS --plays 3000
 $FW compare DISC.zip --firmware DUMPS --plays 3000 --detail 5 --call 2A0 --watch ram:FFFE26
+$FW sub-watch DISC.zip --firmware DUMPS --plays 1500 --call 5F22 --cmd 82 --detail 5
 $FW shot DISC.zip --firmware DUMPS --plays 3000 --at 1200 --out /tmp/original
 ```
 
