@@ -451,27 +451,42 @@ fn run(args: &[String]) -> Result<(), String> {
             }
             for log in console.take_sub_watch() {
                 let bulk = log.sub_reads >= 64;
-                let hides_u32 =
-                    |v: u32| bulk || v.to_be_bytes().iter().any(|b| log.hidden.contains(b));
-                let hides_op = |v: u16, word: bool| {
+                let hides_byte = |b: u8| bulk || log.hidden.contains(&b);
+                let fmt_u32 = |v: u32| -> String {
                     if bulk {
-                        true
-                    } else if word {
-                        v.to_be_bytes().iter().any(|b| log.hidden.contains(b))
-                    } else {
-                        log.hidden.contains(&(v as u8))
+                        return "rom".into();
                     }
-                };
-                let fmt_u32 = |v: u32| {
-                    if hides_u32(v) { "rom".into() } else { format!("{v:08X}") }
+                    let mut out = String::with_capacity(8);
+                    for b in v.to_be_bytes() {
+                        if hides_byte(b) {
+                            out.push_str("..");
+                        } else {
+                            use std::fmt::Write as _;
+                            let _ = write!(out, "{b:02X}");
+                        }
+                    }
+                    out
                 };
                 let fmt_ops = |ops: &[(u32, u16, bool)], mask: bool| -> String {
                     ops.iter()
                         .map(|&(addr, val, word)| {
-                            let v = if mask && hides_op(val, word) {
+                            let v = if !mask {
+                                if word {
+                                    format!("{val:04X}")
+                                } else {
+                                    format!("{:02X}", val as u8)
+                                }
+                            } else if bulk {
                                 "rom".into()
                             } else if word {
-                                format!("{val:04X}")
+                                let [hi, lo] = val.to_be_bytes();
+                                let a =
+                                    if hides_byte(hi) { "..".into() } else { format!("{hi:02X}") };
+                                let b =
+                                    if hides_byte(lo) { "..".into() } else { format!("{lo:02X}") };
+                                format!("{a}{b}")
+                            } else if hides_byte(val as u8) {
+                                "..".into()
                             } else {
                                 format!("{:02X}", val as u8)
                             };

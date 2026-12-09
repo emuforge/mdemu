@@ -233,6 +233,7 @@ impl SubWatch {
                 }
             } else if ((SUB_PROGRAM_END..0x0E_0000).contains(&addr)
                 || (0xFE_0000..0xFE_4000).contains(&addr))
+                && !(active.back_sp.saturating_sub(256)..active.back_sp).contains(&addr)
                 && active.log.game_writes.len() < SUB_WATCH_MAX_OPS
             {
                 active.log.game_writes.push((addr, value, word));
