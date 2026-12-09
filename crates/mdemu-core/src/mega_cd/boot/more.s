@@ -232,6 +232,10 @@ main:
         move.b  7(%a0), 0x1801B
 
         move.l  %a0, 0x18064            | Where the state is
+        moveq   #-0x7F, %d0             | Sign-extended $FFFFFF81 (Dracula Unleashed, Sherlock Holmes)
+        sub.l   %a0, %a0
+        jsr     0x5F22
+        move.l  %a0, 0x18068
         move.b  0x5E91, 0x18050         | The disc's last track
         lea     twelfth(%pc), %a0       | It goes to track 12, which is not two digits
         move.w  #0x19, %d0

@@ -906,58 +906,58 @@ status_time:
         add.l   %d1, %d0
         rts
 
-| ---- $5F22: what games call, with a number in D0 ----
+| ---- $5F22: what games call, with a number in D0's low byte ----
 call:
         st      called
-        cmp.w   #0x08, %d0
+        cmp.b   #0x08, %d0
         beq     call_pause
-        cmp.w   #0x09, %d0
+        cmp.b   #0x09, %d0
         beq     call_go_on
-        cmp.w   #0x02, %d0
+        cmp.b   #0x02, %d0
         beq     call_end
-        cmp.w   #0x10, %d0
+        cmp.b   #0x10, %d0
         beq     call_contents
-        cmp.w   #0x11, %d0
+        cmp.b   #0x11, %d0
         beq     call_play_on
-        cmp.w   #0x12, %d0
+        cmp.b   #0x12, %d0
         beq     call_play_once
-        cmp.w   #0x13, %d0
+        cmp.b   #0x13, %d0
         beq     call_play_again
-        cmp.w   #0x14, %d0
+        cmp.b   #0x14, %d0
         beq     call_play_from
-        cmp.w   #0x15, %d0
+        cmp.b   #0x15, %d0
         beq     call_seek_track
-        cmp.w   #0x83, %d0
+        cmp.b   #0x83, %d0
         beq     call_track
-        cmp.w   #0x85, %d0
+        cmp.b   #0x85, %d0
         beq     call_volume
-        cmp.w   #0x86, %d0
+        cmp.b   #0x86, %d0
         beq     call_fade
-        cmp.w   #0x03, %d0
+        cmp.b   #0x03, %d0
         beq     call_pause
-        cmp.w   #0x04, %d0
+        cmp.b   #0x04, %d0
         beq     call_go_on
-        cmp.w   #0x80, %d0
+        cmp.b   #0x80, %d0
         beq     command_is_waiting
-        cmp.w   #0x81, %d0
+        cmp.b   #0x81, %d0
         beq     call_status
-        cmp.w   #0x18, %d0
+        cmp.b   #0x18, %d0
         beq     call_seek_sector
-        cmp.w   #0x19, %d0
+        cmp.b   #0x19, %d0
         beq     call_seek_track
-        cmp.w   #0x17, %d0
+        cmp.b   #0x17, %d0
         beq     call_read_on
-        cmp.w   #0x20, %d0
+        cmp.b   #0x20, %d0
         beq     call_read
-        cmp.w   #0x89, %d0
+        cmp.b   #0x89, %d0
         beq     call_stop
-        cmp.w   #0x8A, %d0
+        cmp.b   #0x8A, %d0
         beq     data_waits
-        cmp.w   #0x8B, %d0
+        cmp.b   #0x8B, %d0
         beq     start_transfer
-        cmp.w   #0x8C, %d0
+        cmp.b   #0x8C, %d0
         beq     transfer
-        cmp.w   #0x8D, %d0
+        cmp.b   #0x8D, %d0
         beq     transfer_done
 nothing:
         bra     clear_carry
