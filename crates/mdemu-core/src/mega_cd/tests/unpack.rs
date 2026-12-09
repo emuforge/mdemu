@@ -890,6 +890,38 @@ fn default_vdp_registers_call_sets_all_15_defaults_and_copy() {
     for (reg, word) in expected {
         assert_eq!(ram[0xFDB4 / 2 + reg], word, "VDP reg {reg}");
     }
+
+    // On PAL/Europe consoles, $2AC sets Window nametable (reg 3) to $D000 ($8334) and $2A4 clears $D000
+    let mut pal =
+        Console::with(&Settings { region: Some(crate::Region::Europe), ..Settings::default() });
+    pal.call_with(
+        0x2AC,
+        &[],
+        |_| {},
+        |r, actual| {
+            r[0] = 0;
+            r[1] = r[1] & 0xFFFF_0000 | 0x9200;
+            assert_eq!(crate::mega_cd::boot::read(actual[8 + 1]), 0);
+            r[8 + 1] = actual[8 + 1];
+            r[8 + 2] = 0xFFFF_FDB4;
+        },
+    );
+    assert_eq!(pal.0.ram()[0xFDB4 / 2 + 3], 0x8334);
+    pal.write_vram(0xD000, [UNUSED; 4]);
+    pal.call_with(
+        0x2A4,
+        &[],
+        |_| {},
+        |r, actual| {
+            r[0] = 0x5000_0083;
+            r[1] = r[1] & 0xFFFF_0000 | 0x0DFF;
+            r[2] = 0;
+            assert_eq!(actual[3] >> 16, 0x940D);
+            r[3] = actual[3];
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    assert_eq!(pal.read_vram(0xD000, 4), [0; 4]);
 }
 
 #[test]

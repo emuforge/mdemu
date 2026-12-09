@@ -553,9 +553,15 @@ pad_id_steps:
 | VDP_COPY bytes match byte for byte; A1 points to our table's 0 word in ROM
 default_registers:
         lea     default_vdp_list(%pc), %a1
+        btst    #6, 0xA10001
+        beq.s   set_registers
+        lea     default_vdp_list_pal(%pc), %a1
         bra.s   set_registers
 default_vdp_list:
         .word   0x8004, 0x8124, 0x8230, 0x8328, 0x8407, 0x855C, 0x8700
+        .word   0x8A00, 0x8B00, 0x8C81, 0x8D2F, 0x8F02, 0x9011, 0x9100, 0x9200, 0x0000
+default_vdp_list_pal:
+        .word   0x8004, 0x8124, 0x8230, 0x8334, 0x8407, 0x855C, 0x8700
         .word   0x8A00, 0x8B00, 0x8C81, 0x8D2F, 0x8F02, 0x9011, 0x9100, 0x9200, 0x0000
 
 | A1 has words that set the VDP's registers, up to a 0. The copy gets them too. After it, A1 is
@@ -1316,8 +1322,11 @@ clear_planes_default:
         move.l  #0x60000003, %d0
         move.w  #0x1FFF, %d1
         bsr.s   1f
-        move.l  #0x60000002, %d0
-        move.w  #0x0DFF, %d1
+        move.l  #0x60000002, %d0        | Window $A000 (NTSC)
+        btst    #6, 0xA10001
+        beq.s   10f
+        move.l  #0x50000003, %d0        | Window $D000 (PAL/EU)
+10:     move.w  #0x0DFF, %d1
 1:      move.w  #0x8F01, (%a6)
         move.w  VDP_COPY + 2, %d3
         bset    #4, %d3
