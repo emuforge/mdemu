@@ -1106,7 +1106,62 @@ fn cartridge_saves_report_no_cartridge_when_unattached() {
         },
     );
     let sr = console.0.ram()[0xF810 / 2];
-    assert_eq!(sr & 1, 1, "carry set when no RAM cartridge is attached: sr={sr:04X}");
+    assert_eq!(sr & 0x1F, 0x01, "D0=0 without cart sets C=1, Z=0: sr={sr:04X}");
+
+    // D0 = 1 (stat) without cart: D0.l = $0000FFFF, D1.w = $FFFF (keeping upper word), C=1, Z=0
+    console.call_with(
+        0xF800,
+        &[],
+        |r| {
+            r[0] = 0x0011_0001;
+            r[1] = 0x0C13_0000;
+            r[8 + 1] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 0x0000_FFFF;
+            r[1] = 0x0C13_FFFF;
+            r[8 + 6] = 0xFFFF_F800;
+        },
+    );
+    let sr = console.0.ram()[0xF810 / 2];
+    assert_eq!(sr & 0x1F, 0x01, "D0=1 without cart sets C=1, Z=0: sr={sr:04X}");
+
+    // D0 = 2 (search) without cart: D0.w = 0, D1.w = 0, C=1, Z=0
+    console.call_with(
+        0xF800,
+        &[],
+        |r| {
+            r[0] = 0x0022_0002;
+            r[1] = 0x0C13_FFFF;
+            r[8] = buf_addr;
+        },
+        |r, _| {
+            r[0] = 0x0022_0000;
+            r[1] = 0x0C13_0000;
+            r[8 + 6] = 0xFFFF_F800;
+        },
+    );
+    let sr = console.0.ram()[0xF810 / 2];
+    assert_eq!(sr & 0x1F, 0x01, "D0=2 without cart sets C=1, Z=0: sr={sr:04X}");
+
+    // D0 = 7 (dir) without cart: D0.w = 0, D1 = (max << 16) | 0, C=0, Z=0
+    console.call_with(
+        0xF800,
+        &[],
+        |r| {
+            r[0] = 0x0000_0007;
+            r[1] = 0x0000_0064;
+            r[8] = buf_addr;
+            r[8 + 1] = buf_addr + 0x100;
+        },
+        |r, _| {
+            r[0] = 0;
+            r[1] = 0x0064_0000;
+            r[8 + 6] = 0xFFFF_F800;
+        },
+    );
+    let sr = console.0.ram()[0xF810 / 2];
+    assert_eq!(sr & 0x1F, 0x00, "D0=7 without cart sets C=0, Z=0: sr={sr:04X}");
 }
 
 #[test]

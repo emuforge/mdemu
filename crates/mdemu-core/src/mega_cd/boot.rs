@@ -120,6 +120,10 @@
 //!   after D0 = 1); D0 = 2..6 and 8 search, read, write, delete, format and verify;
 //!   D0 = 7 lists matching entries (pattern at A0 with `*`/`?`, D1 = skip << 16 | max) into A1 and
 //!   returns D0.w = 0 and D1 = (remaining << 16) | matched (or D0.w = $FFFF with carry set if full).
+//!   Without a cartridge attached (watched in Lunar: The Silver Star, Lunar: Eternal Blue, Snatcher,
+//!   Dynamic Country Club, Egawa Suguru, Pro Yakyuu Super League CD and Seima Densetsu 3x3 Eyes):
+//!   D0 = 1 returns D0.l = $0000FFFF and D1.w = $FFFF with C = 1, Z = 0; D0 = 7 returns D0.w = 0 and
+//!   D1 = (max << 16) | 0 with C = 0, Z = 0; other failing calls clear D0.w and D1.w with C = 1, Z = 0.
 //!   (Previously $FFFDAE returned carry set and D1 = 0 to report no cartridge.)
 //! - The drive's state is at the sub CPU's $5E80, where the stack ends, and games also read it there without asking
 //!   for its place. The Ninja Warriors starts music, and then waits for the byte at $5E80: of all 256 values, only 1 lets it

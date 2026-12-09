@@ -1821,14 +1821,17 @@ vdp_registers:
 |   D0 = 0 (init):   copies "SEGA_CD_ROM\0" (12 bytes) to (A1); returns D0 = size byte ($400001),
 |                    D1 = 12 and C = 0 if formatted (D1 = 1, C = 1 if unformatted; D1 = 0 if none)
 |   D0 = 1 (stat):   copies "SEGA_CD_ROM\0" to (A1), stores free blocks x4 at $FFFEDE..$FFFEE5,
-|                    returns D0 = free blocks, D1 = file count, C = 0
+|                    returns D0 = free blocks, D1 = file count, C = 0 (or D0.l = $0000FFFF,
+|                    D1.w = $FFFF, C = 1, Z = 0 when no cartridge is attached, seen in Lunar,
+|                    Snatcher, Dynamic Country Club and Seima Densetsu 3x3 Eyes)
 |   D0 = 2 (search): 11-byte name at A0 -> D0 = blocks, D1 = flag, C = 0 (or D0 = 0, D1 = 0, C = 1)
 |   D0 = 3 (read):   11-byte name at A0 -> copies file data to A1, returns D0 = blocks, D1 = flag
 |   D0 = 4 (write):  header at A0 (11-byte name, flag, blocks.w), data at A1 -> D0 = blocks, C = 0
 |   D0 = 5 (delete): 11-byte name at A0 -> compacts remaining files, D0 = 0, D1 = 0, C = 0
 |   D0 = 6 (format): zeroes cartridge and writes formatted footer, D0 = 0, D1 = 0, C = 0
 |   D0 = 7 (dir):    11-byte pattern at A0, D1 = (skip << 16) | max, writes 16-byte entries to A1,
-|                    returns D0 = 0, D1.w = remaining slots, C = 0 (or D0 = $FFFF, C = 1 if full)
+|                    returns D0 = 0, D1 = (remaining << 16) | matched, C = 0 (or D0 = $FFFF, C = 1
+|                    if full; without a cartridge, returns D0.w = 0, D1 = (max << 16) | 0, C = 0)
 |   D0 = 8 (verify): 11-byte name at A0, data at A1 -> C = 0 if identical, C = 1 otherwise
         .equ    CART_SIZE, 0x400001
         .equ    CART_RAM, 0x600001
@@ -1855,13 +1858,13 @@ cartridge_saves:
         lsl.l   #6, %d3
         movea.l %d3, %a6                | A6 = footer byte offset (0x1FFC0 for 128 KB)
         tst.w   %d4
-        beq.s   cart_init
+        beq.w   cart_init
         cmp.w   #6, %d4
         beq.w   cart_format
         bsr.w   cart_check_footer
         bne.s   cart_fail
         cmp.w   #1, %d4
-        beq.s   cart_stat
+        beq.w   cart_stat
         cmp.w   #2, %d4
         beq.w   cart_search
         cmp.w   #3, %d4
@@ -1878,14 +1881,28 @@ cart_fail:
         clr.w   %d0
         clr.w   %d1
 cart_err:
-        or.b    #1, %ccr
+        move.w  #1, %ccr
 cart_ret:
         movem.l (%sp)+, %d2-%d7/%a0-%a6
         rts
 cart_none:
+        cmp.w   #1, %d4
+        beq.w   cart_stat_none
+        cmp.w   #7, %d4
+        beq.s   cart_dir_none
         clr.w   %d0
         clr.w   %d1
         bra.s   cart_err
+cart_stat_none:
+        move.l  #0xFFFF, %d0
+        move.w  #0xFFFF, %d1
+        bra.s   cart_err
+cart_dir_none:
+        swap    %d1
+        clr.w   %d1
+        clr.w   %d0
+        move.w  #0, %ccr
+        bra.s   cart_ret
 
 cart_init:
         bsr.w   cart_copy_id
@@ -1916,7 +1933,7 @@ cart_stat:
 
 cart_search:
         bsr.w   cart_find_file
-        bne.s   cart_fail
+        bne.w   cart_fail
         move.w  %d4, %d0
         move.l  %d5, %d3
         add.l   #11, %d3

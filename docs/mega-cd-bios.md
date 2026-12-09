@@ -694,6 +694,11 @@ What was found so:
     the drive (watched in Dracula Unleashed, Bouncers and Adventures of Willy Beamish).
   - **`$5F22` `$95`** was observed to be a no-op in Sega's US and EU BIOS (Dracula Unleashed), and **`$84`**
     sets the drive's pause-to-standby timeout with no hardware writes (AH3 - Thunderstrike).
+- **`$FFFDAE` without a RAM cartridge** (watched in Lunar: The Silver Star, Lunar: Eternal Blue, Snatcher,
+  Dynamic Country Club, Egawa Suguru, Pro Yakyuu Super League CD and Seima Densetsu 3x3 Eyes): `D0 = 1`
+  (`BRMSTAT`) returns `D0.l = $0000FFFF`, `D1.w = $FFFF`, `C = 1`, `Z = 0`; `D0 = 7` (`BRMDIR`) returns
+  `D0.w = 0`, `D1 = (max << 16) | 0`, `C = 0`, `Z = 0`; and other failing calls clear `Z` while setting `C`.
+  This clears the `$FFFDAE` no-cartridge register divergences across all 13 affected discs.
 
 What looked like differences, and were not:
 
