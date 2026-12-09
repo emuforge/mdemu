@@ -1429,10 +1429,7 @@ fn run_objects_invokes_handlers_and_builds_clipped_sprites() {
 
     // Routine table at Word RAM + $C020 (indexed by 0(%a0) & $7FFC, so entry +4 points to handler)
     let table_addr = Console::FROM + 0xC020;
-    console.write(
-        table_addr,
-        [0x0000, 0x0000, (handler_addr >> 16) as u16, handler_addr as u16],
-    );
+    console.write(table_addr, [0x0000, 0x0000, (handler_addr >> 16) as u16, handler_addr as u16]);
     // Set OBJ_TABLE ($FFFE34) = table_addr
     {
         let mem = &mut console.0.bus_for_tests().memory;
