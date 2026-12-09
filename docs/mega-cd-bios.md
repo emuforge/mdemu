@@ -694,6 +694,11 @@ What was found so:
     the drive (watched in Dracula Unleashed, Bouncers and Adventures of Willy Beamish).
   - **`$5F22` `$95`** was observed to be a no-op in Sega's US and EU BIOS (Dracula Unleashed), and **`$84`**
     sets the drive's pause-to-standby timeout with no hardware writes (AH3 - Thunderstrike).
+  - **`$5F22` `$00`**, **`$90`**, **`$93`** and **`$96`** (`DRVINIT`, `SCDSTOP`, `SCDPQ`, `CDCSETMODE`):
+    watched at Sega's BIOS boundary in Flashback (`$00`), Starblade (`$90`, clears bit 6 of `$FF8033` and
+    leaves `D0.b = $40`), Wing Commander and Yumimi Mix (`$93`, returns `A1 = $5E8C`), and 3 Ninjas Kick Back,
+    Dracula Unleashed, Ecco the Dolphin (US/EU/JP), Iron Helix and Radical Rex (`$96`, 132 discs: sets
+    `D0.b = $58`, `D1.w = (D1 & $0F) << 2`, `N = 1`, `C = 1`, with zero hardware I/O).
 - **`$FFFDAE` without a RAM cartridge** (watched in Lunar: The Silver Star, Lunar: Eternal Blue, Snatcher,
   Dynamic Country Club, Egawa Suguru, Pro Yakyuu Super League CD and Seima Densetsu 3x3 Eyes): `D0 = 1`
   (`BRMSTAT`) returns `D0.l = $0000FFFF`, `D1.w = $FFFF`, `C = 1`, `Z = 0`; `D0 = 7` (`BRMDIR`) returns

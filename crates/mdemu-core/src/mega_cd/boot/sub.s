@@ -909,6 +909,8 @@ status_time:
 | ---- $5F22: what games call, with a number in D0's low byte ----
 call:
         st      called
+        cmp.b   #0x00, %d0
+        beq     call_contents
         cmp.b   #0x08, %d0
         beq     call_pause
         cmp.b   #0x09, %d0
@@ -965,8 +967,37 @@ call:
         beq     transfer
         cmp.b   #0x8D, %d0
         beq     transfer_done
+        cmp.b   #0x90, %d0
+        beq     call_scd_stop
+        cmp.b   #0x93, %d0
+        beq     call_scd_pq
+        cmp.b   #0x96, %d0
+        beq     call_cdc_set_mode
 nothing:
         bra     clear_carry
+
+| $90 (SCDSTOP): disables the subcode interrupt (bit 6 of $FF8033), leaving D0.b = $40 and C = 0.
+| Watched at Sega's BIOS boundary in Starblade (USA)
+call_scd_stop:
+        move.b  #0x40, %d0
+        bclr    #6, 0xFF8033
+        bra     clear_carry
+
+| $93 (SCDPQ): returns A1 pointing to status_block + 12 ($5E8C) with C = 0.
+| Watched at Sega's BIOS boundary in Wing Commander (USA) and Yumimi Mix (Japan)
+call_scd_pq:
+        lea     status_block + 12, %a1
+        bra     clear_carry
+
+| $96 (CDCSETMODE): sets D0.b = $58 and D1.w = (D1.w & $000F) << 2 with N = 1, C = 1.
+| Watched at Sega's BIOS boundary in 3 Ninjas Kick Back, Dracula Unleashed, Ecco the Dolphin
+| (US/EU/JP), Iron Helix and Radical Rex (0 hardware I/O writes in all 3 BIOS regions)
+call_cdc_set_mode:
+        move.b  #0x58, %d0
+        and.w   #0x000F, %d1
+        lsl.w   #2, %d1
+        move.w  #9, %ccr
+        rts
 
 | The table of contents was read at the start. This shows the state in which it is read for a
 | while, as games wait for it and then for its end

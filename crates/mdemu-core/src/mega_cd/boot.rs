@@ -153,6 +153,7 @@
 //!
 //!   | D0 | What it does |
 //!   |---|---|
+//!   | $00 | Initializes the drive and re-reads the table of contents like $10 (watched at Sega's BIOS boundary in Flashback - The Quest for Identity) |
 //!   | $02 | What plays or is read ends, and the drive's state is 0 until something else is asked for, but for a pause. Spider-Man and Lethal Enforcers call it in each picture while the state is 5. The drive is only paused, which is our own: two versions of Lethal Enforcers II do not go on when it is stopped |
 //!   | $03, $04 | The drive pauses, and goes on. Music still ends as it would |
 //!   | $08, $09 | The same here. Dragon's Lair calls them when a player pauses it and goes on, and waits for the drive to play. Lunar: Eternal Blue waits for a pause after $08 |
@@ -173,8 +174,10 @@
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
 //!   | $87, $88 | Resets the CDC (`IFCTRL` $38/$3A, `RESET`, `WA`/`PT` 0), clears the waiting queue, enables level 5 and starts decoding (`CTRL0` $A4 when reading or $A0 otherwise, `CTRL1` $F8) without seeking the drive. Watched at Sega's BIOS boundary in Dracula Unleashed ($87), Bouncers ($88) and Adventures of Willy Beamish ($88) |
 //!   | $89 | Stops the decoder, and forgets its sectors |
+//!   | $90 | Disables the subcode interrupt (clears bit 6 of `$FF8033`), leaving D0.b = `$40` and carry clear. Watched at Sega's BIOS boundary in Starblade (USA) |
+//!   | $93 | Returns P/Q subcode pointer `A1 = $5E8C` (`status_block + 12`) with carry clear. Watched at Sega's BIOS boundary in Wing Commander (USA) and Yumimi Mix (Japan) |
 //!   | $95 | No-op in Sega's US and EU BIOS (watched at the boundary in Dracula Unleashed: 0 BIOS data reads, 0 I/O or memory writes, flags unchanged) |
-//!   | $96 | Nothing that was seen. Dungeon Master II takes a sector with $8B after it, and Championship Soccer '94 calls it again and again while it waits for sectors that it asked for before, so it does not stop the read. What it does is not known |
+//!   | $96 | Sets `D0.b = $58`, `D1.w = (D1.w & $0F) << 2` (keeping D1's upper word), and CCR = `$09` (N=1, C=1) with no hardware I/O writes. Watched at Sega's BIOS boundary across US, EU and JP BIOSes in 3 Ninjas Kick Back, Dracula Unleashed, Ecco the Dolphin, Iron Helix and Radical Rex (132 discs call it) |
 //!   | $8A | Sets carry when no sector waits. Or D0 is 0: Dark Wizard goes on with any value without bits 3 and 7 that was tried, and not with two that have them |
 //!   | $8B | Takes one, and starts to send it where the decoder's mode says. Its time and mode come back in D0. DMA does not have them, and a CPU reads them first: Keio Flying Squadron and Lunar: Eternal Blue read 1,026 words themselves. Earthworm Jim calls this again for the next one, without $8D, until it has the one that it wants |
 //!   | $8C | Reads it: those four bytes to A1, and 2,048 to A0, and both go on |

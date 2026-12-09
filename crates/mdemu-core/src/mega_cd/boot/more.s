@@ -311,6 +311,35 @@ again:  sf      ended
         scs     0x1807E
         move.b  0xFF8033, 0x1807F
 
+        | $5F22 $00 (DRVINIT): shows reading-TOC state ($20) and clears carry
+        move.w  #0x00, %d0
+        jsr     0x5F22
+        scs     0x18080
+        move.b  0x5E80, 0x18081
+
+        | $5F22 $90 (SCDSTOP): clears bit 6 of $FF8033, leaves D0.b = $40 and C = 0
+        bset    #6, 0xFF8033
+        move.w  #0x90, %d0
+        jsr     0x5F22
+        scs     0x18082
+        move.b  %d0, 0x18083
+        move.b  0xFF8033, 0x18084
+
+        | $5F22 $93 (SCDPQ): returns A1 = $5E8C and C = 0
+        sub.l   %a1, %a1
+        move.w  #0x93, %d0
+        jsr     0x5F22
+        scs     0x18085
+        move.l  %a1, 0x18088
+
+        | $5F22 $96 (CDCSETMODE): sets D0.b = $58, D1.w = (D1 & $0F) << 2, CCR = $09 (N=1, C=1)
+        move.l  #0xFFFF00FB, %d1
+        move.l  #0x00000096, %d0
+        jsr     0x5F22
+        move.w  %sr, 0x1808C
+        move.w  %d0, 0x1808E
+        move.l  %d1, 0x18090
+
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 

@@ -849,6 +849,18 @@ fn our_code_does_more_of_what_games_call() {
         assert_ne!(prg[0x1807C / 2] & 0x20, 0);
         assert_eq!(prg[0x1807E / 2] >> 8, 0);
         assert_ne!(prg[0x1807E / 2] & 0x20, 0);
+        // $5F22 $00 (DRVINIT) clears carry and reports reading-TOC state ($20)
+        assert_eq!(prg[0x18080 / 2].to_be_bytes(), [0, 0x20]);
+        // $5F22 $90 (SCDSTOP) clears carry, sets D0.b = $40, and clears bit 6 of $FF8033
+        assert_eq!(prg[0x18082 / 2].to_be_bytes(), [0, 0x40]);
+        assert_eq!(prg[0x18084 / 2] >> 8 & 0x40, 0);
+        // $5F22 $93 (SCDPQ) clears carry and returns A1 = $5E8C (status_block + 12)
+        assert_eq!(prg[0x18084 / 2] & 0xFF, 0);
+        assert_eq!(long(0x18088), 0x5E8C);
+        // $5F22 $96 (CDCSETMODE) sets D0.b = $58, D1.w = (D1 & $0F) << 2, and CCR = $09 (N=1, C=1)
+        assert_eq!(prg[0x1808C / 2] & 0x1F, 0x09);
+        assert_eq!(prg[0x1808E / 2], 0x0058);
+        assert_eq!(long(0x18090), 0xFFFF_002C);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last
