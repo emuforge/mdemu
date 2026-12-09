@@ -9,6 +9,10 @@
         .equ    WAITS, 0xFFFE26         | Not 0 while a game waits for a picture
         .equ    NEW_COLOURS, 0xFFFE29   | Whether they go to the VDP
         .equ    RANDOM, 0xFFFE2A        | 16-bit PRNG state ($33C)
+        .equ    OBJ_STRIDE, 0xFFFE2C    | Object struct stride ($2F4)
+        .equ    SPRITE_END, 0xFFFE30    | End of written sprite buffer ($2F4)
+        .equ    OBJ_TABLE, 0xFFFE34     | Object routine table pointer ($2F4)
+        .equ    SPRITE_NEXT, 0xFFFE38   | Next sprite link index ($2F4)
         .equ    COLOURS, 0xFFFB80       | 64 of them
         .equ    FADE_FIRST, 0xFFFE46    | A fade's first colour, how many there are less one, how
         .equ    FADE_COUNT, 0xFFFE47    | dark they are yet (14 to 0), and where they are
@@ -121,6 +125,8 @@
         bra.w   dma_word_ram
         .elseif n == 0x2F0
         bra.w   unpack_tiles
+        .elseif n == 0x2F4
+        bra.w   run_objects
         .elseif n == 0x2EC
         bra.w   unpack_tiles_vdp
         .elseif n == 0x2A0
@@ -2351,7 +2357,89 @@ cart_footer_data:
         .ascii  "RAM_CARTRIDGE___"
         .balign 2
 
-        .org    0x2000                  | The sub CPU's code, which the console copies. boot.rs has the place too
+| $2F4: runs D0+1 object slots from A0 (stride D1.w) and builds VDP sprite entries starting at A1.
+| Each active object (0(%a0) != 0) invokes the game routine at (OBJ_TABLE + (0(%a0) & $7FFC)) with
+| A0 pointing to the object, then if 0(%a0) and 4(%a0) are non-zero emits (byte 0 + 1) sprites from
+| the 6-byte piece table at 4(%a0) + 2 (signed Y offset, size, tile/attr added to 0x18(%a0), signed
+| X offset, signed H-flipped X offset). Terminates the sprite link chain, stores end pointer at
+| $FFFE30 and next link at $FFFE38, and leaves D0.w = $FFFF, D6.w = next link, A0 past the last
+| object, A1 past the last piece table, A2 = sprite end pointer, and Z set. Watched in Sega's BIOS
+| in WonderMega Collection (Japan) (Rev 2)
+run_objects:
+        movem.l %d5/%d7/%a3, -(%sp)
+        move.l  %a1, %a2
+        moveq   #1, %d6                 | Next sprite link number (1..80)
+        moveq   #0, %d2
+        move.w  %d1, %d2
+        move.l  %d2, OBJ_STRIDE
+1:      move.w  (%a0), %d2
+        beq.w   5f
+        and.w   #0x7FFC, %d2
+        beq.s   2f
+        movem.l %d0-%d1/%d6/%a0/%a2, -(%sp)
+        movea.l OBJ_TABLE, %a3
+        movea.l (%a3, %d2.w), %a3
+        jsr     (%a3)
+        movem.l (%sp)+, %d0-%d1/%d6/%a0/%a2
+        tst.w   (%a0)
+        beq.w   5f
+2:      btst    #1, 2(%a0)              | Bit 1 of flags byte = hidden
+        bne.w   5f
+        move.l  4(%a0), %d2
+        beq.w   5f
+        movea.l %d2, %a1
+        moveq   #0, %d5
+        move.b  (%a1)+, %d5             | Piece count - 1
+        addq.l  #1, %a1                 | Skip padding byte
+        moveq   #0, %d2
+        move.w  0x0C(%a0), %d2          | Object Y
+        moveq   #0, %d3
+        move.w  0x08(%a0), %d3          | Object X
+        move.w  0x18(%a0), %d7          | Base tile/attr
+3:      cmp.w   #81, %d6
+        bcc.s   5f
+        btst    #11, %d7                | H-flip uses byte 5 for X offset
+        bne.s   31f
+        move.b  4(%a1), %d4
+        bra.s   32f
+31:     move.b  5(%a1), %d4
+32:     ext.w   %d4
+        add.w   %d3, %d4                | Sprite X
+        and.l   #0xFFFF, %d4
+        sub.w   #0x0041, %d4
+        cmp.w   #0x017E, %d4            | Clip X outside $0041..$01BF
+        bhi.s   33f
+        add.w   #0x0041, %d4
+        move.w  %d4, 6(%a2)             | Sprite X
+        move.b  (%a1), %d4
+        ext.w   %d4
+        add.w   %d2, %d4                | Sprite Y
+        move.w  %d4, (%a2)
+        move.b  1(%a1), 2(%a2)          | Sprite size
+        move.b  %d6, 3(%a2)             | Sprite link
+        addq.w  #1, %d6
+        move.w  2(%a1), %d4
+        add.w   %d7, %d4
+        move.w  %d4, 4(%a2)             | Sprite tile/attr
+        move.w  6(%a2), %d4
+        sub.w   #0x0041, %d4
+        addq.l  #8, %a2
+33:     addq.l  #6, %a1
+        dbra    %d5, 3b
+5:      adda.w  %d1, %a0
+        dbra    %d0, 1b
+        cmp.w   #1, %d6
+        beq.s   6f
+        clr.b   -5(%a2)                 | Terminate sprite link list
+        bra.s   7f
+6:      clr.l   (%a2)                   | Empty sprite table
+7:      move.l  %a2, SPRITE_END
+        move.w  %d6, SPRITE_NEXT
+        movem.l (%sp)+, %d5/%d7/%a3
+        move.w  #4, %ccr                | Z set
+        rts
+
+        .org    0x4000                  | The sub CPU's code, which the console copies. boot.rs has the place too
 sub_code:
         .incbin "sub.bin"
         .balign 2

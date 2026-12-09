@@ -1416,3 +1416,107 @@ fn cartridge_saves_support_init_stat_write_read_dir_verify_delete_and_format() {
         },
     );
 }
+
+#[test]
+fn run_objects_invokes_handlers_and_builds_clipped_sprites() {
+    let mut console = Console::new();
+    // Handler at Word RAM + $C000: sets 0x08(%a0) = $0180 (X) and 0x0C(%a0) = $00F8 (Y), then rts
+    //   move.w #0x0180, 8(%a0)  -> 317C 0180 0008
+    //   move.w #0x00F8, 12(%a0) -> 317C 00F8 000C
+    //   rts                     -> 4E75
+    let handler_addr = Console::FROM + 0xC000;
+    console.write(handler_addr, [0x317C, 0x0180, 0x0008, 0x317C, 0x00F8, 0x000C, 0x4E75]);
+
+    // Routine table at Word RAM + $C020 (indexed by 0(%a0) & $7FFC, so entry +4 points to handler)
+    let table_addr = Console::FROM + 0xC020;
+    console.write(
+        table_addr,
+        [0x0000, 0x0000, (handler_addr >> 16) as u16, handler_addr as u16],
+    );
+    // Set OBJ_TABLE ($FFFE34) = table_addr
+    {
+        let mem = &mut console.0.bus_for_tests().memory;
+        mem.write_main::<true>(0xFE34, (table_addr >> 16) as u16);
+        mem.write_main::<true>(0xFE36, table_addr as u16);
+    }
+
+    // Piece table at Word RAM + $C040: 3 pieces (count-1 = 2, pad = 0):
+    //   piece 0: Y=-8 ($F8), size=$0F, tile=$2800, X=+16 ($10), Xflip=-48 ($D0) -> visible
+    //   piece 1: Y=+8 ($08), size=$05, tile=$2810, X=+64 ($40 -> $01C0 clipped), Xflip=-32 ($E0 -> $0160 visible)
+    //   piece 2: Y=+0 ($00), size=$03, tile=$2018, X=-16 ($F0), Xflip=+8 ($08) -> visible
+    let pieces_addr = Console::FROM + 0xC040;
+    console.write(
+        pieces_addr,
+        [
+            0x0200, // 3 pieces
+            0xF80F, 0x2800, 0x10D0, // piece 0
+            0x0805, 0x2810, 0x40E0, // piece 1
+            0x0003, 0x2018, 0xF008, // piece 2
+        ],
+    );
+
+    // 4 object slots at Word RAM + $C100 (stride $40):
+    //   obj 0: id=4 (calls handler -> X=$0180, Y=$00F8), flags=0, pieces=pieces_addr, attr=$8000
+    //   obj 1: id=0 (inactive, skipped)
+    //   obj 2: id=4, flags=$0200 (bit 1 hidden -> handler runs, no sprites drawn)
+    //   obj 3: id=4, flags=0, pieces=pieces_addr, attr=$8800 (H-flip bit 11 -> byte 5 X offsets)
+    let objs = Console::FROM + 0xC100;
+    let p_hi = (pieces_addr >> 16) as u16;
+    let p_lo = pieces_addr as u16;
+    // Obj 0
+    console.write(objs, [0x0004, 0x0000, p_hi, p_lo]);
+    console.write(objs + 0x18, [0x8000]);
+    // Obj 1: zeroed
+    console.write(objs + 0x40, [0x0000; 16]);
+    // Obj 2: hidden
+    console.write(objs + 0x80, [0x0004, 0x0200, p_hi, p_lo]);
+    console.write(objs + 0x80 + 0x18, [0x8000]);
+    // Obj 3: H-flipped (piece 0: X=$0150, piece 1: X=$0160 visible, piece 2: X=$0188)
+    console.write(objs + 0xC0, [0x0004, 0x0000, p_hi, p_lo]);
+    console.write(objs + 0xC0 + 0x18, [0x8800]);
+
+    let sprites = 0xFFFF_F900_u32;
+    console.call_with(
+        0x02F4,
+        &[],
+        |r| {
+            r[0] = 3; // 4 objects (count - 1)
+            r[1] = 0x0040; // stride
+            r[8] = objs;
+            r[8 + 1] = sprites;
+        },
+        |r, _| {
+            r[0] = 0x0000_FFFF;
+            r[2] = 0x0000_00F8;
+            r[3] = 0x0000_0180;
+            r[4] = 0x0000_0188 - 0x0041;
+            r[6] = 6; // 5 sprites written -> next link = 6
+            r[8] = objs + 4 * 0x40;
+            r[8 + 1] = pieces_addr + 2 + 3 * 6;
+            r[8 + 2] = sprites + 5 * 8;
+        },
+    );
+
+    let ram = console.0.ram();
+    // Obj 0 produced 2 sprites (piece 1 clipped at X=$01C0), Obj 3 produced 3 sprites = 5 total
+    let got: Vec<[u16; 4]> = (0..5)
+        .map(|i| {
+            let base = (0xF900 + i * 8) / 2;
+            [ram[base], ram[base + 1], ram[base + 2], ram[base + 3]]
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![
+            [0x00F0, 0x0F01, 0xA800, 0x0190], // obj 0 piece 0
+            [0x00F8, 0x0302, 0xA018, 0x0170], // obj 0 piece 2
+            [0x00F0, 0x0F03, 0xB000, 0x0150], // obj 3 piece 0 (Xflip=-48 -> $0150)
+            [0x0100, 0x0504, 0xB010, 0x0160], // obj 3 piece 1 (Xflip=-32 -> $0160)
+            [0x00F8, 0x0300, 0xA818, 0x0188], // obj 3 piece 2 (link terminated = 0)
+        ]
+    );
+    // $FFFE30 = end pointer, $FFFE38 = next link
+    assert_eq!(ram[0xFE30 / 2], 0xFFFF);
+    assert_eq!(ram[0xFE32 / 2], 0xF928);
+    assert_eq!(ram[0xFE38 / 2], 6);
+}

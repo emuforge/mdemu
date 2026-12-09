@@ -699,6 +699,15 @@ What was found so:
   (`BRMSTAT`) returns `D0.l = $0000FFFF`, `D1.w = $FFFF`, `C = 1`, `Z = 0`; `D0 = 7` (`BRMDIR`) returns
   `D0.w = 0`, `D1 = (max << 16) | 0`, `C = 0`, `Z = 0`; and other failing calls clear `Z` while setting `C`.
   This clears the `$FFFDAE` no-cartridge register divergences across all 13 affected discs.
+- **Console `$2F4` (object runner and sprite builder)** (watched in WonderMega Collection (Japan) (Rev 2)):
+  runs `D0 + 1` object slots from `A0` (stride `D1.w`), invoking each active object's game callback from the
+  table at `$FFFE34` and building its VDP sprite attribute table entries at `A1` from the 6-byte piece list at
+  `4(%a0)` (with bit 1 of `2(%a0)` hiding sprites, bit 11 of `0x18(%a0)` selecting the H-flipped X offset, and X
+  clipped to `$0041..$01BF`). Moving `SUB_CODE` to `$4000` provides room in `main.s`. All 550 `$2F4` calls in
+  WonderMega Collection now match with zero RAM or register differences, restoring its animated menu sprites.
+- **Console `$338`** (Formula One World Championship - Beyond the Limit and Heavenly Symphony): watched across
+  600 frames of V-blank calls inside `$308` under Sega's BIOS with zero port, memory or register differences
+  against `rts`.
 
 What looked like differences, and were not:
 
