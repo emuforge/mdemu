@@ -738,6 +738,35 @@ near:   lea     first(%pc), %a0
         lea     file_b(%pc), %a0
         moveq   #5, %d0                 | 52: the last thing is to delete it
         bsr     saves
+
+        | $5F16 D0 = 7 (directory listing): 9 files remain (TEST_FILE_0..2, 4..9)
+        lea     pat_star(%pc), %a0      | Overflow: 9 - 2 = 7 > 4
+        lea     0x16740, %a1
+        move.l  #0x00020004, %d1
+        moveq   #7, %d0
+        jsr     0x5F16
+        scs     0x16700
+        move.w  %d0, 0x16702
+        move.l  %d1, 0x16704
+
+        lea     pat_qmark(%pc), %a0     | Skip 7, max 4 -> TEST_FILE_8 and TEST_FILE_9
+        lea     0x16740, %a1
+        move.l  #0x00070004, %d1
+        moveq   #7, %d0
+        jsr     0x5F16
+        scs     0x16710
+        move.w  %d0, 0x16712
+        move.l  %d1, 0x16714
+
+        lea     pat_none(%pc), %a0      | No matches
+        lea     0x16780, %a1
+        moveq   #4, %d1
+        moveq   #7, %d0
+        jsr     0x5F16
+        scs     0x16720
+        move.w  %d0, 0x16722
+        move.l  %d1, 0x16724
+
         move.w  #0xAAAA, 0x16100
 
         | The contents are read for a while, and then they are not
@@ -971,6 +1000,15 @@ file_b_larger:
         .byte   0, 0, 110
 file_c: .ascii  "TEST_FILE_C"
         .byte   0xFF, 0, 1
+pat_star:
+        .ascii  "TEST_FILE_*"
+        .byte   0
+pat_qmark:
+        .ascii  "TEST_FILE_?"
+        .byte   0
+pat_none:
+        .ascii  "NO_SUCH_***"
+        .byte   0
 
 | The drive's state, in D2
 state:

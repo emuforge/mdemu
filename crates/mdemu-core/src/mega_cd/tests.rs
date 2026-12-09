@@ -592,6 +592,17 @@ fn saves_were_right(console: &mut MegaDrive) {
     }
     assert!((0..0x800).all(|n| byte(0x50000 + n) == byte(0x15000 + n)));
     assert!((110 * 64..110 * 64 + 64).all(|n| byte(0x50000 + n) == 0));
+    // $5F16 D0 = 7 (directory listing): overflow, wildcard + skip, and empty match
+    let long = |at: usize| u32::from(prg[at / 2]) << 16 | u32::from(prg[at / 2 + 1]);
+    assert_eq!((prg[0x16700 / 2] >> 8, prg[0x16702 / 2], prg[0x16706 / 2]), (0xFF, 0xFFFF, 0));
+    assert_eq!((prg[0x16710 / 2] >> 8, prg[0x16712 / 2], long(0x16714)), (0, 0, 0x0002_0002));
+    assert_eq!((prg[0x16720 / 2] >> 8, prg[0x16722 / 2], long(0x16724)), (0, 0, 0x0004_0000));
+    let mut entries = [0u8; 32];
+    for (i, slot) in entries.iter_mut().enumerate() {
+        *slot = byte(0x16740 + i);
+    }
+    assert_eq!(&entries[..16], b"TEST_FILE_8\xFF\x00\x01\x00\x00");
+    assert_eq!(&entries[16..32], b"TEST_FILE_9\xFF\x00\x01\x00\x00");
     // The memory says it too, and the app keeps it
     let footer = &console.save()[0x1FC0..0x2000];
     assert_eq!(footer[16..26], [0, 114, 0, 114, 0, 114, 0, 114, 0, 9]);

@@ -1254,6 +1254,8 @@ saves:
         beq     saves_delete
         cmp.w   #6, %d0
         beq     saves_format
+        cmp.w   #7, %d0
+        beq     saves_dir
         cmp.w   #8, %d0
         beq     saves_check
 saves_end:
@@ -1349,6 +1351,64 @@ saves_delete:
         bne     saves_end
         bsr     delete_file
         bra     saves_end
+
+| Lists files matching the 11-byte pattern at A0 (* matches the rest, ? any byte) into A1 as
+| 16-byte entries (11-byte name, 1-byte flag, 2-byte blocks, 2 zero bytes). D1 = (skip << 16) | max.
+| Returns D0.w = 0 and D1 = (remaining << 16) | matched with carry clear, or D0.w = $FFFF and
+| D1.w = 0 with carry set when more entries match than max.
+saves_dir:
+        move.l  %d1, %d3                | D3.w = max entries, D3.hi = skip
+        bsr     count_files             | D2.w = file count
+        move.l  %a1, %a5                | Output pointer
+        moveq   #0, %d4                 | Matched count
+        moveq   #0, %d6
+1:      cmp.w   %d2, %d6
+        bcc     5f
+        move.w  %d6, %d0
+        bsr     file_entry
+        place   %d5, %a3
+        move.l  %a0, %a4
+        moveq   #11 - 1, %d1
+2:      move.b  (%a4)+, %d0
+        cmp.b   #'*', %d0
+        beq     3f
+        cmp.b   #'?', %d0
+        beq     21f
+        cmp.b   (%a3), %d0
+        bne     4f
+21:     addq.l  #2, %a3
+        dbra    %d1, 2b
+3:      swap    %d3                     | Skip count in low word
+        tst.w   %d3
+        beq     31f
+        subq.w  #1, %d3
+        swap    %d3
+        bra     4f
+31:     swap    %d3                     | Remaining slots in low word
+        tst.w   %d3
+        beq     6f
+        subq.w  #1, %d3
+        addq.w  #1, %d4
+        place   %d5, %a3
+        moveq   #12 - 1, %d1            | Name (11) + flag (1)
+32:     move.b  (%a3), (%a5)+
+        addq.l  #2, %a3
+        dbra    %d1, 32b
+        move.w  %d5, %d0                | Blocks (2)
+        add.w   #14, %d0
+        bsr     read_word
+        move.w  %d0, (%a5)+
+        clr.w   (%a5)+
+4:      addq.w  #1, %d6
+        bra     1b
+5:      move.w  %d3, %d1
+        swap    %d1
+        move.w  %d4, %d1
+        clr.w   %d0
+        bra     saves_end
+6:      move.w  #0xFFFF, %d0
+        clr.w   %d1
+        bra     saves_fail
 
 | A0 has a name, a flag and how many blocks, and A1 has the data. Nothing changes when there is no
 | room for it

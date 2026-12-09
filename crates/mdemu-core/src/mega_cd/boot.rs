@@ -181,6 +181,7 @@
 //!   | 4 | Saves from A1. At A0 are a name, a flag and a word with the blocks. Nothing changes when there is no room |
 //!   | 5 | Deletes the file with the name at A0, which is a guess: no game was seen to do it |
 //!   | 6 | Formats the memory. Five of those 13 games called 0 again right after it |
+//!   | 7 | Lists matching entries (pattern at A0 with `*`/`?`, D1 = skip << 16 \| max) into A1 as 16-byte entries (name, flag, blocks, 0) and returns D0.w = 0 and D1 = (remaining << 16) \| matched, or D0.w = $FFFF with carry set if full. Seen in 20 discs (Third World War, Shin Megami Tensei, Panic!, Switch, Egawa Suguru, Make My Video, etc.); interface matches $FFFDAE D0 = 7 |
 //!   | 8 | Sets carry when the file is not the same as at A1. Shining Force does this after each save |
 //!
 //!   A block of a file with a flag has 32 bytes: Shining Force saves 99 from $D858, and its next data is
