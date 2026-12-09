@@ -844,6 +844,11 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(prg[0x18070 / 2].to_be_bytes(), [0, 0xFF]);
         assert_eq!(prg[0x18072 / 2] >> 8, 0);
         assert_eq!([long(0x18074), long(0x18078)], [0x0002_2501, 0x0130_5602]);
+        // $5F22 $87 and $88 reset the CDC, re-enable level 5 (bit 5 of $FF8033), and clear carry
+        assert_eq!(prg[0x1807C / 2] >> 8, 0);
+        assert_ne!(prg[0x1807C / 2] & 0x20, 0);
+        assert_eq!(prg[0x1807E / 2] >> 8, 0);
+        assert_ne!(prg[0x1807E / 2] & 0x20, 0);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last

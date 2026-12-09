@@ -164,6 +164,7 @@
 //!   | $83 | Where the track in D1 starts, and whether it has data. When there is none, D0 is 0: Ecco and Mickey Mania ask for one after another until then, and stop one after their last. Carry is set too, which is a guess. **How the rest comes back, in D0 and D1, is a guess** |
 //!   | $85 | D1 is the music's volume, up to $400. With its highest bit, it is the most that the volume can be, which is a guess: Batman Returns has only that one |
 //!   | $86 | The volume goes to the upper half of D1, by the lower half each 75th of a second, which is a guess |
+//!   | $87, $88 | Resets the CDC (`IFCTRL` $38/$3A, `RESET`, `WA`/`PT` 0), clears the waiting queue, enables level 5 and starts decoding (`CTRL0` $A4 when reading or $A0 otherwise, `CTRL1` $F8) without seeking the drive. Watched at Sega's BIOS boundary in Dracula Unleashed ($87), Bouncers ($88) and Adventures of Willy Beamish ($88) |
 //!   | $89 | Stops the decoder, and forgets its sectors |
 //!   | $96 | Nothing that was seen. Dungeon Master II takes a sector with $8B after it, and Championship Soccer '94 calls it again and again while it waits for sectors that it asked for before, so it does not stop the read. What it does is not known |
 //!   | $8A | Sets carry when no sector waits. Or D0 is 0: Dark Wizard goes on with any value without bits 3 and 7 that was tried, and not with two that have them |

@@ -951,6 +951,10 @@ call:
         beq     call_read_on
         cmp.b   #0x20, %d0
         beq     call_read
+        cmp.b   #0x87, %d0
+        beq     call_cdc_start
+        cmp.b   #0x88, %d0
+        beq     call_cdc_start
         cmp.b   #0x89, %d0
         beq     call_stop
         cmp.b   #0x8A, %d0
@@ -1227,6 +1231,42 @@ command_is_waiting:
 | A0 is where the drive's state is
 call_status:
         lea     status_block, %a0
+        bra     clear_carry
+
+| $87 (CDCSTART) and $88 (CDCSTARTP): resets the CDC and starts decoding without seeking the drive.
+| Watched at Sega's BIOS boundary in Dracula Unleashed ($87), Bouncers ($88) and Willy Beamish ($88)
+call_cdc_start:
+        move.w  %sr, -(%sp)
+        move.w  #0x2700, %sr
+        bclr    #5, INTERRUPTS
+        move.b  #1, CDC_ADDRESS
+        move.b  #0x38, CDC_DATA         | Abort any transfer
+        move.b  #1, CDC_ADDRESS
+        move.b  #0x3A, CDC_DATA
+        move.b  #15, CDC_ADDRESS        | Reset
+        move.b  #0, CDC_DATA
+        move.b  #1, CDC_ADDRESS
+        move.b  #0x3A, CDC_DATA         | Enable decoder interrupt and data output
+        move.b  #8, CDC_ADDRESS         | WA = 0
+        move.b  #0, CDC_DATA
+        move.b  #0, CDC_DATA
+        move.b  #12, CDC_ADDRESS        | PT = 0
+        move.b  #0, CDC_DATA
+        move.b  #0, CDC_DATA
+        clr.w   pointer
+        clr.w   must_find
+        clr.w   waiting
+        clr.w   fresh
+        clr.w   first
+        bset    #5, INTERRUPTS
+        move.b  #10, CDC_ADDRESS
+        tst.w   reading
+        bne.s   1f
+        move.b  #0xA0, CDC_DATA         | Decode without writing when no read is active
+        bra.s   2f
+1:      move.b  #0xA4, CDC_DATA         | Decode, correct and write for an active $17/$20 read
+2:      move.b  #0xF8, CDC_DATA
+        move.w  (%sp)+, %sr
         bra     clear_carry
 
 call_stop:

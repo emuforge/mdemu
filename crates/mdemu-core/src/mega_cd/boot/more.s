@@ -299,6 +299,18 @@ again:  sf      ended
         move.l  %d0, 0x18078
         move.b  %d1, 0x18072
 
+        | $5F22 $87/$88 reset the CDC, enable level 5, and clear carry
+        bclr    #5, 0xFF8033
+        move.w  #0x87, %d0
+        jsr     0x5F22
+        scs     0x1807C
+        move.b  0xFF8033, 0x1807D
+        bclr    #5, 0xFF8033
+        move.w  #0x88, %d0
+        jsr     0x5F22
+        scs     0x1807E
+        move.b  0xFF8033, 0x1807F
+
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 
