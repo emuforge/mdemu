@@ -50,6 +50,7 @@ static SETTINGS: [Setting; 4] = [
         at_reset: true,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "controllers",
@@ -60,6 +61,7 @@ static SETTINGS: [Setting; 4] = [
         at_reset: false,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "disc-32x",
@@ -71,6 +73,7 @@ static SETTINGS: [Setting; 4] = [
         at_reset: true,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
     Setting {
         name: "ram-cartridge",
@@ -81,6 +84,7 @@ static SETTINGS: [Setting; 4] = [
         at_reset: true,
         on_controls: false,
         excludes: "",
+        per_game: false,
     },
 ];
 
