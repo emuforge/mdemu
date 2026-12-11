@@ -21,9 +21,9 @@ trace = ["mdemu-core/trace"]
 firmware = ["dep:forge-firmware", "mdemu-core/firmware"]
 
 [dependencies]
-forge-app = { git = "https://github.com/emuforge/forge", rev = "529420554e3878df9f7e3786d7948060efa1bc40" }
-forge-disc = { git = "https://github.com/emuforge/forge", rev = "529420554e3878df9f7e3786d7948060efa1bc40" }
+forge-app = { git = "https://github.com/emuforge/forge", rev = "aa763e82de217eb328910a21fc2ad2e3eea65808" }
+forge-disc = { git = "https://github.com/emuforge/forge", rev = "aa763e82de217eb328910a21fc2ad2e3eea65808" }
 mdemu-core = { path = "../../crates/mdemu-core" }
 mdemu-disc = { path = "../../crates/mdemu-disc" }
 # Only with the `firmware` feature.
-forge-firmware = { git = "https://github.com/emuforge/forge", rev = "529420554e3878df9f7e3786d7948060efa1bc40", optional = true }
+forge-firmware = { git = "https://github.com/emuforge/forge", rev = "aa763e82de217eb328910a21fc2ad2e3eea65808", optional = true }

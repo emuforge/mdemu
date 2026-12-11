@@ -166,12 +166,20 @@ pub struct Bus {
     pub exact: Exact,
     /// What the processor wrote to the ports ([`crate::firmware`]).
     pub firmware_writes: crate::firmware::Writes,
+    /// Whether TMSS revision bit is exposed in `$A10001`.
+    pub tmss: bool,
+    /// Whether MD+ / MSU-MD overlay commands at `$0003F7FA`..`$0003F7FE` are captured.
+    pub md_plus_enabled: bool,
+    /// Whether the MD+ overlay is currently unlocked via `0xCD54` at `$0003F7FA`.
+    pub md_plus_overlay_open: bool,
+    /// Pending 16-bit MD+ commands written to `$0003F7FE` while the overlay is unlocked.
+    pub md_plus_commands: Vec<u16>,
 }
 
 forge_state::state_struct!(Bus {
     cartridge, memory, vdp, psg, ym2612, ports, z80_bank, z80_signals, pending_writes, cycles,
     open_bus, m68k_opcode, m68k_reset, mixer,
-} skip { s32x, mega_cd, region, behind, quiet, still, ports_count, running_mclk, stirred, z80_stirred, z80_ym2612, z80_read_ym2612, z80_interrupt, plain_end, exact, firmware_writes });
+} skip { s32x, mega_cd, region, behind, quiet, still, ports_count, running_mclk, stirred, z80_stirred, z80_ym2612, z80_read_ym2612, z80_interrupt, plain_end, exact, firmware_writes, tmss, md_plus_enabled, md_plus_overlay_open, md_plus_commands });
 
 impl Bus {
     pub fn new(
@@ -217,6 +225,10 @@ impl Bus {
             plain_end,
             exact: Exact::default(),
             firmware_writes: crate::firmware::Writes::default(),
+            tmss: false,
+            md_plus_enabled: false,
+            md_plus_overlay_open: false,
+            md_plus_commands: Vec::new(),
         }
     }
 
@@ -385,7 +397,8 @@ impl Bus {
         if self.behind + mclk >= self.quiet || self.cycles.ends_z80_wait(mclk) {
             return false;
         }
-        self.behind += self.cycles.record_68k_instruction(pc, m68k_cycles, wait, false);
+        let in_vblank = self.vdp.in_vblank();
+        self.behind += self.cycles.record_68k_instruction(pc, m68k_cycles, wait, false, in_vblank);
         true
     }
 
@@ -500,7 +513,7 @@ impl Bus {
         // Nearly all reads are of these two
         let word = if address >= 0xE00000 {
             Some(self.memory.read_main::<true>(address))
-        } else if address < self.plain_end {
+        } else if address < self.plain_end && !self.md_plus_overlay_open {
             self.cartridge.program(address)
         } else {
             None
@@ -539,6 +552,14 @@ impl Bus {
             _ => false,
         };
         self.stirred |= !only_writes_change_it;
+
+        if self.md_plus_enabled
+            && self.md_plus_overlay_open
+            && matches!(address, 0x0003F7FC..=0x0003F7FF)
+        {
+            self.open_bus = 0;
+            return 0;
+        }
 
         let value = match address {
             0x000000..=0x9FFFFF
@@ -594,10 +615,22 @@ impl Bus {
         (u8::from(self.region != Region::Japan) << 7)
             | (u8::from(self.region.timing() == TimingMode::Pal) << 6)
             | (u8::from(self.mega_cd.is_none()) << 5)
+            | u8::from(self.tmss)
     }
 
     fn apply_write<const WORD: bool>(&mut self, address: u32, value: u16) {
         let address = address & 0xFFFFFF;
+
+        if self.md_plus_enabled && WORD {
+            if address == 0x0003F7FA {
+                self.md_plus_overlay_open = value == 0xCD54;
+                return;
+            }
+            if self.md_plus_overlay_open && address == 0x0003F7FE {
+                self.md_plus_commands.push(value);
+                return;
+            }
+        }
 
         match address {
             // $A13000 and $A15000 are registers of some cartridges

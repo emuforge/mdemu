@@ -50,6 +50,8 @@ pub struct Settings {
     pub ram_cartridge: bool,
     /// What is in the first two ports.
     pub controllers: [ControllerKind; 2],
+    /// Whether TMSS hardware revision (`$A10001` bit 0) is reported.
+    pub tmss: bool,
     /// What every byte of the console's memory holds when it is turned on.
     pub ram_fill: u8,
 }
@@ -158,7 +160,8 @@ impl MegaDrive {
         settings: &Settings,
     ) -> Self {
         let ports = Ports::new(settings.controllers);
-        let bus = Bus::new(cartridge, mega_cd, region, ports, settings.ram_fill);
+        let mut bus = Bus::new(cartridge, mega_cd, region, ports, settings.ram_fill);
+        bus.tmss = settings.tmss;
         // The console does not let TAS lock the bus, so it cannot write
         let mut console = Self {
             m68k: M68000::new(false),
@@ -200,6 +203,51 @@ impl MegaDrive {
     /// Changes what is in the first two ports.
     pub fn set_controllers(&mut self, kinds: [ControllerKind; 2]) {
         self.bus.ports.set_kinds(kinds);
+    }
+
+    /// Selects YM3438 (Model 2, `true`) or YM2612 (Model 1 with DAC ladder effect, `false`).
+    pub fn set_ym3438(&mut self, enabled: bool) {
+        self.bus.ym2612.set_ladder_effect(!enabled);
+    }
+
+    /// Sets FM and PSG mix percentages (100 = stock hardware balance).
+    pub fn set_channel_volumes(&mut self, fm_percent: u16, psg_percent: u16) {
+        self.bus.mixer.set_channel_volumes(fm_percent, psg_percent);
+    }
+
+    /// Lifts or restores the VDP's per-scanline sprite and sprite-pixel caps.
+    pub fn set_no_sprite_limit(&mut self, enabled: bool) {
+        self.bus.vdp.set_no_sprite_limit(enabled);
+    }
+
+    /// Sets the 68000 CPU overclock percentage (`100` = stock hardware).
+    pub fn set_cpu_overclock(&mut self, percent: u32) {
+        self.bus.cycles.set_overclock_percent(percent);
+    }
+
+    /// Enables or disables fast CD seek timing on Mega CD discs.
+    pub fn set_cd_fast_seek(&mut self, fast: bool) {
+        if let Some(mega_cd) = &mut self.bus.mega_cd {
+            mega_cd.set_fast_seek(fast);
+        }
+    }
+
+    /// Enables or disables MD+ / MSU-MD register command capture at `$0003F7FA`..`$0003F7FE`.
+    pub fn set_md_plus_enabled(&mut self, enabled: bool) {
+        self.bus.md_plus_enabled = enabled;
+        if !enabled {
+            self.bus.md_plus_overlay_open = false;
+            self.bus.md_plus_commands.clear();
+        }
+    }
+
+    /// Drains any MD+ / MSU-MD 16-bit commands written during the last frame.
+    pub fn drain_md_plus_commands(&mut self) -> Vec<u16> {
+        if self.bus.md_plus_commands.is_empty() {
+            Vec::new()
+        } else {
+            std::mem::take(&mut self.bus.md_plus_commands)
+        }
     }
 
     /// Runs until the next picture is complete.
@@ -340,7 +388,9 @@ impl MegaDrive {
     fn pass(&mut self, pc: u32, m68k_cycles: u32, wait: bool) -> VdpTickEffect {
         let bus = &mut self.bus;
         let halted = bus.vdp_has_bus();
-        let mclk_cycles = bus.cycles.record_68k_instruction(pc, m68k_cycles, wait, halted);
+        let in_vblank = bus.vdp.in_vblank();
+        let mclk_cycles =
+            bus.cycles.record_68k_instruction(pc, m68k_cycles, wait, halted, in_vblank);
 
         bus.running_mclk = mclk_cycles;
         // This step's time is already in the cycles

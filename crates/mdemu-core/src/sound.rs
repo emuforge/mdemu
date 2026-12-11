@@ -98,9 +98,16 @@ pub struct Mixer {
     filters: [[Filter; 2]; 2],
     /// Left and right in turn, since the frame began.
     output: Vec<i16>,
+    /// Optional FM volume scale (default `1.0` = 100%, skipped from savestates).
+    fm_scale: f64,
+    /// Optional PSG volume scale (default `1.0` = 100%, skipped from savestates).
+    psg_scale: f64,
 }
 
-forge_state::state_struct!(Mixer { psg, ym2612, psg_parts, filters, output } skip { numbers });
+forge_state::state_struct!(
+    Mixer { psg, ym2612, psg_parts, filters, output }
+    skip { numbers, fm_scale, psg_scale }
+);
 
 impl Mixer {
     pub fn new(timing: TimingMode) -> Self {
@@ -115,7 +122,15 @@ impl Mixer {
             psg_parts: PSG_PARTS,
             filters: Default::default(),
             output: Vec::with_capacity(2400),
+            fm_scale: 1.0,
+            psg_scale: 1.0,
         }
+    }
+
+    /// Sets FM and PSG mix percentages (100 = stock hardware balance).
+    pub fn set_channel_volumes(&mut self, fm_percent: u16, psg_percent: u16) {
+        self.fm_scale = f64::from(fm_percent) / 100.0;
+        self.psg_scale = f64::from(psg_percent) / 100.0;
     }
 
     pub fn start_frame(&mut self) {
@@ -161,12 +176,22 @@ impl Mixer {
         let mut psg = PsgMeans { samples: &self.psg, at: 0, parts: self.psg_parts };
         // Both sides at once, each with its own numbers
         let [mut high, mut low] = self.filters_by_kind();
+        let custom_vol = self.fm_scale != 1.0 || self.psg_scale != 1.0;
         for &(left, right) in &self.ym2612[..count] {
             let pwm = pwm.as_mut().and_then(|pwm| pwm.pop()).unwrap_or_default();
             let disc = disc.as_mut().and_then(|disc| disc.pop()).unwrap_or_default();
             let psg = psg.next() * PSG_VOLUME;
             let ym2612 = [f64::from(left), f64::from(right)];
-            let mixed = [0, 1].map(|side| ym2612[side] / YM2612_MAX + psg + pwm[side] * PWM_VOLUME);
+            let mixed = if custom_vol {
+                let psg_scaled = psg * self.psg_scale;
+                [0, 1].map(|side| {
+                    (ym2612[side] / YM2612_MAX) * self.fm_scale
+                        + psg_scaled
+                        + pwm[side] * PWM_VOLUME
+                })
+            } else {
+                [0, 1].map(|side| ym2612[side] / YM2612_MAX + psg + pwm[side] * PWM_VOLUME)
+            };
             let filtered = low.next(&self.numbers[1], high.next(&self.numbers[0], mixed));
             // The Mega CD's sound does not go through the console's filters
             self.output.extend([0, 1].map(|side| to_i16(filtered[side] + disc[side])));

@@ -29,6 +29,10 @@ pub struct CycleCounters {
     pub z80_parked: bool,
     /// While it is parked, nothing that its loop reads changes by itself before this time.
     pub z80_parked_until: u64,
+    /// Optional 68000 overclock percentage (`100` = stock hardware, skipped from savestates).
+    overclock_percent: u32,
+    /// Fractional remainder for non-100% overclock master-clock scaling.
+    overclock_rem: u64,
 }
 
 forge_state::state_struct!(CycleCounters {
@@ -42,7 +46,7 @@ forge_state::state_struct!(CycleCounters {
     m68k_refresh_counter,
     vdp_owns_bus,
     z80_halt
-} skip { z80_parked, z80_parked_until });
+} skip { z80_parked, z80_parked_until, overclock_percent, overclock_rem });
 
 impl CycleCounters {
     #[inline]
@@ -60,7 +64,15 @@ impl CycleCounters {
             z80_halt: false,
             z80_parked: false,
             z80_parked_until: 0,
+            overclock_percent: 100,
+            overclock_rem: 0,
         }
+    }
+
+    /// Sets the 68000 CPU overclock percentage (`100` = stock hardware).
+    pub fn set_overclock_percent(&mut self, percent: u32) {
+        self.overclock_percent = percent.max(100);
+        self.overclock_rem = 0;
     }
 
     #[inline]
@@ -80,6 +92,7 @@ impl CycleCounters {
         m68k_cycles: u32,
         m68k_wait: bool,
         vdp_owns_bus: bool,
+        in_vblank: bool,
     ) -> u64 {
         const REGION_WAIT_CYCLES: [u32; 8] = [
             2, // $000000-$1FFFFF
@@ -115,7 +128,20 @@ impl CycleCounters {
             }
         }
 
-        let mclk_cycles = u64::from(m68k_cycles) * M68K_DIVIDER;
+        let mclk_cycles = if self.overclock_percent <= 100 || m68k_wait || in_vblank {
+            u64::from(m68k_cycles) * M68K_DIVIDER
+        } else {
+            let num = u64::from(m68k_cycles) * M68K_DIVIDER * 100 + self.overclock_rem;
+            let denom = u64::from(self.overclock_percent);
+            let q = num / denom;
+            if q == 0 {
+                self.overclock_rem = 0;
+                1
+            } else {
+                self.overclock_rem = num % denom;
+                q
+            }
+        };
         self.increment_mclk_counters(mclk_cycles, vdp_owns_bus);
 
         mclk_cycles

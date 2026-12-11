@@ -627,9 +627,11 @@ pub struct Vdp {
     /// when it just was, or before the first one.
     picture_done: bool,
     line_colors: Box<LineColors>,
+    /// Optional runtime toggle to lift per-scanline sprite and sprite-pixel caps (skipped in savestates).
+    no_sprite_limit: bool,
 }
 
-forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times, line_colors, picture_done });
+forge_state::state_struct!(Vdp { frame_buffer, cram_dots, vram, cram, vsram, fifo, dma_latency, pending_fifo_writes, control_port, state, sprite_state, registers, debug_register, latched_registers, latched_h_scroll, latched_full_screen_v_scroll, cached_sprite_attributes, latched_sprite_attributes, bg_buffers, sprite_buffers, interlaced_sprite_buffers, vdp_event_idx } skip { timing_mode, color_tables, vdp_event_times, line_colors, picture_done, no_sprite_limit });
 
 impl Vdp {
     /// `with_32x` makes its colours darker, as they are with a 32X.
@@ -672,7 +674,13 @@ impl Vdp {
             vdp_event_idx: 0,
             picture_done: false,
             line_colors: Box::new(LineColors::new()),
+            no_sprite_limit: false,
         }
+    }
+
+    /// Lifts or restores the VDP's per-scanline sprite and sprite-pixel limits.
+    pub fn set_no_sprite_limit(&mut self, enabled: bool) {
+        self.no_sprite_limit = enabled;
     }
 
     /// Whether its values fit the chip. What is worked out from its registers is made again.
@@ -1991,6 +1999,11 @@ impl Vdp {
 
     pub fn scanline(&self) -> u16 {
         self.state.scanline
+    }
+
+    #[inline]
+    pub fn in_vblank(&self) -> bool {
+        self.state.scanline >= self.registers.vertical_display_size.active_scanlines()
     }
 
     #[inline]

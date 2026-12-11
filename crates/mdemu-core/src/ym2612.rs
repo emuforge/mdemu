@@ -525,6 +525,8 @@ pub struct Ym2612 {
     csm_enabled: bool,
     output_samples: Vec<(i32, i32)>,
     waiting: Waiting,
+    /// Whether the YM2612 Model 1 DAC ladder distortion is active (`false` = YM3438 Model 2).
+    ladder_effect: bool,
 }
 
 impl Stateful for Ym2612 {
@@ -545,6 +547,7 @@ impl Stateful for Ym2612 {
             csm_enabled,
             output_samples,
             waiting: _,
+            ladder_effect: _,
         } = self;
         channels.state(io);
         dac_channel_enabled.state(io);
@@ -563,10 +566,14 @@ impl Stateful for Ym2612 {
 
 impl Ym2612 {
     pub fn new() -> Self {
-        Self::new_internal(FM_SAMPLE_DIVIDER, Vec::with_capacity(500))
+        Self::new_internal(FM_SAMPLE_DIVIDER, Vec::with_capacity(500), true)
     }
 
-    fn new_internal(sample_divider: u8, output_samples: Vec<(i32, i32)>) -> Self {
+    fn new_internal(
+        sample_divider: u8,
+        output_samples: Vec<(i32, i32)>,
+        ladder_effect: bool,
+    ) -> Self {
         Self {
             channels: array::from_fn(|_| FmChannel::default()),
             dac_channel_enabled: false,
@@ -581,7 +588,14 @@ impl Ym2612 {
             csm_enabled: false,
             output_samples,
             waiting: Waiting::default(),
+            ladder_effect,
         }
+    }
+
+    /// Enables or disables the YM2612 Model 1 DAC ladder effect (`false` selects YM3438).
+    pub fn set_ladder_effect(&mut self, enabled: bool) {
+        self.make_samples();
+        self.ladder_effect = enabled;
     }
 
     /// Whether its values fit the chip's registers.
@@ -596,7 +610,11 @@ impl Ym2612 {
 
     pub fn reset(&mut self) {
         self.make_samples();
-        *self = Self::new_internal(self.sample_divider, mem::take(&mut self.output_samples));
+        *self = Self::new_internal(
+            self.sample_divider,
+            mem::take(&mut self.output_samples),
+            self.ladder_effect,
+        );
     }
 
     // Set the address register and set group to 1 (system registers + channels 1-3)
@@ -805,9 +823,10 @@ impl Ym2612 {
                     *sample = moment.dac.unwrap_or(*sample);
                 }
             }
+            let ladder_effect = self.ladder_effect;
             for (sums, pan_enabled) in [(left, channel.l_output), (right, channel.r_output)] {
                 for (sum, &sample) in sums.iter_mut().zip(&*samples) {
-                    *sum += i32::from(Self::apply_panning(sample, pan_enabled));
+                    *sum += i32::from(Self::apply_panning(sample, pan_enabled, ladder_effect));
                 }
             }
         }
@@ -828,7 +847,10 @@ impl Ym2612 {
         self.output_samples.drain(..)
     }
 
-    fn apply_panning(sample: i16, pan_enabled: bool) -> i16 {
+    fn apply_panning(sample: i16, pan_enabled: bool, ladder_effect: bool) -> i16 {
+        if !ladder_effect {
+            return if pan_enabled { sample } else { 0 };
+        }
         let pan_enabled: i16 = pan_enabled.into();
 
         // Ladder effect emulation
@@ -967,8 +989,8 @@ mod tests {
     #[test]
     fn the_ladder_effect_moves_quiet_samples_away_from_zero() {
         for (sample, off, on) in [(0, 4, 4), (6, 4, 10), (-6, -4, -9)] {
-            assert_eq!(Ym2612::apply_panning(sample << 5, false), off << 5);
-            assert_eq!(Ym2612::apply_panning(sample << 5, true), on << 5);
+            assert_eq!(Ym2612::apply_panning(sample << 5, false, true), off << 5);
+            assert_eq!(Ym2612::apply_panning(sample << 5, true, true), on << 5);
         }
     }
 
@@ -1067,8 +1089,8 @@ mod tests {
                 } else {
                     channel.current_output
                 };
-                sums.0 += i32::from(Ym2612::apply_panning(sample, channel.l_output));
-                sums.1 += i32::from(Ym2612::apply_panning(sample, channel.r_output));
+                sums.0 += i32::from(Ym2612::apply_panning(sample, channel.l_output, true));
+                sums.1 += i32::from(Ym2612::apply_panning(sample, channel.r_output, true));
             }
             chip.output_samples.push(sums);
         }

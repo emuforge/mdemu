@@ -113,8 +113,8 @@ impl SpriteBuffers {
 
 impl SpriteBuffers {
     pub fn is_sane(&self) -> bool {
-        self.scanned_ids.len() <= 20
-            && self.sprites.len() <= 20
+        self.scanned_ids.len() <= MAX_SPRITES_PER_FRAME
+            && self.sprites.len() <= MAX_SPRITES_PER_FRAME
             && self.scanned_ids.iter().all(|&id| usize::from(id) < MAX_SPRITES_PER_FRAME)
             && self.sprites.iter().all(SpriteData::is_sane)
     }
@@ -182,7 +182,11 @@ impl Vdp {
         let cell_height = interlacing_mode.cell_height();
         let y_mask = y_position_mask(interlacing_mode);
 
-        let max_sprites_per_line = h_size.max_sprites_per_line() as usize;
+        let max_sprites_per_line = if self.no_sprite_limit {
+            h_size.sprite_table_len() as usize
+        } else {
+            h_size.max_sprites_per_line() as usize
+        };
 
         // Sprite 0 is always populated
         let mut sprite_idx = 0;
@@ -285,8 +289,11 @@ impl Vdp {
         // As above, this is an approximation; in actual hardware it depends on which VRAM access slots
         // were skipped because display was disabled
         let tiles_skipped = self.sprite_state.pixels_disabled_during_hblank.div_ceil(2);
-        let max_sprite_tiles_per_line =
-            h_size.max_sprite_tiles_per_line().saturating_sub(tiles_skipped);
+        let max_sprite_tiles_per_line = if self.no_sprite_limit {
+            u16::MAX
+        } else {
+            h_size.max_sprite_tiles_per_line().saturating_sub(tiles_skipped)
+        };
 
         let mut tiles_fetched = 0;
         let mut dot_overflow = false;
@@ -346,8 +353,10 @@ impl Vdp {
 
                 // Record what VRAM addresses were accessed during sprite tile fetching; this is needed for rendering the
                 // borders in Titan Overdrive 2
-                if tiles_fetched < max_sprite_tiles_per_line {
+                if (tiles_fetched as usize) < buffers.last_tile_addresses.len() {
                     buffers.last_tile_addresses[tiles_fetched as usize] = row_addr;
+                }
+                if tiles_fetched < max_sprite_tiles_per_line {
                     tiles_fetched += 1;
                 }
 

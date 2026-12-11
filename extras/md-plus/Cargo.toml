@@ -1,0 +1,13 @@
+[package]
+name = "md-plus"
+description = "MD+ / MSU-MD CD-quality audio track playback extra for mdemu."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true

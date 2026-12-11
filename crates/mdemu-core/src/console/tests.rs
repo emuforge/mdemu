@@ -145,7 +145,7 @@ fn sound_that_waits_for_the_end_of_a_frame_is_the_same() {
         };
         let effects = [(&mut each, true), (&mut waits, false)].map(|(console, always)| {
             let bus = &mut console.bus;
-            let mclk = bus.cycles.record_68k_instruction(0, cycles, false, false);
+            let mclk = bus.cycles.record_68k_instruction(0, cycles, false, false, false);
             while bus.cycles.should_tick_z80() {
                 bus.cycles.z80_cycle();
             }

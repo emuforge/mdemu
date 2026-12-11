@@ -149,6 +149,11 @@ impl MegaCd {
         self.sub_cpu_wait < 1 << 16 && self.bus.is_sane()
     }
 
+    /// Enables or disables fast CD seek timing.
+    pub fn set_fast_seek(&mut self, fast: bool) {
+        self.bus.drive.set_fast_seek(fast);
+    }
+
     /// Nothing is late after a state was loaded, and nothing is known that is not in it.
     fn loaded(&mut self) {
         self.bus.loaded();

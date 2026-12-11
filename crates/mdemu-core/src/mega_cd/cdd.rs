@@ -233,12 +233,14 @@ pub struct CdDrive {
     fader_volume: u16,
     current_volume: u16,
     divider_75hz: u16,
+    /// Optional fast-seek mode (caps seek latency to minimum safe 7 clocks, skipped from savestates).
+    fast_seek: bool,
 }
 
 forge_state::state_struct!(CdDrive {
     sector, state, report_type, next_clock_play, interrupt_pending, status, audio_sample_idx,
     loaded_audio_sector, fader_volume, current_volume, divider_75hz,
-} skip { disc });
+} skip { disc, fast_seek });
 
 impl CdDrive {
     pub fn new(disc: Option<Inserted>) -> Self {
@@ -255,7 +257,13 @@ impl CdDrive {
             fader_volume: 0,
             current_volume: 0,
             divider_75hz: DIVIDER_75HZ,
+            fast_seek: false,
         }
+    }
+
+    /// Enables or disables fast CD seek timing.
+    pub fn set_fast_seek(&mut self, fast: bool) {
+        self.fast_seek = fast;
     }
 
     /// Whether a savestate gave it only values that it can have.
@@ -456,7 +464,8 @@ impl CdDrive {
         } else {
             // Enforce a minimum seek time of 7 cycles at 75 Hz
             // At least one game depends on this, the Japanese version of Cobra Command / Thunder Storm FX
-            State::Seeking { time, to, play, clocks: cmp::max(7, seek_clocks(time, to)) }
+            let clocks = if self.fast_seek { 7 } else { cmp::max(7, seek_clocks(time, to)) };
+            State::Seeking { time, to, play, clocks }
         };
     }
 
