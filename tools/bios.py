@@ -47,7 +47,9 @@ STACK_AND_STATE = range(0x5A00, 0x5EA0)
 
 def trace(build, args, options, limit=900):
     """Runs a game. Its status, what was found, and what it said when it went wrong."""
-    line = ["nice", "-n", "19", build, "trace", *args, *options]
+    line = [build, "trace", *args, *options]
+    if os.name != "nt":
+        line = ["nice", "-n", "19", *line]
     try:
         done = subprocess.run(line, capture_output=True, text=True, timeout=limit, check=False)
     except subprocess.TimeoutExpired:

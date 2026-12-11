@@ -3,6 +3,7 @@
 import contextlib
 import io
 import json
+import os
 import sys
 import tempfile
 import unittest
@@ -12,8 +13,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import bios
 
 # "waits" goes on when its place reads $01xx at $5E80. "random" is never the same twice.
-PROGRAM = """#!{python}
-import json, sys, uuid
+PROGRAM = """import json, sys, uuid
 command, game, *args = sys.argv[1:]
 assert command == "trace"
 say = lambda **found: print(json.dumps(found))
@@ -24,7 +24,7 @@ if "--bios-reads" in args:
     say(bios="sub", place="04389C", address="005E80", **read)
     say(bios="sub", place="006000", address="005D00", **read)
     for address in range(0, 20, 2):
-        say(bios="console", place="FF225E", address=f"{{address:06X}}", count=1, first=391, last=391)
+        say(bios="console", place="FF225E", address=f"{address:06X}", count=1, first=391, last=391)
 if "--calls" in args:
     say(call="5F22", cpu="sub", frame=3, place="006000", d=["12", "0", "0"], a=["A", "0", "0"])
     say(call="378", cpu="console", frame=4, place="FF0000", d=["18", "2", "0"], a=["A", "0", "0"])
@@ -47,9 +47,15 @@ class Bios(unittest.TestCase):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.folder = Path(folder.name)
-        self.build = self.folder / "mdemu-dev"
-        self.build.write_text(PROGRAM.format(python=sys.executable), encoding="utf-8")
-        self.build.chmod(0o755)
+        if os.name == "nt":
+            script = self.folder / "mdemu-dev.py"
+            script.write_text(PROGRAM, encoding="utf-8")
+            self.build = self.folder / "mdemu-dev.cmd"
+            self.build.write_text(f'@"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+        else:
+            self.build = self.folder / "mdemu-dev"
+            self.build.write_text(f"#!{sys.executable}\n{PROGRAM}", encoding="utf-8")
+            self.build.chmod(0o755)
         self.cases = self.folder / "cases.json"
         names = ("waits", "stops", "random", "fails")
         self.cases.write_text(json.dumps([{"name": name, "args": [name, "--idle", "5400"]} for name in names]))
