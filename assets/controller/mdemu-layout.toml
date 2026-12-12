@@ -1,0 +1,123 @@
+version = 1
+emulator = "mdemu"
+viewbox = [400, 260]
+
+[[control]]
+id = "up"
+label = "Up"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.2700
+y = 0.4231
+r = 0.0325
+analog = false
+
+[[control]]
+id = "down"
+label = "Down"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.2700
+y = 0.5923
+r = 0.0325
+analog = false
+
+[[control]]
+id = "left"
+label = "Left"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.2150
+y = 0.5077
+r = 0.0325
+analog = false
+
+[[control]]
+id = "right"
+label = "Right"
+group = "dpad"
+shape = "dpad_arm"
+x = 0.3250
+y = 0.5077
+r = 0.0325
+analog = false
+
+[[control]]
+id = "mode"
+label = "Mode"
+group = "shoulder"
+shape = "pill"
+x = 0.7650
+y = 0.2462
+r = 0.0500
+analog = false
+
+[[control]]
+id = "start"
+label = "Start"
+group = "center"
+shape = "pill"
+x = 0.5000
+y = 0.4538
+r = 0.0425
+analog = false
+
+[[control]]
+id = "a"
+label = "A"
+group = "face"
+shape = "circle"
+x = 0.6400
+y = 0.5769
+r = 0.0375
+analog = false
+
+[[control]]
+id = "b"
+label = "B"
+group = "face"
+shape = "circle"
+x = 0.7250
+y = 0.5385
+r = 0.0375
+analog = false
+
+[[control]]
+id = "c"
+label = "C"
+group = "face"
+shape = "circle"
+x = 0.8100
+y = 0.5077
+r = 0.0375
+analog = false
+
+[[control]]
+id = "x"
+label = "X"
+group = "face"
+shape = "circle"
+x = 0.6400
+y = 0.4308
+r = 0.0313
+analog = false
+
+[[control]]
+id = "y"
+label = "Y"
+group = "face"
+shape = "circle"
+x = 0.7200
+y = 0.3923
+r = 0.0313
+analog = false
+
+[[control]]
+id = "z"
+label = "Z"
+group = "face"
+shape = "circle"
+x = 0.8000
+y = 0.3692
+r = 0.0313
+analog = false
