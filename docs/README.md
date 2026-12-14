@@ -1,29 +1,47 @@
 # mdemu
 
-A Mega Drive / Genesis, Mega CD and 32X emulator core in Rust, part of
-[emuforge](https://emuforge.org). It is ported from jgenesis, which
-[ATTRIBUTION.md](../ATTRIBUTION.md) credits, with our own code in place of the Mega CD's BIOS and
-the 32X's boot ROMs.
+mdemu is a Sega Mega Drive / Genesis, Mega CD / Sega CD, and 32X emulator core written in pure
+Rust, part of [emuforge](https://emuforge.org). It includes our own built-in replacements for the
+Mega CD BIOS and the 32X boot ROMs, so no Sega BIOS or boot ROM files are needed.
 
-**To know what works,** start with [Status](status.md) and [Features](features.md). The
-[compatibility pages](https://emuforge.org/emulators/mdemu/compatibility/) say what each game did.
+These pages are built from the `docs/` folder of
+[the repository](https://github.com/emuforge/mdemu) at `main`. Per-game test results live in the
+[compatibility database](https://emuforge.org/emulators/mdemu/compatibility/), never in these
+pages.
 
-**To know how the system works,** start with [Architecture](architecture.md): up to five
-processors, how they run together, and how they talk to each other. Then there is a page for each part:
+## Using and building
 
-- [The Mega Drive](hw/mega-drive.md): the 68000 and the Z80, what each one sees, and the controllers
-- [The VDP](hw/vdp.md): the picture, DMA, and what changes in the middle of a line
-- [Sound](hw/sound.md): the YM2612 and the PSG, and how all five sources are mixed
-- [Cartridges](hw/cartridges.md): files, regions, banks, saves, and the SVP, a processor in a cartridge
-- [The 32X](hw/32x.md): two SH-2s, and how a 68000 gives them work
-- [The Mega CD](hw/mega-cd.md): a second 68000, and the memory that the two hand to each other
-- [Discs](hw/discs.md): the way of a sector from a file to the console's memory
-- [How the Mega CD BIOS works](mega-cd-bios-internals.md), and [how it was made](mega-cd-bios.md)
+- **[Using mdemu](using.md)**: running cartridges and discs, controls, menu settings, extras, data
+  directory, platform notes, and libretro / `forge-c` usage.
+- **[Status](status.md)**: implemented console and add-on hardware, apps and front ends,
+  commandments remaining, and known gaps and guesses.
+- **[Features](features.md)**: emuforge base features, Mega Drive / 32X / Mega CD coverage, and
+  optional extras.
+- **[Development](development.md)**: building, `tools/check.sh`, `mdemu-dev` benchmarking and
+  BIOS tracing, watching original firmware boundaries, and Android/Wasm builds.
+- **[Releasing](releasing.md)**: CI workflows, published artifacts for each platform, build
+  attestation, and local release builds.
+- **[Releases](releases.md)**: versioned release notes and milestone summaries.
 
-**To build it or work on it:**
+## Design
 
-- [Development](development.md): how to build, check and test it
-- [Performance](performance.md): what makes the core do less work, why the result is the same, and
-  what was checked
+- **[Architecture](architecture.md)**: crates, up to five processors, clocks, stepping order,
+  subsystem synchronization, and lazy catch-up.
+- **[Performance](performance.md)**: wait-loop skipping, batch VDP drawing, deferred audio mixing,
+  bit-identical equivalence checks, and benchmark timings.
+- **[Savestates](savestates.md)**: `forge-state` file wrapper, ordered section table, Mega CD
+  `BOOT_ID` versioning, validation, and limitations.
+- **[How it was made](how-it-was-made.md)**: owner decisions, agent work, porting from jgenesis,
+  clean-room boot/BIOS work, and verification caveats.
 
-You need your own games. None are here, and no BIOS or other file of the console's maker is needed.
+## Hardware and formats
+
+- **[The hardware](hw/README.md)**: system overview linking [The Mega Drive](hw/mega-drive.md),
+  [The VDP](hw/vdp.md), [Sound](hw/sound.md), [Cartridges](hw/cartridges.md),
+  [The 32X](hw/32x.md), [The Mega CD](hw/mega-cd.md), and [Discs](hw/discs.md).
+- **The Mega CD BIOS:** [How it works](mega-cd-bios-internals.md) and
+  [How it was made](mega-cd-bios.md).
+
+mdemu is derived from jgenesis and is licensed under the GNU General Public License, version 3
+only (`GPL-3.0-only`). Full credits are in [Attribution](../ATTRIBUTION.md). No game, BIOS, or
+other proprietary console data is included.
