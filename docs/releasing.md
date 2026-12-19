@@ -45,7 +45,7 @@ followed by the CI report. Published files (shown with `<prefix>` = `mdemu-<comm
 Each artifact carries a GitHub build provenance attestation:
 
 ```sh
-gh attestation verify <file> --repo emuforge/mdemu
+gh attestation verify <file> --repo emuforge/mdemu --signer-repo emuforge/forge
 ```
 
 `mdemu --version` prints the version or commit the binary was built from.

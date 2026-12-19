@@ -18,4 +18,4 @@ crate-type = ["cdylib"]
 
 [dependencies]
 mdemu = { path = "../mdemu", default-features = false, features = ["md-plus", "ntsc", "overscan", "speed", "audio_mix", "autofire"] }
-forge-wasm = { git = "https://github.com/emuforge/forge", rev = "553a376549544f9180f0247fca648b7d3852c354" }
+forge-wasm = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
