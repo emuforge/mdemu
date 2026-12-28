@@ -22,7 +22,7 @@ trace = []
 firmware = []
 
 [dependencies]
-forge-state = { git = "https://github.com/emuforge/forge", rev = "4f4866e2e187eb2cc2034e2e0168a51b2cdcac38" }
+forge-state = { git = "https://github.com/emuforge/forge", rev = "b70174f32f262a86980924cce6dbfa5cb117ac57" }
 md-bits = { path = "../md-bits" }
 md-m68000 = { path = "../md-m68000" }
 md-sh2 = { path = "../md-sh2" }
