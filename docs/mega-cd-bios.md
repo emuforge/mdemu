@@ -733,6 +733,14 @@ What was found so:
     clamp `FADE_DARK` (`$FFFE48`) at 0 instead of decrementing to `$FFFE`, fixing all 10 palette RAM diffs in
     WonderMega Collection (Japan) (Rev 2) (`FADE_FIRST = $20` fading `$FFFBA0..$FFFBBF`) and the `FADE_DARK`
     underflow in Alshark and F1 Circus CD.
+- **Console `$2D4` and `$2C4`/`$2C8`/`$2CC`/`$31C`/`$334`/`$36C`** (Stage 2 deep 3,600-frame boundary sweep):
+  - **`$2D4`** now sets bit 30 (`or.l #$40000000, D0`) before saving `D0` for the post-DMA direct write of the
+    first two words, fixing Dune (USA)/(Europe), which calls `$2D4` with `D0 = $1F400000` (missing VRAM write
+    bit 30) and previously issued a VRAM read instead of writing the first two words.
+  - **`$2C4` (and `$2C8`, `$2CC`, `$31C`, `$334`, `$36C`)** now compute row stride from bit 0 of VDP register 16
+    (`and.w #1`, giving `$0040` for 32-wide and `$0080` for 64-wide or `$9003` 128-wide) rather than `and.w #3`,
+    fixing all 53 VRAM/port/register diffs in Dark Wizard (USA) at frame 3170 (`VDP_COPY + 32 = $9003`) while
+    preserving `$0040` stride on `$9030` (Nobunaga, Aoki Ookami).
 
 What looked like differences, and were not:
 

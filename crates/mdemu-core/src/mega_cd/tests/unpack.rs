@@ -814,7 +814,7 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
     console.0.run_frame([Pad::default(); 2]);
     assert_eq!(console.read_vram(0x4200, 4), [0x1234, 0x5678, 0x9ABC, 0xDEF0]);
 
-    // $2D4: DMA from word RAM to VRAM (keeps D0 unchanged and writes first two words directly)
+    // $2D4: DMA from word RAM to VRAM (keeps D0 with bit 30 set and writes first two words directly)
     let wram_src = Console::FROM + 0xC200;
     console.write(wram_src, [0xCAFE, 0xBABE, 0xDEAD, 0xBEEF]);
     console.write_vram(0x4300, [UNUSED; 4]);
@@ -836,6 +836,28 @@ fn vram_and_dma_calls_copy_transfer_and_clear_as_expected() {
     );
     console.0.run_frame([Pad::default(); 2]);
     assert_eq!(console.read_vram(0x4300, 4), [0xCAFE, 0xBABE, 0xDEAD, 0xBEEF]);
+
+    // $2D4 without bit 30 (like Dune passing $1F400000): still writes all words including first two
+    console.write(wram_src, [0x1122, 0x3344, 0x5566, 0x7788]);
+    console.write_vram(0x1F40, [UNUSED; 4]);
+    console.call_with(
+        0x2D4,
+        &[],
+        |r| {
+            r[0] = 0x1F40_0000;
+            r[1] = wram_src;
+            r[2] = 4;
+        },
+        |r, _| {
+            r[0] = 0x5F40_0000;
+            r[1] = shifted_wram.rotate_right(16);
+            r[3] = (0x9600 | ((shifted_wram >> 8) & 0xFF)) << 16
+                | (0x9700 | ((shifted_wram >> 16) & 0x7F));
+            r[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0x1F40, 4), [0x1122, 0x3344, 0x5566, 0x7788]);
 
     // $394: word RAM DMA list (2 entries, 0-terminated)
     let src_a = Console::FROM + 0xC000;
@@ -1572,4 +1594,40 @@ fn run_objects_invokes_handlers_and_builds_clipped_sprites() {
     assert_eq!(ram[0xFE30 / 2], 0xFFFF);
     assert_eq!(ram[0xFE32 / 2], 0xF928);
     assert_eq!(ram[0xFE38 / 2], 6);
+}
+
+#[test]
+fn draw_tiles_uses_64_cell_stride_for_128_wide_plane_register() {
+    let mut console = Console::new();
+    // Set VDP register 16 to $9003 (128x32 planes); Sega's $2C4 still steps rows by $0080 (64 cells)
+    console.call(0x2B0, 0, &[0x90, 0x03, 0x00, 0x00], |r| {
+        r[0] = 0;
+        r[1] = r[1] & 0xFFFF_0000 | 0x9003;
+        r[8 + 1] = Console::FROM + 2;
+        r[8 + 2] = 0xFFFF_FDB4;
+    });
+    console.write_vram(0xC000, [UNUSED; 4]);
+    console.write_vram(0xC080, [UNUSED; 4]);
+    console.write_vram(0xC100, [UNUSED; 4]);
+    let tiles = [0x00, 0x11, 0x00, 0x22, 0x00, 0x33, 0x00, 0x44];
+    console.call_with(
+        0x2C4,
+        &tiles,
+        |r| {
+            r[0] = 0x4000_0003; // VRAM $C000
+            r[1] = 1; // 2 tiles per row
+            r[2] = 1; // 2 rows
+        },
+        |r, _| {
+            r[0] = 0x4100_0003; // $C000 + 2 * $0080
+            r[2] = r[2] & 0xFFFF_0000 | 0xFFFF;
+            r[3] = r[3] & 0xFFFF_0000 | 0xFFFF;
+            r[8 + 1] = Console::FROM + 8;
+            r[8 + 5] = 0x00C0_0000;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    assert_eq!(console.read_vram(0xC000, 2), [0x0011, 0x0022]);
+    assert_eq!(console.read_vram(0xC080, 2), [0x0033, 0x0044]);
+    assert_eq!(console.read_vram(0xC100, 2), [UNUSED, UNUSED]);
 }

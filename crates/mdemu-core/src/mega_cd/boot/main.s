@@ -693,7 +693,7 @@ exchange:
 print_string:
         movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
+        and.w   #1, %d4                 | 32 or 64 cells wide (bit 1 ignored, matching Sega's BIOS)
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
@@ -953,7 +953,7 @@ cd_command:
 draw_byte_tiles:
         movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
+        and.w   #1, %d4
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
@@ -976,7 +976,7 @@ draw_byte_tiles:
 fill_seq_tiles:
         movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
+        and.w   #1, %d4
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
@@ -1000,7 +1000,7 @@ fill_seq_tiles:
 fill_col_tiles:
         movem.l %d4/%d7, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
+        and.w   #1, %d4
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
@@ -1026,7 +1026,7 @@ fill_col_tiles:
 fill_tiles:
         movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
+        and.w   #1, %d4
         addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
@@ -1151,8 +1151,9 @@ fill_bytes:
         rts
 
 | Draws tiles from A1. D0 is the command for where the first one is, and D1 and D2 are how many
-| there are in a row and how many rows, each less one. That rows are as far from each other as the
-| VDP's register for the planes' size says is a guess. It leaves D0 at the row after the last, A1
+| there are in a row and how many rows, each less one. Row stride uses bit 0 of VDP register 16
+| ($0040 for 32-wide, $0080 for 64-wide or $9003 128-wide, matching Sega's BIOS on Dark Wizard
+| (USA) at frame 3170 and Nobunaga/Aoki Ookami on $9030). Leaves D0 at the row after the last, A1
 | after the tiles, $FFFF in the low words of D2 and D3, and the VDP's data port in A5. Seen in Sega's
 | BIOS, watched where it meets the game: Dynamic Country Club, Egawa Suguru no Super League CD and
 | Pro Yakyuu Super League CD go on drawing from there, and with ours, which kept them all, they
@@ -1160,8 +1161,8 @@ fill_bytes:
 draw_tiles:
         movem.l %d4, -(%sp)
         move.w  VDP_COPY + 2 * 16, %d4
-        and.w   #3, %d4
-        addq.w  #1, %d4                 | 1, 2 or 4 times 32 tiles of two bytes
+        and.w   #1, %d4                 | 1 or 2 times 32 tiles of two bytes ($40 or $80)
+        addq.w  #1, %d4
         lsl.w   #6, %d4
         swap    %d4
         clr.w   %d4
@@ -1301,16 +1302,19 @@ dma_list_word_ram:
 
 | $2D4: DMA from word RAM to the VDP. D0 is the destination command, D1 the source address in word
 | RAM, and D2.w the length in words. Because word RAM DMA lags by one word, starts DMA at D1 + 2
-| and writes the first two words at D1 directly to VDP_DATA afterwards. Sets auto-increment 2 before
-| and restores register 15 afterwards, leaving D0 unchanged, D1 = swap((src + 2) >> 1), D3 =
+| and writes the first two words at D1 directly to VDP_DATA afterwards. Sets bit 30 of D0 so
+| callers omitting the VRAM write bit (like Dune (USA)/(Europe), passing $1F400000) still write
+| the first two words instead of issuing a VRAM read. Sets auto-increment 2 before and restores
+| register 15 afterwards, leaving D0 |= $40000000, D1 = swap((src + 2) >> 1), D3 =
 | (96xx << 16) | 97xx, and A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in
-| Arslan Senki (Japan), Dark Wizard (USA) and Panic! (USA)
+| Arslan Senki (Japan), Dark Wizard (USA), Dune (USA)/(Europe) and Panic! (USA)
 dma_word_ram:
         move.l  %a0, -(%sp)
         lea     VDP_CONTROL, %a6
         move.w  #0x8F02, (%a6)
         move.l  %d1, %a0
         addq.l  #2, %d1
+        or.l    #0x40000000, %d0        | Ensure write bit (Dune passes $1F400000)
         move.l  %d0, -(%sp)
         bsr     dma
         move.l  (%sp)+, %d0
