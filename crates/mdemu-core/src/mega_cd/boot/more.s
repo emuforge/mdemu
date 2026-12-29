@@ -82,7 +82,7 @@ first:  move.w  asked(%pc), %d0
         jsr     0x310
         bra     .
 
-fade:   .byte   3, 2                    | Three colours from the fourth one on
+fade:   .byte   6, 2                    | Three colours from byte offset 6 (the fourth one) on
         .word   0x0EEE, 0x0A40, 0x0208
 
 moved:  bra.s   .

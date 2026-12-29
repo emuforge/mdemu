@@ -493,40 +493,96 @@ fn bad_tiles_write_nothing_or_as_much_as_they_say_and_end() {
 #[test]
 fn the_planes_the_window_and_the_sprites_are_cleared_where_the_registers_say() {
     let mut console = Console::new();
-    // Plane A, the window, plane B and the sprites, as registers 2, 3, 4 and 5 put them
-    let places = [(2, 0x30, 0xC000), (3, 0x2C, 0xB000), (4, 0x07, 0xE000), (5, 0x6C, 0xD800)];
-    // 40 cells wide or 32, and planes of 64 by 32 or 32 by 64
-    for (wide, size, words) in
-        [(0x81, 0x01, [0x800, 0x800, 0x800, 0x140]), (0, 0x10, [0x800, 0x400, 0x800, 0x100])]
+    console.write_vram(0, vec![UNUSED; 0x8000]);
     {
-        // $2B0 sets them, and its copy, as Dark Wizard (USA) does around its calls of $2A0
-        let set = [(12, wide), (16, size)].into_iter().chain(places.map(|(n, v, _)| (n, v)));
-        let list: Vec<u8> = set.flat_map(|(n, value)| [0x80 | n, value]).chain([0, 0]).collect();
-        // It leaves A1 at the 0, the 0 in D0, the last word in D1 and its copy's place in A2
-        console.call(0x2B0, 0, &list, |registers| {
-            registers[0] = 0;
-            registers[1] = registers[1] & 0xFFFF_0000 | 0x856C;
-            registers[8 + 1] = Console::FROM + 12;
-            registers[8 + 2] = 0xFFFF_FDB4;
-        });
-        console.write_vram(0, vec![UNUSED; 0x8000]);
-        for _ in 0..20 {
-            console.0.run_frame([Pad::default(); 2]);
-        }
-        assert!(console.unpack(CLEAR, 0xFFFF, &[]).words.is_empty());
-        console.0.run_frame([Pad::default(); 2]);
-        let vram = console.read_vram(0, 0x8000);
-        let cleared = |at: usize| {
-            places
-                .iter()
-                .zip(words)
-                .any(|(&(_, _, from), len)| (from / 2..from / 2 + len).contains(&at))
-        };
-        for (at, &word) in vram.iter().enumerate() {
-            let wanted = if cleared(at) { 0 } else { UNUSED };
-            assert_eq!(word, wanted, "{wide:X} {size:X} {:04X}", 2 * at);
+        let vdp = &mut console.0.bus_for_tests().vdp;
+        vdp.write_control(0x4000);
+        vdp.write_control(0x0010);
+        for _ in 0..40 {
+            vdp.write_data(0x0321);
         }
     }
+    for _ in 0..20 {
+        console.0.run_frame([Pad::default(); 2]);
+    }
+    console.call_with(
+        CLEAR,
+        &[],
+        |_| {},
+        |expected, actual| {
+            expected[0] = 0x4000_0080;
+            expected[1] = 0x0000_FFFF;
+            expected[2] = 0;
+            expected[3] = actual[3];
+            expected[8 + 6] = 0x00C0_0004;
+            assert_eq!(actual[3] >> 16, 0x94FF);
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    let vram = console.read_vram(0, 0x8000);
+    assert!(vram.iter().all(|&word| word == 0), "all 64 KB of VRAM should be cleared by $2A0");
+    let vdp = &mut console.0.bus_for_tests().vdp;
+    vdp.write_control(0x0000);
+    vdp.write_control(0x0010);
+    let vsram: Vec<u16> = (0..40).map(|_| vdp.read_data() & 0x03FF).collect();
+    assert!(vsram.iter().all(|&word| word == 0), "all VSRAM should be cleared by $2A0");
+}
+
+#[test]
+fn dma_call_forces_write_bit_for_vram_commands_without_bit_30() {
+    let mut console = Console::new();
+    let src = 0xFF_8200_u32;
+    for i in 0_u16..16 {
+        console
+            .0
+            .bus_for_tests()
+            .memory
+            .write_main::<true>(src + 2 * u32::from(i), 0x1200 + i);
+    }
+    // Arcus I, II, III calls $2D0 with D0 = $38000003 (VRAM $F800 without bit 30 set)
+    console.call_with(
+        0x2D0,
+        &[],
+        |r| {
+            r[0] = 0x3800_0003;
+            r[1] = src;
+            r[2] = 16;
+        },
+        |expected, _| {
+            expected[0] = 0x7800_0083;
+            expected[1] = ((src >> 1) >> 16) | ((src >> 1) << 16);
+            expected[3] =
+                0x9600_9700 | (((src >> 9) & 0xFF) << 16) | ((src >> 17) & 0x7F);
+            expected[8 + 6] = 0x00C0_0004;
+        },
+    );
+    console.0.run_frame([Pad::default(); 2]);
+    let vram = console.read_vram(0xF800, 16);
+    assert_eq!(vram, (0_u16..16).map(|i| 0x1200 + i).collect::<Vec<_>>());
+}
+
+#[test]
+fn fade_step_uses_byte_offset_and_clamps_darkness_at_zero() {
+    let mut console = Console::new();
+    // Byte offset $20 = palette 1 ($FFFBA0), 2 colours (count - 1 = 1)
+    let table: [u8; 6] = [0x20, 0x01, 0x0E, 0xC8, 0x02, 0x46];
+    console.call_with(
+        0x390,
+        &table,
+        |_| {},
+        |expected, _| {
+            expected[8 + 1] = Console::FROM + 2;
+        },
+    );
+    // Sentinel at $FFFBC0 (where doubling $20 would wrongly write) must stay untouched
+    console.0.bus_for_tests().memory.write_main::<true>(0xFBC0, 0x0AAA);
+    for _ in 0..9 {
+        console.call_with(0x38C, &table, |_| {}, |_, _| {});
+    }
+    assert_eq!(console.0.ram()[0xFBA0 / 2], 0x0EC8);
+    assert_eq!(console.0.ram()[0xFBA2 / 2], 0x0246);
+    assert_eq!(console.0.ram()[0xFBC0 / 2], 0x0AAA);
+    assert_eq!(console.0.ram()[0xFE48 / 2], 0);
 }
 
 #[test]

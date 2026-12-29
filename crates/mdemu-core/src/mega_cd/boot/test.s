@@ -104,12 +104,10 @@ console:
         jsr     0x2E8
         move.b  0xFFFE29, 0xFF801E
         bsr     colours
-        lea     by_four(%pc), %a1       | The game's step stays, which is 4 here
+        lea     by_four(%pc), %a1       | Auto-increment of 4 stays when not overridden
         move.l  %a2, -(%sp)             | $2B0 leaves A2 at the copy of the registers, as Sega's does
         jsr     0x2B0
         move.l  (%sp)+, %a2
-        move.b  #1, 0xFFFE29
-        jsr     0x2E8
         move.l  #0x78000001, 0xC00004
         move.w  #0x1111, 0xC00000
         move.w  #0x2222, 0xC00000
@@ -117,6 +115,8 @@ console:
         move.l  %a2, -(%sp)
         jsr     0x2B0
         move.l  (%sp)+, %a2
+        move.b  #1, 0xFFFE29
+        jsr     0x2E8
         move.l  #0x38000001, %d3
         bsr     read_back
         bsr     colours

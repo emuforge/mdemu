@@ -372,13 +372,13 @@ wait_picture:
         bne     1b
         rts
 
-| A step of a fade to black: each of its colours gets darker. Z is set when all are black
+| A step of a fade to black: each of its colours gets darker. Z is set when all are black.
+| FADE_FIRST ($FFFE46) is a byte offset from $FFFB80, matching $2E4 and $38C
 fade_out_step:
         movem.l %d0-%d4/%a0, -(%sp)
         moveq   #0, %d0
         move.b  FADE_FIRST, %d0
-        and.w   #0x3F, %d0
-        add.w   %d0, %d0
+        and.w   #0x7E, %d0
         lea     COLOURS, %a0
         add.w   %d0, %a0
         moveq   #0, %d1
@@ -418,15 +418,17 @@ set_fade:
         move.l  %a1, FADE_TO
         rts
 
-| A step of that fade: each colour without how dark it is, which gets less by 2
+| $38C: a step of a fade from black. FADE_FIRST ($FFFE46) is a byte offset from $FFFB80, and
+| FADE_DARK ($FFFE48) decreases by 2 down to 0 without going negative. Seen in Sega's BIOS,
+| watched where it meets the game, in Alshark (Japan), F1 Circus CD (Japan) and WonderMega
+| Collection (Japan) (Rev 2) (whose FADE_FIRST = $20 fades $FFFBA0..$FFFBBF)
 fade_step:
         movem.l %d0-%d5/%a0-%a1, -(%sp)
         move.w  FADE_DARK, %d5
         bmi     4f
         moveq   #0, %d0
         move.b  FADE_FIRST, %d0
-        and.w   #0x3F, %d0
-        add.w   %d0, %d0
+        and.w   #0x7E, %d0
         lea     COLOURS, %a0
         add.w   %d0, %a0
         moveq   #0, %d1
@@ -457,8 +459,10 @@ fade_step:
         or.w    %d4, %d3
 2:      move.w  %d3, (%a0)+
         dbra    %d1, 1b
-3:      subq.w  #2, FADE_DARK
-        move.b  #1, NEW_COLOURS
+3:      move.b  #1, NEW_COLOURS
+        tst.w   %d5
+        beq     4f
+        subq.w  #2, FADE_DARK
 4:      movem.l (%sp)+, %d0-%d5/%a0-%a1
         rts
 
@@ -1062,21 +1066,36 @@ load_colours:
         movem.l (%sp)+, %d1/%a0
         rts
 
-| The 64 colours go to the VDP when the game wants that, once
+| $2E8: when $FFFE29 is non-zero, clears it and DMAs the 64 colours ($40 words) from $FFFB80 to
+| CRAM $0000 while holding the Z80 bus, then writes the first colour directly to CRAM $0000.
+| Leaves D4.w = (VDP_COPY + 2) | $10 and A4 = $00C00004 when sent. Seen in Sega's BIOS, watched
+| where it meets the game (docs/development.md, "Watching the original"), in Dark Wizard (USA),
+| Dynamic Country Club (Japan) and Nostalgia 1907 (Japan)
 send_colours:
         tst.b   NEW_COLOURS
-        beq     1f
+        beq.s   1f
         clr.b   NEW_COLOURS
-        movem.l %d0/%a0-%a1, -(%sp)
-        lea     COLOURS, %a0
-        lea     VDP_DATA, %a1
-        move.w  #0x8F02, VDP_CONTROL
-        move.l  #0xC0000000, VDP_CONTROL
-        moveq   #32 - 1, %d0
-2:      move.l  (%a0)+, (%a1)
-        dbra    %d0, 2b
-        move.w  VDP_COPY + 2 * 15, VDP_CONTROL
-        movem.l (%sp)+, %d0/%a0-%a1
+        lea     VDP_CONTROL, %a4
+        move.w  VDP_COPY + 2, %d4
+        bset    #4, %d4
+        move.w  %d4, (%a4)
+        move.w  %d0, -(%sp)
+        move.w  #0x0100, 0xA11100
+        move.w  #1000, %d0
+2:      btst    #0, 0xA11100
+        dbeq    %d0, 2b
+        move.w  (%sp)+, %d0
+        move.l  #0x94009340, (%a4)
+        move.l  #0x96FD95C0, (%a4)
+        move.w  #0x977F, (%a4)
+        move.l  #0xC0000080, -(%sp)
+        move.w  (%sp)+, (%a4)
+        move.w  (%sp)+, (%a4)
+        move.w  #0x0000, 0xA11100
+        move.w  VDP_COPY + 2, (%a4)
+        move.l  #0xC0000000, (%a4)
+        move.w  COLOURS, VDP_DATA
+        tst.w   %d4
 1:      rts
 
 | The picture is shown, or not
@@ -1088,57 +1107,47 @@ display_off:
 1:      move.w  VDP_COPY + 2, VDP_CONTROL
         rts
 
-| D0 is the command for where to, and D1 how many words less one. Each gets D2, or 0
+| $2B4/$2B8: writes D2 (or 0 for $2B8) to D1 + 1 words of VDP memory at D0. Leaves D1.w = $FFFF
+| (and D2 = 0 with Z set for $2B8), matching Sega's BIOS in Nostalgia 1907 (Japan)
 clear_words:
-        move.l  %d2, -(%sp)
         moveq   #0, %d2
-        bsr     fill_words
-        move.l  (%sp)+, %d2
-        rts
-
 fill_words:
-        move.l  %d1, -(%sp)
         move.l  %d0, VDP_CONTROL
 1:      move.w  %d2, VDP_DATA
         dbra    %d1, 1b
-        move.l  (%sp)+, %d1
         rts
 
-| The same with the VDP's fill: D1 is how many bytes less one, and each gets D2's byte, or 0
+| $2BC/$2C0: VDP DMA fill of D1 + 1 bytes at D0 with D2.b (or 0 for $2BC). Sets auto-increment 1,
+| enables DMA, runs the fill with a byte write to VDP_DATA, waits for DMA busy to clear, and
+| restores VDP register 1 from VDP_COPY and auto-increment to 2 ($8F02). Leaves D0 |= $80, D2 = 0
+| (for $2BC), D3 = (94xx << 16) | VDP status, A6 = $00C00004, and N set. Seen in Sega's BIOS,
+| watched where it meets the game, in Burai (Japan), Jangou World Cup (Japan) and Nostalgia 1907
 clear_bytes:
-        move.l  %d2, -(%sp)
         moveq   #0, %d2
-        bsr     fill_bytes
-        move.l  (%sp)+, %d2
-        rts
-
 fill_bytes:
-        movem.l %d0-%d3/%a0, -(%sp)
-        lea     VDP_CONTROL, %a0
-        move.w  VDP_COPY + 2, %d3       | With DMA on
+        lea     VDP_CONTROL, %a6
+        move.w  #0x8F01, (%a6)
+        move.w  VDP_COPY + 2, %d3
         bset    #4, %d3
-        move.w  %d3, (%a0)
-        move.w  #0x8F01, (%a0)          | One byte after another
-        move.w  #0x9300, %d3            | How many
+        move.w  %d3, (%a6)
+        moveq   #0, %d3
+        move.w  %d1, %d3
+        lsl.l   #8, %d3
+        swap    %d3
+        or.w    #0x9400, %d3
+        swap    %d3
+        move.w  #0x9300, %d3
         move.b  %d1, %d3
-        move.w  %d3, (%a0)
-        lsr.w   #8, %d1
-        move.w  #0x9400, %d3
-        move.b  %d1, %d3
-        move.w  %d3, (%a0)
-        move.w  #0x9780, (%a0)
-        or.w    #0x80, %d0
-        move.l  %d0, (%a0)
-        move.b  %d2, %d3                | The byte twice: it starts with this
-        lsl.w   #8, %d3
-        move.b  %d2, %d3
-        move.w  %d3, VDP_DATA
-1:      move.w  (%a0), %d3              | Until it is done
+        move.l  %d3, (%a6)
+        move.w  #0x9780, (%a6)
+        or.w    #0x0080, %d0
+        move.l  %d0, (%a6)
+        move.b  %d2, VDP_DATA
+1:      move.w  (%a6), %d3
         btst    #1, %d3
-        bne     1b
-        move.w  VDP_COPY + 2, (%a0)
-        move.w  VDP_COPY + 2 * 15, (%a0)
-        movem.l (%sp)+, %d0-%d3/%a0
+        bne.s   1b
+        move.w  VDP_COPY + 2, (%a6)
+        move.w  #0x8F02, (%a6)
         rts
 
 | Draws tiles from A1. D0 is the command for where the first one is, and D1 and D2 are how many
@@ -1199,7 +1208,7 @@ dma:
         move.b  %d1, %d3
         and.w   #0x977F, %d3
         move.w  %d3, (%a6)
-        or.w    #0x0080, %d0            | It starts with the last word, which has to come from RAM
+        or.l    #0x40000080, %d0        | Ensure write + DMA bits (Arcus passes $38000003 for $F800)
         move.l  %d0, -(%sp)
         move.w  (%sp)+, (%a6)
         move.w  (%sp)+, (%a6)
@@ -1313,9 +1322,9 @@ dma_word_ram:
 
 | $2A4: clears the first sprite entry (4 bytes) in RAM $FFF900 and VRAM $B800, then DMA-fills the
 | default plane and window regions with 0: $C000 ($2000 bytes), $E000 ($2000 bytes), and $A000
-| ($0E00 bytes). Leaves D0 = $60000082, D1.w = $0DFF, D2 = 0, D3 = $940D0000 | VDP status, and
-| A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in Alshark (Japan), Ishii
-| Hisaichi no Daiseikai (Japan), Sega Classics Arcade Collection (USA) and WonderMega Collection
+| (NTSC) or $D000 (PAL/EU) ($0E00 bytes). Restores auto-increment to $8F02 (matching Sega's BIOS in
+| Jangou World Cup when VDP_COPY+30 held $8F01). Leaves D0 = $60000082 (NTSC) or $50000083 (PAL),
+| D1.w = $0DFF, D2 = 0, D3 = $940D0000 | VDP status, and A6 = $00C00004
 clear_planes_default:
         clr.l   0xFFF900
         lea     VDP_CONTROL, %a6
@@ -1324,38 +1333,16 @@ clear_planes_default:
         moveq   #0, %d2
         move.l  #0x40000003, %d0
         move.w  #0x1FFF, %d1
-        bsr.s   1f
+        bsr     fill_bytes
         move.l  #0x60000003, %d0
         move.w  #0x1FFF, %d1
-        bsr.s   1f
+        bsr     fill_bytes
         move.l  #0x60000002, %d0        | Window $A000 (NTSC)
         btst    #6, 0xA10001
         beq.s   10f
         move.l  #0x50000003, %d0        | Window $D000 (PAL/EU)
 10:     move.w  #0x0DFF, %d1
-1:      move.w  #0x8F01, (%a6)
-        move.w  VDP_COPY + 2, %d3
-        bset    #4, %d3
-        move.w  %d3, (%a6)
-        moveq   #0, %d3
-        move.w  %d1, %d3
-        lsl.l   #8, %d3
-        swap    %d3
-        or.w    #0x9400, %d3
-        swap    %d3
-        move.w  #0x9300, %d3
-        move.b  %d1, %d3
-        move.l  %d3, (%a6)
-        move.w  #0x9780, (%a6)
-        or.w    #0x0080, %d0
-        move.l  %d0, (%a6)
-        move.b  %d2, VDP_DATA
-2:      move.w  (%a6), %d3
-        btst    #1, %d3
-        bne.s   2b
-        move.w  VDP_COPY + 2, (%a6)
-        move.w  VDP_COPY + 2 * 15, (%a6)
-        rts
+        bra     fill_bytes
 
 | Both of these unpack from A1 to A2. The formats are from the descriptions on two pages of segaretro.org:
 | "Nemesis compression" (revision 1172198) and "Enigma compression" (revision 375031). How this code
@@ -1757,61 +1744,17 @@ picture:
 
 | $2A0: clears planes A and B, the window and the sprites' table in VRAM, where the copy of the VDP's
 | registers says they are, and at their sizes. That is from one game, Dark Wizard (USA): it calls this
-| before it draws its title and its menu, and without it what was there before stays on both, in
-| the planes and in the sprites. What D0 is for (0 or $FFFF there) is not known, and it is not used.
-| Our own: all registers are kept, and the sizes of the window and the table are from register 12's
-| bit 0 (40 cells wide or 32)
+| $2A0: clears VRAM word 0, all 40 words of VSRAM ($2A8), and all 64 KB of VRAM via DMA fill ($2BC
+| with D0 = $40000000, D1 = $FFFF). Leaves D0 = $40000080, D1.w = $FFFF, D2 = 0, D3 = $94FF0000 |
+| VDP status, and A6 = $00C00004. Seen in Sega's BIOS, watched where it meets the game, in
+| Daihoushinden (Japan), Dark Wizard (USA/Japan) and Keio Flying Squadron (Europe)
 clear_screen:
-        movem.l %d0-%d3/%a0, -(%sp)
-        lea     VDP_COPY + 1, %a0       | Register N's value is at 2 * N
-        moveq   #0x30, %d1              | Planes of 32 by 32 have $400 words, and register 16 doubles that
-        and.b   2 * 16(%a0), %d1
-        lsr.b   #4, %d1
-        moveq   #3, %d0
-        and.b   2 * 16(%a0), %d0
-        add.b   %d0, %d1
-        move.w  #0x400, %d3
-        lsl.w   %d1, %d3
-        moveq   #0x38, %d0              | Plane A
-        and.b   2 * 2(%a0), %d0
-        moveq   #10, %d1
-        bsr     clear_vram
-        moveq   #7, %d0                 | Plane B
-        and.b   2 * 4(%a0), %d0
-        moveq   #13, %d1
-        bsr     clear_vram
-        moveq   #0x3E, %d0              | The window: 32 by 32, or 64 by 32
-        and.b   2 * 3(%a0), %d0
-        move.w  #0x400, %d3
-        btst    #0, 2 * 12(%a0)
-        beq     1f
-        add.w   %d3, %d3
-1:      moveq   #10, %d1
-        bsr     clear_vram
-        moveq   #0x7F, %d0              | The sprites: 64 of 4 words, or 80
-        and.b   2 * 5(%a0), %d0
-        move.w  #0x100, %d3
-        btst    #0, 2 * 12(%a0)
-        beq     2f
-        move.w  #0x140, %d3
-2:      moveq   #9, %d1
-        bsr     clear_vram
-        movem.l (%sp)+, %d0-%d3/%a0
-        rts
-
-| Clears D3 words of VRAM from D0 << D1 on
-clear_vram:
-        lsl.w   %d1, %d0
-        move.w  %d0, %d2
-        and.w   #0x3FFF, %d0
-        or.w    #0x4000, %d0
-        swap    %d0
-        rol.w   #2, %d2
-        and.w   #3, %d2
-        move.w  %d2, %d0
-        move.w  %d3, %d1
-        subq.w  #1, %d1
-        bra     clear_words
+        move.l  #0x40000000, VDP_CONTROL
+        move.w  #0, VDP_DATA
+        bsr     clear_vsram
+        move.l  #0x40000000, %d0
+        move.l  #0x0000FFFF, %d1
+        bra     clear_bytes
 
 vdp_registers:
         .byte   0x04, 0x64, 0x30, 0x2C, 0x07, 0x5C, 0x00, 0x00, 0x00, 0x00

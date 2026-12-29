@@ -713,6 +713,26 @@ What was found so:
 - **Console `$338`** (Formula One World Championship - Beyond the Limit and Heavenly Symphony): watched across
   600 frames of V-blank calls inside `$308` under Sega's BIOS with zero port, memory or register differences
   against `rts`.
+- **Console `$2A0`, `$2A4`, `$2B4`/`$2B8`, `$2BC`/`$2C0`, `$2D0`, `$2E8` and `$388`/`$38C`** (565-disc boundary
+  sweep):
+  - **`$2D0`** now sets bit 30 (`or.l #$40000080, D0`) in addition to the DMA bit, fixing Arcus I, II, III
+    (Japan), which calls `$2D0` with `D0 = $38000003` (missing VRAM write bit 30) and previously wrote 0 bytes
+    to VRAM across 255 calls (now 255/255 identical).
+  - **`$2E8`** now DMAs all 64 colours (`$40` words from `$FFFB80`) to CRAM `$0000` while holding the Z80 bus
+    and rewrites the first colour directly, leaving `D4.w = (VDP_COPY + 2) | $10` and `A4 = $00C00004`, matching
+    Sega's BIOS across all 54 calling discs (Nostalgia 1907 1,139/1,139 identical; Dark Wizard 235/239; Battle
+    Fantasy 0 CRAM/VDP/port diffs) and halving call time.
+  - **`$2BC` / `$2C0` / `$2A4`** now set `$8F01` before enabling DMA, write the fill byte with `move.b` to
+    `VDP_DATA`, restore auto-increment to `$8F02` (clearing Jangou World Cup's `$2A4` VDP register 15 diff when
+    `VDP_COPY + 30` held `$8F01`), and match Sega's output registers (`Nostalgia 1907` 10/10 and 2/2 identical;
+    `Battle Fantasy` 13/13 identical). `$2B4` / `$2B8` leave `D1.w = $FFFF` (and `D2 = 0` with `Z = 1` for `$2B8`).
+  - **`$2A0`** now clears VRAM word 0, clears all 40 words of VSRAM via `$2A8`, and DMA-fills all 64 KB of VRAM
+    via `$2BC` (`D0 = $40000000`, `D1 = $0000FFFF`), clearing 3,498-19,175 VRAM and VSRAM diffs across 25 discs
+    (Arcus, Daihoushinden, Dark Wizard, Keio Flying Squadron).
+  - **`$38C` / `$388`** now interpret `FADE_FIRST` (`$FFFE46`) as a byte offset from `$FFFB80` (like `$2E4`) and
+    clamp `FADE_DARK` (`$FFFE48`) at 0 instead of decrementing to `$FFFE`, fixing all 10 palette RAM diffs in
+    WonderMega Collection (Japan) (Rev 2) (`FADE_FIRST = $20` fading `$FFFBA0..$FFFBBF`) and the `FADE_DARK`
+    underflow in Alshark and F1 Circus CD.
 
 What looked like differences, and were not:
 

@@ -770,7 +770,7 @@ fn more_of_the_console_was_right(console: &MegaDrive) {
         let dark = 14_u16.saturating_sub(2 * n as u16);
         let now = step(0xFF8030, n);
         assert_eq!(now[..5], colours(&|c| c.saturating_sub(dark)), "{n}");
-        assert_eq!(now[5], if n < 8 { 0x100 } else { 0 }, "{n}");
+        assert_eq!(now[5], 0x100, "{n}");
     }
     // $390 leaves A1 pointing at the colours (after the 2-byte header)
     assert_eq!(ram(long(0xFF8020) as usize), 0x0EEE);
