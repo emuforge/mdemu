@@ -355,6 +355,18 @@ again:  sf      ended
         move.w  #0x8B, %d0
         jsr     0x5F22
         move.l  %d0, 0x18098
+        | A second immediate $8B before $8D must return carry set without dropping the next sector
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        scs     0x18095
+        move.w  #0x8D, %d0
+        jsr     0x5F22
+1:      move.w  #0x8A, %d0
+        jsr     0x5F22
+        bcs     1b
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x1809C
         move.w  #0x89, %d0
         jsr     0x5F22
 

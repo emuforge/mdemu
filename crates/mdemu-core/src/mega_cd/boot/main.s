@@ -298,15 +298,19 @@ start:
 1:      move.w  (%a2)+, (%a1)+
         dbra    %d1, 1b
 
-        | And the sub CPU's
+        | And the sub CPU's: the drive loads whole 2048-byte ($800) sectors, so round the size up
+        | to a sector boundary (Mighty Mighty Missile keeps its read table past $44 in the same sector)
         move.l  0x40(%a0), %d0
         cmp.l   #0x8000, %d0
         bcc     stop
         move.l  0x44(%a0), %d1
+        beq     stop
         move.l  %d0, %d2                | From the start of its sector: Cobra's says $1200, and it is at
         and.l   #0x7FF, %d2             | $1000. Where it ends stays
         sub.l   %d2, %d0
         add.l   %d2, %d1
+        add.l   #0x7FF, %d1
+        and.l   #0xFFFFF800, %d1
         move.l  #0x8000, %d2
         sub.l   %d0, %d2
         cmp.l   %d2, %d1

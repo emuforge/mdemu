@@ -179,7 +179,7 @@
 //!   | $95 | No-op in Sega's US and EU BIOS (watched at the boundary in Dracula Unleashed: 0 BIOS data reads, 0 I/O or memory writes, flags unchanged) |
 //!   | $96 | Sets `D0.b = $58`, `D1.w = (D1.w & $0F) << 2` (keeping D1's upper word), and CCR = `$09` (N=1, C=1) with no hardware I/O writes. Watched at Sega's BIOS boundary across US, EU and JP BIOSes in 3 Ninjas Kick Back, Dracula Unleashed, Ecco the Dolphin, Iron Helix and Radical Rex (132 discs call it) |
 //!   | $8A | Sets carry when no sector waits. Or D0 is 0: Dark Wizard goes on with any value without bits 3 and 7 that was tried, and not with two that have them |
-//!   | $8B | Takes one, and starts to send it where the decoder's mode says. Its time and mode come back in D0. DMA does not have them, and a CPU reads them first: Keio Flying Squadron and Lunar: Eternal Blue read 1,026 words themselves. Earthworm Jim calls this again for the next one, without $8D, until it has the one that it wants |
+//!   | $8B | Takes one, and starts to send it where the decoder's mode says. Its time and mode come back in D0. DMA does not have them, and a CPU reads them first: Keio Flying Squadron and Lunar: Eternal Blue read 1,026 words themselves. A second `$8B` before `$8D` (or two level 4 ticks) returns carry set without discarding the next buffered sector (Mighty Mighty Missile and Sonic MegaMix loop on `$8B` until carry is set); Earthworm Jim calls this again on later ticks without `$8D` until it has the one that it wants |
 //!   | $8C | Reads it: those four bytes to A1, and 2,048 to A0, and both go on |
 //!   | $8D | Ends that. With DMA, this waits until all of it was sent: Night Trap says so before that |
 //!
@@ -209,9 +209,11 @@
 //! - The console's program starts at $FFFF0000, and not $00FF0000, which is the same place: The Terminator
 //!   clears its memory up to an address that it compares with one of its own. With $00FF0000 that never ends, and
 //!   its table of jumps is cleared. No other disc of 197 changed with it.
-//! - The sub CPU's program is from the start of its sector on. The Space Adventure Cobra's header has $1200,
-//!   and its program (which starts with MAIN) is at $1000. It is the only one of 419 discs whose program is not
-//!   at the start of a sector, and it ran nothing of its own before this.
+//! - The sub CPU's program is loaded in whole 2048-byte (`$800`) sectors from the start of its sector on.
+//!   The Space Adventure Cobra's header has `$1200`, and its program (which starts with `MAIN`) is at `$1000`.
+//!   Mighty Mighty Missile's header has `$44 = $61A` while its read table sits at `$6628` inside the same
+//!   2048-byte sector, so the copy length is rounded up to a multiple of `$800` (clamped to the 16-sector
+//!   boot buffer).
 //! - **A difference between regions:** on a Japanese console, $364 takes more than 180 pictures. The sub CPU of
 //!   Daihoushinden counts 180 of level 2 before it does anything, while its console's handler only
 //!   returns. So they come during $364, which the security code calls. Jangou World Cup and Wakusei Woodstock go on

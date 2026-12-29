@@ -270,7 +270,10 @@ drive:
         bsr     keep_time
         bsr     fade
         clr.w   fresh
-        bsr     watch_track
+        tst.w   in_transfer
+        beq     9f
+        subq.w  #1, in_transfer
+9:      bsr     watch_track
         lea     DRIVE_COMMAND, %a0
         tst.w   quiet                   | Once for its command, and once for the block after that
         beq     3f
@@ -523,6 +526,7 @@ read_from:
         move.l  %d2, left
         clr.w   waiting
         clr.w   fresh
+        clr.w   in_transfer
         clr.w   first
         move.w  #1, sought
         bsr     find
@@ -567,6 +571,7 @@ stop_reading:
         clr.w   must_find
         clr.w   waiting
         clr.w   fresh
+        clr.w   in_transfer
         clr.w   first
         clr.l   left
         move.w  (%sp)+, %sr
@@ -712,10 +717,14 @@ find_now:
 | Others take sectors in theirs, so level 5 has to come. That it is level 4 is our own choice. It
 | keeps all registers
 offered:
+        tst.w   in_transfer
+        bne     1f
         movem.l %d0, -(%sp)
         move.w  waiting, %d0
         sub.w   fresh, %d0
         movem.l (%sp)+, %d0
+        rts
+1:      move    #4, %ccr                | Z set: a sector transfer is already active
         rts
 
 | Takes the first sector that waits, starts to send it where the game chose, and gives its time and
@@ -752,6 +761,7 @@ start_transfer:
         move.l  (%a0, %d0.w), 2(%sp)    | D0, which is kept above SR
         move.l  (%a0, %d0.w), taken
         subq.w  #1, waiting
+        move.w  #2, in_transfer
         move.w  first, %d0
         addq.w  #1, %d0
         and.w   #7, %d0
@@ -765,7 +775,7 @@ start_transfer:
 transfer:
         movem.l %d0-%d1/%a2, -(%sp)
         lea     CDC_HOST, %a2
-        move.w  #10000, %d1
+        move.w  #1500, %d1              | ~45,000 cycles, matching Sega's BIOS $8C timeout
 1:      btst    #6, CDC_MODE            | Whether there is data
         dbne    %d1, 1b
         beq     2f
@@ -793,6 +803,7 @@ transfer_done:
         move.w  #0x2700, %sr
         move.b  #7, CDC_ADDRESS
         move.b  #0, CDC_DATA
+        clr.w   in_transfer
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d2/%a0
         tst.w   waiting
@@ -1304,6 +1315,7 @@ call_cdc_start:
         clr.w   must_find
         clr.w   waiting
         clr.w   fresh
+        clr.w   in_transfer
         clr.w   first
         bset    #5, INTERRUPTS
         move.b  #10, CDC_ADDRESS
@@ -1820,6 +1832,7 @@ must_find:      .space  2               | Whether to look for the wanted one whe
 pointer:        .space  2               | Where the last block was
 waiting:        .space  2               | How many blocks wait for the game
 fresh:          .space  2               | How many of them came after the last level 4
+in_transfer:    .space  2               | 1 after $8B until $8D or next level 4
 first:          .space  2               | The first of them
 wanted:         .space  4               | The sector that comes next
 left:           .space  4               | How many are still to come

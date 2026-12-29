@@ -861,9 +861,11 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(prg[0x1808C / 2] & 0x1F, 0x09);
         assert_eq!(prg[0x1808E / 2], 0x0058);
         assert_eq!(long(0x18090), 0xFFFF_002C);
-        // $5F22 $03 (MSCPAUSEON) during an active $20 read clears carry and lets $8A/$8B deliver the sector
-        assert_eq!(prg[0x18094 / 2] >> 8, 0);
+        // $5F22 $03 (MSCPAUSEON) during an active $20 read clears carry and lets $8A/$8B deliver the sector;
+        // a back-to-back $8B before $8D returns carry set without dropping the second sector (41 -> 00:02:41)
+        assert_eq!(prg[0x18094 / 2].to_be_bytes(), [0, 0xFF]);
         assert_eq!(long(0x18098), 0x0002_4001);
+        assert_eq!(long(0x1809C), 0x0002_4101);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last
@@ -1059,6 +1061,48 @@ fn the_layout_of_a_state_is_the_one_of_its_version() {
     let mut io = StateIo::probe();
     MegaCd::new(None, TimingMode::Ntsc, false).state(&mut io);
     assert_eq!(io.shape_hash(), 5647547217278582682);
+}
+
+#[test]
+fn sub_boot_copy_rounds_up_to_full_sector() {
+    struct ShortSubSize;
+    impl Disc for ShortSubSize {
+        fn tracks(&self) -> Vec<DiscTrack> {
+            vec![track(1, false, [0, 0, 300])]
+        }
+        fn read(&mut self, sector: u32, bytes: &mut [u8; SECTOR]) -> bool {
+            let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
+            let time = sector + LEAD_IN;
+            bytes.fill(0);
+            bytes[12..16].copy_from_slice(&[bcd(time / 4500), bcd(time / 75 % 60), bcd(time % 75), 1]);
+            if sector < 16 {
+                let mut first = vec![0u8; 16 * 2048];
+                first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");
+                // Main program at $200 ($4 bytes), Sub program at $1000 with $44 = $061A (< $0628)
+                for (at, long) in [(0x30, 0x200_u32), (0x34, 4), (0x40, 0x1000), (0x44, 0x061A)] {
+                    first[at..at + 4].copy_from_slice(&long.to_be_bytes());
+                }
+                first[0x200..0x202].copy_from_slice(&0x60FE_u16.to_be_bytes()); // Main: bra.s .
+                // Sub header at $1000 -> loaded at $6000: jump table at +$20 with init/main
+                first[0x1018..0x101C].copy_from_slice(&0x20_u32.to_be_bytes());
+                // init at +$28 (rts), main at +$2A (bra.s .)
+                first[0x1020..0x1026].copy_from_slice(&[0x00, 0x08, 0x00, 0x0A, 0x00, 0x00]);
+                first[0x1028..0x102A].copy_from_slice(&0x4E75_u16.to_be_bytes());
+                first[0x102A..0x102C].copy_from_slice(&0x60FE_u16.to_be_bytes());
+                // Data past $44 ($061A) inside the same $800 sector at +$628 -> $6628
+                first[0x1628..0x162C].copy_from_slice(&0xCAFE_BABE_u32.to_be_bytes());
+                bytes[16..2064].copy_from_slice(&first[sector as usize * 2048..][..2048]);
+            }
+            true
+        }
+    }
+    let mut console =
+        MegaDrive::load_disc(Box::new(ShortSubSize), None, &Settings::default()).unwrap();
+    for _ in 0..120 {
+        console.run_frame([Pad::default(); 2]);
+    }
+    let prg = console.prg_ram().unwrap();
+    assert_eq!([prg[0x6628 / 2], prg[0x662A / 2]], [0xCAFE, 0xBABE]);
 }
 
 mod late;

@@ -747,6 +747,15 @@ What was found so:
   - **`$5F22 $03` / `$04`** now return immediately with carry clear when a `$17`/`$20` data read is active
     (`reading != 0` or `must_find != 0`), matching Sega's BIOS boundary in Final Fight CD (USA/Japan/Europe)
     so `$03` does not pause an active read and deadlock `$8A`.
+- **Sub CPU boot sector rounding and `$5F22 $8B` single-sector offer** (565-disc full-library trace sweep):
+  - `main.s` now rounds the Sub CPU boot program copy length (`0x44`) up to a whole 2048-byte (`$800`) sector
+    boundary (clamped to the 16-sector boot buffer), matching Mega CD sector-granularity loading and fixing
+    Mighty Mighty Missile (USA) (Unl), whose header specifies `$44 = $061A` while its `$5F22 $20` read table
+    lives at `$6628` inside the same sector.
+  - `$5F22 $8B` (`CDCREAD`) now holds `in_transfer` for 2 level-4 ticks or until `$8D` (`CDCACK`), matching
+    Sega's single-sector offer at the boundary so loaders that loop on `$8B` until carry is set (Mighty Mighty
+    Missile and Sonic MegaMix) do not discard buffered sectors and hang on `$8A`, while games skipping sectors
+    without `$8D` (Earthworm Jim) still receive the next sector on subsequent level-4 ticks.
 
 What looked like differences, and were not:
 
