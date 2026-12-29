@@ -340,6 +340,24 @@ again:  sf      ended
         move.w  %d0, 0x1808E
         move.l  %d1, 0x18090
 
+        | $5F22 $03 (MSCPAUSEON) during an active $20 data read does not pause the read
+        move.l  old, 0x5F90
+        move.b  #3, 0xFF8004
+        lea     two(%pc), %a0
+        move.w  #0x20, %d0
+        jsr     0x5F22
+        move.w  #0x03, %d0
+        jsr     0x5F22
+        scs     0x18094
+1:      move.w  #0x8A, %d0
+        jsr     0x5F22
+        bcs     1b
+        move.w  #0x8B, %d0
+        jsr     0x5F22
+        move.l  %d0, 0x18098
+        move.w  #0x89, %d0
+        jsr     0x5F22
+
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 

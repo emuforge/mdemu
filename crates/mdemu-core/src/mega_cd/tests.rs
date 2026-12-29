@@ -706,8 +706,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
     assert_eq!([second[0], second[1], second[2]], [0x0100, 0x0800, 0x0805]);
     // It is also 5 when the drive is paused after $18
     assert_eq!(prg[0x1F008 / 2] >> 8, 5);
-    // Bit 1 of the console's flag is 0 and bit 0 is 1 while $344 waits
-    assert_eq!(prg[0x1F006 / 2], 0x41FF);
+    // Bit 0 of the console's flag is set while $344 waits, keeping bit 1 as the caller left it
+    assert_eq!(prg[0x1F006 / 2], 0x43FF);
     assert_eq!(prg[0x1401E / 2] >> 8, 0);
     let places = [0x140C0, 0x140C4].map(|at| [prg[at / 2], prg[at / 2 + 1] >> 8]);
     assert_eq!(places, [[0x0044, 0x00], [0x0002, 0x20]]);
@@ -861,6 +861,9 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(prg[0x1808C / 2] & 0x1F, 0x09);
         assert_eq!(prg[0x1808E / 2], 0x0058);
         assert_eq!(long(0x18090), 0xFFFF_002C);
+        // $5F22 $03 (MSCPAUSEON) during an active $20 read clears carry and lets $8A/$8B deliver the sector
+        assert_eq!(prg[0x18094 / 2] >> 8, 0);
+        assert_eq!(long(0x18098), 0x0002_4001);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last

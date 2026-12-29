@@ -938,9 +938,9 @@ call:
         cmp.b   #0x86, %d0
         beq     call_fade
         cmp.b   #0x03, %d0
-        beq     call_pause
+        beq     call_msc_pause
         cmp.b   #0x04, %d0
-        beq     call_go_on
+        beq     call_msc_go_on
         cmp.b   #0x80, %d0
         beq     command_is_waiting
         cmp.b   #0x81, %d0
@@ -1236,7 +1236,7 @@ call_end:
         clr.w   track_mode
         bsr     stop_reading
         move.w  #1, ended
-| The drive pauses, and goes on from there
+| The drive pauses, and goes on from there ($08/$09 ROMPAUSEON/ROMPAUSEOFF)
 call_pause:
         movem.l %d0-%d2/%a0, -(%sp)
         moveq   #6, %d0
@@ -1252,6 +1252,22 @@ call_go_on:
         move.w  (%sp)+, %sr
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
+
+| $03 (MSCPAUSEON) and $04 (MSCPAUSEOFF) only apply to CD-DA audio playback; when a $17/$20 data
+| read is active (reading != 0 or must_find != 0), ignore them so they do not pause an active read
+| and deadlock $8A. Seen in Sega's BIOS, watched at the boundary, in Final Fight CD (USA/Japan/EU)
+call_msc_pause:
+        tst.w   reading
+        bne     clear_carry
+        tst.w   must_find
+        bne     clear_carry
+        bra     call_pause
+call_msc_go_on:
+        tst.w   reading
+        bne     clear_carry
+        tst.w   must_find
+        bne     clear_carry
+        bra     call_go_on
 
 | Carry is set while the drive has not got the last command
 command_is_waiting:

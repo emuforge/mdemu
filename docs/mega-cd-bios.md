@@ -741,6 +741,12 @@ What was found so:
     (`and.w #1`, giving `$0040` for 32-wide and `$0080` for 64-wide or `$9003` 128-wide) rather than `and.w #3`,
     fixing all 53 VRAM/port/register diffs in Dark Wizard (USA) at frame 3170 (`VDP_COPY + 32 = $9003`) while
     preserving `$0040` stride on `$9030` (Nobunaga, Aoki Ookami).
+- **Console `$344` and Sub CPU `$5F22 $03` / `$04` (`MSCPAUSEON` / `MSCPAUSEOFF`)** (565-disc full-library sweep):
+  - **`$344`** now sets bit 0 of `MAIN_FLAG` (`$A1200E`) without clearing bit 1, matching Sega's BIOS across
+    all 6 Final Fight CD releases (clearing all 6-37 `$344` port and `SR` Z-flag diffs per disc).
+  - **`$5F22 $03` / `$04`** now return immediately with carry clear when a `$17`/`$20` data read is active
+    (`reading != 0` or `must_find != 0`), matching Sega's BIOS boundary in Final Fight CD (USA/Japan/Europe)
+    so `$03` does not pause an active read and deadlock `$8A`.
 
 What looked like differences, and were not:
 

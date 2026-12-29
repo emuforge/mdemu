@@ -637,24 +637,19 @@ clear_talk:
         moveq   #0, %d0
         rts
 
-| $344: exchanges the two CPUs' 16 bytes, and sends level 2 to the sub CPU. Clears bit 1 and sets
-| bit 0 ("main ready") on MAIN_FLAG ($A1200E) and clears bit 1 of its copy ($FFFDDE). When the sub
-| CPU runs and bit 0 of SUB_FLAG ($A1200F) is set, toggles bit 0 of $FFFDDE, waits for bit 1 of
-| SUB_FLAG to match, copies 16 bytes each way ($FFFDE0 -> $A12010 and $A12020 -> $FFFDF0) and
-| leaves A4 = $00A12030, A5 = $00A12001, A6 = $FFFFFE00; otherwise leaves A4 = $00A1200F, A5 =
-| $00A12001, A6 = $FFFFFDDE. Seen in Sega's BIOS, watched where it meets the game
-| (docs/development.md, "Watching the original"), in Lords of Thunder (USA) (which diverged when
-| bit 0 of $A1200E was left 0 after $340), F1 Circus CD (Japan) and Final Fight CD
+| $344: exchanges the two CPUs' 16 bytes, and sends level 2 to the sub CPU. Sets bit 0 ("main
+| ready") on MAIN_FLAG ($A1200E) without clearing bit 1, and clears bit 1 of its copy ($FFFDDE).
+| When the sub CPU runs and bit 0 of SUB_FLAG ($A1200F) is set, sets bit 1 and toggles bit 0 of
+| $FFFDDE, waits for bit 1 of SUB_FLAG to match, copies 16 bytes each way ($FFFDE0 -> $A12010 and
+| $A12020 -> $FFFDF0) and leaves A4 = $00A12030, A5 = $00A12001, A6 = $FFFFFE00; otherwise leaves
+| A4 = $00A1200F, A5 = $00A12001, A6 = $FFFFFDDE. Seen in Sega's BIOS, watched where it meets the
+| game (docs/development.md, "Watching the original"), in Lords of Thunder (USA) (which diverged
+| when bit 0 of $A1200E was left 0 after $340), F1 Circus CD (Japan) and all 6 Final Fight CD discs
 exchange:
         lea     SUB_FLAG, %a4           | $00A1200F
         lea     CONTROL_SUB, %a5        | $00A12001
         movea.w #(TALK - 2) & 0xFFFF, %a6 | $FFFFFDDE
-        move.w  %d0, -(%sp)
-        move.b  -1(%a4), %d0            | MAIN_FLAG ($A1200E)
-        bset    #0, %d0                 | Main CPU ready
-        bclr    #1, %d0                 | Exchanging
-        move.b  %d0, -1(%a4)
-        move.w  (%sp)+, %d0
+        bset    #0, -1(%a4)             | MAIN_FLAG ($A1200E): Main CPU ready
         bclr    #1, (%a6)
         btst    #0, (%a5)               | The sub CPU has to run (bit 0 = 1, bit 1 = 0)
         beq.s   5f
