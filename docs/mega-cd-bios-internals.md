@@ -206,9 +206,10 @@ for its fraction. The lower one of it and the most that it can be goes to the ha
 3. **Go back when one was missed.** When the sector is after the wanted one, or four already wait, the drive
    pauses and is sent back to the wanted one when the queue is empty. The decoder has 16 KB, which is not quite seven
    sectors. Four leave room for one that is being sent and one that is being written.
-4. **Offer it.** A new sector also counts in `fresh`, and `$8B` sets `in_transfer` to 2 until `$8D` clears it
-   (or two level 4 ticks decrement it to 0). `$8A` and `$8B` only offer **`waiting` less `fresh`** while
-   `in_transfer` is 0, and level 4 clears `fresh`.
+4. **Offer it.** A new sector also counts in `fresh`, and `$8B` sets `in_transfer` to 2 until `$8D` clears it,
+   the hardware transfer completes (`CDC_MODE` bit 6 clears after `$8C` or DMA), or two level 4 ticks
+   decrement it to 0. `$8A` and `$8B` only offer **`waiting` less `fresh`** while no transfer is active,
+   and level 4 clears `fresh`.
 5. **End.** After the last sector, the drive pauses. The decoder still decodes, but does not write. Level 5
    goes on, as Flashback waits for it.
 

@@ -738,8 +738,11 @@ find_now:
 | keeps all registers
 offered:
         tst.w   in_transfer
+        beq     2f
+        btst    #6, CDC_MODE            | Transfer still active (not yet drained by $8C or DMA)?
         bne     1f
-        movem.l %d0, -(%sp)
+        clr.w   in_transfer
+2:      movem.l %d0, -(%sp)
         move.w  waiting, %d0
         sub.w   fresh, %d0
         movem.l (%sp)+, %d0
