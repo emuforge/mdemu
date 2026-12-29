@@ -27,6 +27,26 @@
         .equ    MOST, 4
         .equ    ENDLESS, 0xFFFFFFFF
 
+        | Masks interrupts in supervisor mode without trapping (exception 8) when a game calls $5F22
+        | from 68000 user mode (SR bit 13 = 0, as Radical Rex does during gameplay pause)
+        .macro  lock_irqs
+        move.w  %sr, -(%sp)
+        btst    #5, (%sp)
+        beq.s   .Llock_\@
+        move.w  #0x2700, %sr
+.Llock_\@:
+        .endm
+
+        .macro  unlock_irqs
+        btst    #5, (%sp)
+        beq.s   .Lunlock_u_\@
+        move.w  (%sp)+, %sr
+        bra.s   .Lunlock_e_\@
+.Lunlock_u_\@:
+        addq.l  #2, %sp
+.Lunlock_e_\@:
+        .endm
+
         .text
         .org    0
         .long   STACK, start
@@ -376,6 +396,8 @@ set_fader:
 | The volume goes to where the game wants it, by as much as it wants each time. It changes D0
 | to D2
 fade:
+        tst.w   volume_busy
+        bne     2f
         move.l  volume, %d0
         move.l  volume_to, %d1
         cmp.l   %d1, %d0
@@ -436,6 +458,7 @@ watch_track:
 | Sends the command in D0, at the time in D1 (in sectors, with the disc's first two seconds).
 | It changes D0 to D2 and A0
 send:
+        clr.w   command_waits
         lea     command, %a0
         move.b  %d0, (%a0)+
         clr.b   (%a0)+
@@ -480,8 +503,7 @@ two_digits:
 | Reads D2 sectors (or ENDLESS) from sector D1 on. It keeps all registers
 read_from:
         movem.l %d0-%d3/%a0, -(%sp)
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         add.l   #150, %d1
         | An endless read goes on when the drive reads already, and the sector waits or comes in less
         | than the 7 + 6 clocks that a seek takes in mdemu, and the drive plays. Those that wait before
@@ -530,7 +552,7 @@ read_from:
         clr.w   first
         move.w  #1, sought
         bsr     find
-2:      move.w  (%sp)+, %sr
+2:      unlock_irqs
         movem.l (%sp)+, %d0-%d3/%a0
         rts
 
@@ -563,8 +585,7 @@ find:
 | Stops the decoder, and forgets what waits. It keeps all registers
 stop_reading:
         move.l  %d0, -(%sp)
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         move.b  #10, CDC_ADDRESS
         move.b  #0, CDC_DATA
         clr.w   reading
@@ -574,7 +595,7 @@ stop_reading:
         clr.w   in_transfer
         clr.w   first
         clr.l   left
-        move.w  (%sp)+, %sr
+        unlock_irqs
         move.l  (%sp)+, %d0
         rts
 
@@ -703,12 +724,11 @@ find_when_empty:
 
 find_now:
         movem.l %d0-%d2/%a0, -(%sp)
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         tst.w   must_find
         beq     1f
         bsr     find
-1:      move.w  (%sp)+, %sr
+1:      unlock_irqs
         movem.l (%sp)+, %d0-%d2/%a0
         rts
 
@@ -739,8 +759,7 @@ start_transfer:
         bra     set_carry
 1:
         movem.l %d0-%d2/%a0, -(%sp)
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         move.w  first, %d0
         lsl.w   #3, %d0
         lea     blocks, %a0
@@ -766,7 +785,7 @@ start_transfer:
         addq.w  #1, %d0
         and.w   #7, %d0
         move.w  %d0, first
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
 
@@ -799,12 +818,11 @@ transfer_done:
 1:      btst    #7, CDC_MODE
         dbne    %d0, 1b
 2:
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         move.b  #7, CDC_ADDRESS
         move.b  #0, CDC_DATA
         clr.w   in_transfer
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d2/%a0
         tst.w   waiting
         bne     clear_carry
@@ -1040,8 +1058,7 @@ play:
         bhi     8f
         clr.w   second_byte
         bsr     stop_reading
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         move.w  %d0, track
         clr.w   track_came
         lsl.w   #2, %d0
@@ -1057,7 +1074,7 @@ play:
 1:      move.w  %d3, track_mode
         bsr     says_seeking
         bsr     send
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d3/%a0
         bra     clear_carry
 8:      movem.l (%sp)+, %d0-%d3/%a0
@@ -1079,14 +1096,13 @@ call_play_from:
         add.l   %d0, %d2
         clr.w   second_byte
         bsr     stop_reading
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         clr.w   track_mode
         moveq   #3, %d0
         move.l  %d2, %d1
         bsr     says_seeking
         bsr     send
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d3/%a0-%a1
         bra     clear_carry
 
@@ -1201,8 +1217,7 @@ call_volume:
         movem.l %d0-%d1, -(%sp)
         move.w  %d1, %d0
         bsr     volume_in_d1
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        addq.w  #1, volume_busy
         tst.w   %d0
         bmi     1f
         move.l  %d1, volume
@@ -1211,7 +1226,7 @@ call_volume:
 1:      swap    %d1
         move.w  %d1, master
 2:      bsr     set_fader
-        move.w  (%sp)+, %sr
+        subq.w  #1, volume_busy
         movem.l (%sp)+, %d0-%d1
         bra     clear_carry
 
@@ -1224,11 +1239,10 @@ call_fade:
         swap    %d0
         swap    %d1
         bsr     volume_in_d1
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        addq.w  #1, volume_busy
         move.l  %d0, volume_step
         move.l  %d1, volume_to
-        move.w  (%sp)+, %sr
+        subq.w  #1, volume_busy
         movem.l (%sp)+, %d0-%d1
         bra     clear_carry
 
@@ -1256,11 +1270,10 @@ call_go_on:
         clr.w   ended
         movem.l %d0-%d2/%a0, -(%sp)
         moveq   #7, %d0
-1:      move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+1:      lock_irqs
         moveq   #0, %d1
         bsr     send
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
 
@@ -1294,8 +1307,7 @@ call_status:
 | $87 (CDCSTART) and $88 (CDCSTARTP): resets the CDC and starts decoding without seeking the drive.
 | Watched at Sega's BIOS boundary in Dracula Unleashed ($87), Bouncers ($88) and Willy Beamish ($88)
 call_cdc_start:
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         bclr    #5, INTERRUPTS
         move.b  #1, CDC_ADDRESS
         move.b  #0x38, CDC_DATA         | Abort any transfer
@@ -1325,7 +1337,7 @@ call_cdc_start:
         bra.s   2f
 1:      move.b  #0xA4, CDC_DATA         | Decode, correct and write for an active $17/$20 read
 2:      move.b  #0xF8, CDC_DATA
-        move.w  (%sp)+, %sr
+        unlock_irqs
         bra     clear_carry
 
 call_stop:
@@ -1337,15 +1349,14 @@ call_seek_sector:
         move.w  #5, second_byte
         movem.l %d0-%d2/%a0, -(%sp)
         bsr     stop_reading
-        move.w  %sr, -(%sp)
-        move.w  #0x2700, %sr
+        lock_irqs
         clr.w   track_mode
         move.l  (%a0), %d1
         add.l   #150, %d1
         moveq   #4, %d0
         bsr     says_seeking
         bsr     send
-        move.w  (%sp)+, %sr
+        unlock_irqs
         movem.l (%sp)+, %d0-%d2/%a0
         bra     clear_carry
 
@@ -1823,6 +1834,7 @@ sought:         .space  2               | 1 until the first sector of a read wai
 seeking:        .space  2               | For how many of its clocks it says that it seeks
 asks:           .space  2               | Which question was asked last
 master:         .space  2
+volume_busy:    .space  2               | Non-zero while call_volume/call_fade updates volume state
 volume:         .space  4               | Each of these is a word, and a part of one below it
 volume_to:      .space  4
 volume_step:    .space  4

@@ -370,6 +370,21 @@ again:  sf      ended
         move.w  #0x89, %d0
         jsr     0x5F22
 
+        | User-mode (SR bit 13 = 0) calls to $5F22 $85/$86/$03 must not trap with privilege violation
+        lea     0x19000, %a0
+        move.l  %a0, %usp
+        andi.w  #0xDFFF, %sr
+        move.w  #0x0200, %d1
+        move.l  #0xFFFF0085, %d0
+        jsr     0x5F22
+        scs     0x180A0
+        move.w  %sr, 0x180A2
+        move.w  0x5E9A, 0x180A4
+        move.l  #0x01000010, %d1
+        move.w  #0x86, %d0
+        jsr     0x5F22
+        scs     0x180A1
+
         move.w  #0xAAAA, 0x18020
 1:      bra     1b
 

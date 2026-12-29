@@ -32,16 +32,17 @@ code or the region of a disc.
 | 3 | Waits for the sub CPU's flag to be 1 | Reads the disc's contents, and then its first 16 sectors to `$10000`. Sets its flag to 1 |
 | 4 | Stops the sub CPU. Copies the game's two programs from there: to `$FF0000`, and to the sub CPU's `$6000` | Is held |
 | 5 | Protects the sub CPU's memory below `$5400`, sets its own flag (`$A1200E`) to 1 and lets the sub CPU run | Clears where the sectors were, and takes the game's entries from its header |
-| 6 | Waits for the sub CPU's flag to be 0, and sets its own to `$20` | Gives word RAM to the console, in one block, goes to two banks, sets its flag to 0, and waits for `$20` |
+| 6 | Waits for the sub CPU's flag to be 0, and sets its own to `$80` | Gives word RAM to the console, in one block, goes to two banks, sets its flag to 0, and waits for `$80` |
 | 7 | Waits 1,000 rounds of a loop, lets interrupts in and goes to `$FFFF0000` | Calls the game's first entry, and then its second one again and again |
 
 The two flags are one byte for each processor. Either can read both, and writes only its own. That is
-how they wait for each other. Why `$20`, `$FFFF0000` and the wait in step 7 are there is in
+how they wait for each other. Why `$80`, `$FFFF0000` and the wait in step 7 are there is in
 [how it was made](mega-cd-bios.md#how-a-game-starts).
 
 **Where the programs are on the disc:** the header has the console's program's start and size at
 `$30`, and the sub CPU's at `$40`. The console gets everything from `$200` to the end of its program. When
-something is between the two programs, it gets that too. The sub CPU's program is taken from the start of its sector.
+something is between the two programs, it gets that too. The sub CPU's program is taken from the start of
+its sector, with its length rounded up to a whole 2048-byte (`$800`) sector boundary.
 
 **The sub CPU's entries:** `$18` of its program says where a table of words is. Each is a distance
 from the table's start, and 0 ends it. The first entry runs once, the second is the game, and the third is called
@@ -124,7 +125,7 @@ emulator and not the BIOS (see [how it was made](mega-cd-bios.md#a-change-to-the
 Games can use the flags and the 32 bytes of shared registers themselves. They can also call `$344`, the BIOS's
 exchange, at each picture:
 
-1. It sets bit 0 ("main ready") and clears bit 1 of the console's flag (`$A1200E`), and clears bit 1 of its copy (`$FFFDDE`). When the sub CPU does not run, or bit 0 of its flag is 0, it goes to step 5.
+1. It sets bit 0 ("main ready") on the console's flag (`$A1200E`) without clearing bit 1, and clears bit 1 of its copy (`$FFFDDE`). When the sub CPU does not run, or bit 0 of its flag is 0, it goes to step 5.
 2. It changes bit 0 of its copy of the console's flag. It then waits until bit 1 of the sub CPU's flag
    shows that the last exchange was seen. It looks at most 32,768 times, which is our own choice.
 3. The 16 bytes at `$FFFDE0` go to `$A12010`, and are cleared.
@@ -205,8 +206,9 @@ for its fraction. The lower one of it and the most that it can be goes to the ha
 3. **Go back when one was missed.** When the sector is after the wanted one, or four already wait, the drive
    pauses and is sent back to the wanted one when the queue is empty. The decoder has 16 KB, which is not quite seven
    sectors. Four leave room for one that is being sent and one that is being written.
-4. **Offer it.** A new sector also counts in `fresh`. `$8A` and `$8B` only offer **`waiting` less
-   `fresh`**, and level 4 clears `fresh`.
+4. **Offer it.** A new sector also counts in `fresh`, and `$8B` sets `in_transfer` to 2 until `$8D` clears it
+   (or two level 4 ticks decrement it to 0). `$8A` and `$8B` only offer **`waiting` less `fresh`** while
+   `in_transfer` is 0, and level 4 clears `fresh`.
 5. **End.** After the last sector, the drive pauses. The decoder still decodes, but does not write. Level 5
    goes on, as Flashback waits for it.
 
@@ -224,16 +226,15 @@ A game then takes a sector in three calls:
 | `$8D` | Waits for the DMA to end, if there is one, and ends the transfer. The sector's time and mode go to bytes 28 to 31 of the state |
 
 Without DMA, a transfer has 2,052 bytes: the sector's time and mode, and its 2,048 bytes. With DMA, it has only the 2,048.
-`$89` stops the decoder and clears the queue, and `$96` does nothing.
+`$89` stops the decoder and clears the queue, and `$96` sets `D0.b = $58`, `D1.w = (D1 & $0F) << 2`, and `CCR = $09`.
 
 ## The picture
 
-- **Colours:** `$2E4` copies them to `$FFFB80`, and sets `$FFFE29`. `$2E8` then sends all 64 to the video chip.
-- **Fades:** `$390` sets up a fade from black, and each `$38C` is one of its eight steps. Each `$388` makes the colours darker,
+- **Colours:** `$2E4` copies them to `$FFFB80`, and sets `$FFFE29`. `$2E8` then DMAs all 64 to CRAM while holding the Z80 bus.
+- **Fades:** `$390` sets up a fade from black, and each `$38C` is one of its eight steps (using `$FFFE46` as a byte offset from `$FFFB80` and clamping `$FFFE48` at 0). Each `$388` makes the colours darker,
   and sets the zero flag when all are black.
-- **The video chip:** `$2B0` sets registers from a list, and updates the copy at `$FFFDB4`. `$2A0` clears the planes, the window and
-  the sprites' table where that copy says they are. `$2B4` to `$2CC` fill
-  memory and draw tiles. `$2D0` and `$2D4` send data with DMA. `$2D8` and `$2DC` show the picture or not.
+- **The video chip:** `$2B0` sets registers from a list, and updates the copy at `$FFFDB4`. `$2A0` clears VRAM word 0, all 40 words of VSRAM (`$2A8`), and all 64 KB of VRAM via DMA fill (`$2BC`). `$2B4` to `$2CC` fill
+  memory and draw tiles (stepping rows by `$40` or `$80` from bit 0 of VDP register 16). `$2D0` and `$2D4` send data with DMA (forcing write bit 30 on `D0`). `$2D8` and `$2DC` show the picture or not.
 - **Packed tiles and maps:** `$2F0` unpacks tiles to A2, and `$2EC` the same tiles to the video chip, where the game
   set its address. `$330` unpacks a map of tiles to A2. `boot.rs` says what each rests on.
 - **Waiting for a picture:** `$308` sets `$FFFE26` to 3 and waits until it is 0. Some games need bit 1, and Wakusei Woodstock needs bit 0. The game's level 6 handler has
@@ -301,7 +302,6 @@ BIOS makes older Mega CD savestates useless.** Games' own saves are not affected
 
 - It has no menu. A game that goes back to the BIOS's menu shows nothing more.
 - It does not change discs.
-- It does not use the cartridge for saves.
 - Some calls come back at once without doing anything, and parts of the drive's state are not known. Both are
   [listed here](mega-cd-bios.md#what-is-not-known).
 - Its times are not those of a real BIOS. Nobody has measured one for this.

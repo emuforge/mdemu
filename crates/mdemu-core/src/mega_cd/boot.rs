@@ -149,7 +149,11 @@
 //!   3, also let it go on, and 4, 5, 12 and 32 did not. So it is no time that counts. What a real one says until then was not measured.
 //! - Each read turns level 5 on again, as SoulStar and Radical Rex have it off.
 //! - Games call $5F22 with a number in D0's low byte (Dracula Unleashed and Sherlock Holmes load
-//!   $81 with `moveq`, leaving $FFFFFF81). These are known, and others do nothing and clear carry:
+//!   $81 with `moveq`, leaving $FFFFFF81), and may call it from 68000 user mode (`SR` bit 13 = 0,
+//!   watched at Sega's BIOS boundary in Radical Rex (USA) calling `$85` when pausing in Stage 1), so
+//!   `$5F22` handlers guard interrupt masking with a supervisor check (and lock-free `volume_busy`
+//!   for `$85`/`$86`) rather than executing privileged `move to SR` in user mode. These are known,
+//!   and others do nothing and clear carry:
 //!
 //!   | D0 | What it does |
 //!   |---|---|

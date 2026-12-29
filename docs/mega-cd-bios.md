@@ -761,6 +761,12 @@ What was found so:
     JP and EU BIOSes at `$364` entry (watched in Dark Wizard (USA/Japan) and Final Fight CD (Europe)) and
     fixing Dark Wizard (Japan), whose sub CPU previously mistook bit 5 (`$20`) during the 185-frame JP `$364`
     wait for an early handshake and deadlocked with the console.
+- **User-mode safe Sub CPU `$5F22` calls** (565-disc full-library trace sweep):
+  - Watched at Sega's BIOS boundary in Radical Rex (USA) (frame 2700, pausing Stage 1 with `SR = $0000`, user
+    mode): games can call `$5F22` (such as `$85` `FDRSETVOL`) with the 68000 supervisor bit cleared. `sub.s`
+    now guards `$85`/`$86` with a lock-free `volume_busy` flag and skips privileged `move to SR` instructions
+    when `SR` bit 13 is clear across all `$5F22` handlers, eliminating Radical Rex's frame 2160 Sub CPU
+    privilege violation (exception 8).
 
 What looked like differences, and were not:
 

@@ -866,6 +866,10 @@ fn our_code_does_more_of_what_games_call() {
         assert_eq!(prg[0x18094 / 2].to_be_bytes(), [0, 0xFF]);
         assert_eq!(long(0x18098), 0x0002_4001);
         assert_eq!(long(0x1809C), 0x0002_4101);
+        // User-mode (SR bit 13 = 0) $5F22 $85/$86 calls succeed without privilege violation
+        assert_eq!(prg[0x180A0 / 2], 0);
+        assert_eq!(prg[0x180A2 / 2] & 0x2000, 0);
+        assert_eq!(prg[0x180A4 / 2], 0x0200);
         // A level 5 that calls ours first cannot take the sector that just came, and the game can
         assert_eq!(prg[0x18052 / 2], 0);
         // Its time and mode are in the drive's state after $8D. Before, they are those of the last
