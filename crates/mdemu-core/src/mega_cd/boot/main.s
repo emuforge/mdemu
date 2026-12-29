@@ -331,8 +331,8 @@ start:
         move.b  #1, CONTROL_SUB
 1:      tst.b   SUB_FLAG                | It has its entries
         bne     1b
-        move.b  #0x20, MAIN_FLAG        | Not 0 when the game starts, or since then. Games take its bits as
-                                        | orders, and no game of 419 discs was seen to take this one
+        move.b  #0x80, MAIN_FLAG        | Matches Sega's US/JP/EU BIOS at game entry ($80, non-zero
+                                        | for Psychic Detective; $20 broke Dark Wizard (Japan) during $364)
 
         moveq   #0, %d0
         moveq   #0, %d1

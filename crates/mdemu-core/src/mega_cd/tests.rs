@@ -748,8 +748,8 @@ fn our_code_starts_a_disc_and_does_what_games_call() {
 fn more_of_the_console_was_right(console: &MegaDrive) {
     let ram = |at: usize| console.ram()[(at & 0xFFFF) / 2];
     let long = |at: usize| u32::from(ram(at)) << 16 | u32::from(ram(at + 2));
-    // As it starts: its flag, what is protected, whose word RAM is, and that the sub CPU ran
-    assert_eq!(ram(0xFF8000), 0x202A);
+    // As it starts: its flag ($80), what is protected, whose word RAM is, and that the sub CPU ran
+    assert_eq!(ram(0xFF8000), 0x802A);
     assert_eq!(ram(0xFF8002) >> 8 & 7, 1);
     assert_eq!(long(0xFF8004), 0x1FFFF);
     assert_eq!(ram(0xFF8008), 0x4321);

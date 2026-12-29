@@ -151,7 +151,7 @@ entries_end:
         move.b  #5, MEMORY_MODE + 1     | In one block, word RAM is the console's: Novastorm's waits for it
         move.b  #4, MEMORY_MODE + 1     | Word RAM is in two banks: some games load into this CPU's, and do not say so
         move.b  #0, SUB_FLAG
-1:      cmp.b   #0x20, MAIN_FLAG
+1:      cmp.b   #0x80, MAIN_FLAG
         bne     1b
 
         moveq   #0, %d0

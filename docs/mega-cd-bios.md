@@ -756,6 +756,11 @@ What was found so:
     Sega's single-sector offer at the boundary so loaders that loop on `$8B` until carry is set (Mighty Mighty
     Missile and Sonic MegaMix) do not discard buffered sectors and hang on `$8A`, while games skipping sectors
     without `$8D` (Earthworm Jim) still receive the next sector on subsequent level-4 ticks.
+- **Initial `MAIN_FLAG` (`$A1200E = $80`)** (565-disc full-library trace sweep):
+  - `main.s` and `sub.s` now hand off to the game with `MAIN_FLAG = $80` instead of `$20`, matching Sega's US,
+    JP and EU BIOSes at `$364` entry (watched in Dark Wizard (USA/Japan) and Final Fight CD (Europe)) and
+    fixing Dark Wizard (Japan), whose sub CPU previously mistook bit 5 (`$20`) during the 185-frame JP `$364`
+    wait for an early handshake and deadlocked with the console.
 
 What looked like differences, and were not:
 
@@ -771,7 +776,7 @@ page in the [public results](https://emuforge.org/emulators/mdemu/compatibility/
 
 Still open:
 
-- **Games:** Dark Wizard (Japan) and WonderMega. Flashback and Dragon's Lair (Japan) show
+- **Games:** Flashback and Dragon's Lair (Japan) show
   almost nothing in these short runs, and get into the game in longer runs of the lab.
   Slam City (USA) and Surgical Strike (Brazil) are also open. Their headers do not say that they need a 32X, so this
   may not be the BIOS.

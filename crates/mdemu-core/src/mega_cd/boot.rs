@@ -84,13 +84,13 @@
 //!   the handler of its level 6: with it as a subroutine of ours, 14 of 15 games stop, and with it as
 //!   the handler, none does. $360 (Vay) and $344 (Final Fight) send level 2 to the sub CPU, as their
 //!   own handlers call one of them at each picture.
-//! - The console's flag ($A1200E) is not 0 when a game starts, and is not 0 for a moment before that: Psychic Detective's sub CPU
-//!   waits until its console made it 0. All nine values that were tried are right for it, but games take the
-//!   flag's bits as orders: AX-101 is black with 2, 3, $40 and $FF, and Cosmic Fantasy Stories with 4 and $C. When all 419 discs were run
-//!   with each, 8 stopped 58 that go on with 4, such as Jurassic Park, and $10 stopped 10, Sherlock Holmes and Final Fight.
-//!   $20 stopped none. It is our own. The console's program
-//!   starts after the sub CPU's, as Formula One's looks at word RAM at once. 50 rounds of DBRA are not enough for that, and
-//!   100 to 20,000 are. 1,000 is our own.
+//! - The console's flag ($A1200E) is $80 when a game starts, matching Sega's US, JP and EU BIOSes at `$364` entry
+//!   (watched where Sega's BIOS meets the game in Dark Wizard (USA/Japan) and Final Fight CD (Europe)). It must be
+//!   non-zero at start (Psychic Detective's sub CPU waits until its console clears it), while lower bits are taken
+//!   as orders by games (AX-101 stops with 2, 3, $40 and $FF; Cosmic Fantasy Stories with 4 and $C; Jurassic Park
+//!   with 8; Final Fight with $10; and Dark Wizard (Japan) deadlocked during its 185-frame JP `$364` wait when bit 5
+//!   was set with $20). The console's program starts after the sub CPU's, as Formula One's looks at word RAM at once.
+//!   50 rounds of DBRA are not enough for that, and 100 to 20,000 are. 1,000 is our own.
 //! - $1A4 has the BIOS's last address. Death Bringer adds up all words from $200 to there, and with 0 that does not end
 //!   soon. $1FFFF is our own.
 //! - The console's first vector, its stack, is $FFFFFD00 and not $00FFFD00. Both are the same place, but the word at $0 is
