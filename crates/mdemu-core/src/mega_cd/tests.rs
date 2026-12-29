@@ -1078,7 +1078,12 @@ fn sub_boot_copy_rounds_up_to_full_sector() {
             let bcd = |n: u32| (n / 10 * 16 + n % 10) as u8;
             let time = sector + LEAD_IN;
             bytes.fill(0);
-            bytes[12..16].copy_from_slice(&[bcd(time / 4500), bcd(time / 75 % 60), bcd(time % 75), 1]);
+            bytes[12..16].copy_from_slice(&[
+                bcd(time / 4500),
+                bcd(time / 75 % 60),
+                bcd(time % 75),
+                1,
+            ]);
             if sector < 16 {
                 let mut first = vec![0u8; 16 * 2048];
                 first[..16].copy_from_slice(b"SEGADISCSYSTEM  ");

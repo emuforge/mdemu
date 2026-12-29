@@ -533,11 +533,7 @@ fn dma_call_forces_write_bit_for_vram_commands_without_bit_30() {
     let mut console = Console::new();
     let src = 0xFF_8200_u32;
     for i in 0_u16..16 {
-        console
-            .0
-            .bus_for_tests()
-            .memory
-            .write_main::<true>(src + 2 * u32::from(i), 0x1200 + i);
+        console.0.bus_for_tests().memory.write_main::<true>(src + 2 * u32::from(i), 0x1200 + i);
     }
     // Arcus I, II, III calls $2D0 with D0 = $38000003 (VRAM $F800 without bit 30 set)
     console.call_with(
@@ -550,9 +546,8 @@ fn dma_call_forces_write_bit_for_vram_commands_without_bit_30() {
         },
         |expected, _| {
             expected[0] = 0x7800_0083;
-            expected[1] = ((src >> 1) >> 16) | ((src >> 1) << 16);
-            expected[3] =
-                0x9600_9700 | (((src >> 9) & 0xFF) << 16) | ((src >> 17) & 0x7F);
+            expected[1] = (src >> 1).rotate_left(16);
+            expected[3] = 0x9600_9700 | (((src >> 9) & 0xFF) << 16) | ((src >> 17) & 0x7F);
             expected[8 + 6] = 0x00C0_0004;
         },
     );
