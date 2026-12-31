@@ -3,6 +3,44 @@
 Versioned release notes for mdemu. Live per-game test results are maintained separately in the
 [compatibility database](https://emuforge.org/emulators/mdemu/compatibility/).
 
+## 0.1.2
+
+Built-in Mega CD BIOS accuracy fixes and shared `forge` platform upgrades across standalone,
+mobile, and WebAssembly builds.
+
+### Built-in Mega CD BIOS
+
+- **Main-CPU BIOS helpers:** Fixed `2A0`, `2A4`, `2B4`/`2B8`, `2BC`/`2C0`, `2D0`, `2E8`, and
+  `388`/`38C` call behavior, fixed `2D4` write bit and `2C4` tilemap row stride, fixed `344`
+  `MAIN_FLAG` bit 1 handling, initialized `MAIN_FLAG` to `0x80` matching retail US/JP/EU BIOS
+  startup, and rounded Sub-CPU boot copies to full sectors.
+- **Sub-CPU `5F22` drive and audio handlers:** Fixed `5F22` `03`/`04` behavior during active data
+  reads, held `8B` single-sector offers and matched `8C` timeout behavior, cleared `8B`
+  `in_transfer` once CDC hardware transfer finishes so both CPU-mode polling loops and DMA-mode
+  loaders proceed cleanly, and made Sub-CPU `5F22` handlers safe when invoked from 68000 user mode.
+- **Note on Mega CD savestates:** Because the built-in Mega CD BIOS binary changed (`BOOT_ID`),
+  Mega CD savestates from 0.1.1 and earlier cannot be loaded in 0.1.2. Battery saves and Mega CD
+  backup RAM remain compatible.
+
+### Platform and ecosystem (`forge` `33bd5a5`)
+
+- **Shared mini-frontend pause menu:** Standalone builds use `forge-app`'s shared in-game pause
+  menu with 16 languages matching the OS locale automatically, DPI-aware landscape and portrait
+  layouts, savestate slot cards with thumbnails, and mouse, keyboard, gamepad, and touch
+  navigation.
+- **Cross-platform savestates (`forge-state` / `EMUFORG`):** Updated shared savestate packaging for
+  interoperability across standalone builds, the [emuforge frontend](https://emuforge.org/frontend/),
+  [emuserver](https://emuforge.org/server/), and [wasmemu](https://emuforge.org/web/).
+- **Android ADPF performance hints:** Reports frame timing to Android's Performance Hint Manager
+  for steadier frame pacing on mobile devices.
+- **WebAssembly and `wasmemu`:** Uses `forge`'s shared `emuforge-worker.mjs` runtime with a 180 ms
+  audio latency cap and `wasmemu-ui.wasm` overlay, with automatic `stable` and `nightly` channel
+  publishing to `wasmemu.emuforge.org`.
+- **Verification and documentation:** Added binary smoke checks (`bins`) to `tools/check.sh`,
+  fixed `mdemu-dev --help` / `-h` / `help` to print usage to stdout and exit 0, and updated
+  repository documentation for the full emuforge ecosystem (`emuforge` frontend, `emuserver` with
+  on-demand Mega CD disc streaming, and `wasmemu`).
+
 ## 0.1.1
 
 The same emulation as 0.1.0, with the newer shared app and core interface from `forge`.
