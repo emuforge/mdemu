@@ -9,6 +9,23 @@ These pages are built from the `docs/` folder of
 [compatibility database](https://emuforge.org/emulators/mdemu/compatibility/), never in these
 pages.
 
+## Ecosystem
+
+mdemu runs standalone and across the broader [emuforge](https://emuforge.org) ecosystem:
+
+- **Standalone app:** uses `forge-app`'s shared mini-frontend in-game pause menu with 16 languages
+  matching the OS locale automatically, DPI-aware landscape and portrait layouts, savestate slot
+  cards with thumbnails, and mouse, keyboard, gamepad, and touch navigation.
+- **[emuforge frontend](https://emuforge.org/frontend/):** one multi-system app for Linux, macOS,
+  Windows, Android, and iOS that downloads SHA-256-verified `forge-c` cores on demand and shares
+  battery saves, Mega CD backup RAM, and savestates with standalone builds.
+- **[emuserver](https://emuforge.org/server/):** self-hosted personal game library server with
+  in-browser play, server streaming, on-demand disc streaming for Mega CD images, cross-device
+  save and savestate sync, and pairing with the emuforge app.
+- **[wasmemu](https://emuforge.org/web/):** embeddable WebAssembly player (`<emuforge-player>`
+  and `wasmemu-pack`) serving mdemu's `stable` and `nightly` browser cores at `wasmemu.emuforge.org`
+  using `forge`'s shared `emuforge-worker.mjs` runtime and `wasmemu-ui.wasm` overlay.
+
 ## Using and building
 
 - **[Using mdemu](using.md)**: running cartridges and discs, controls, menu settings, extras, data

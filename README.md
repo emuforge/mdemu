@@ -10,10 +10,13 @@ boot ROM.
 
 It is early: `docs/status.md` says what works. Each commit to main is a
 [pre-release](https://github.com/emuforge/mdemu/releases) with packages for Linux,
-macOS (universal), Android and WebAssembly.
+macOS (universal), Windows, Android, iOS, and WebAssembly.
 
 - **Documentation:** <https://emuforge.org/emulators/mdemu/docs/>
 - **What games do on it:** <https://emuforge.org/emulators/mdemu/compatibility/>
+- **All-in-one app:** [emuforge](https://emuforge.org/frontend/) runs mdemu and every other emuforge core on Linux, macOS, Windows, Android, and iOS.
+- **Self-hosted library:** [emuserver](https://emuforge.org/server/) serves your games in any browser, streams from your server (including on-demand disc streaming for Mega CD), and syncs saves with the emuforge app.
+- **In the browser:** [wasmemu](https://emuforge.org/web/) embeds WebAssembly emuforge cores on websites and web apps via hosted `stable` and `nightly` channels at `wasmemu.emuforge.org`.
 - **To help,** with an agent or without, start from the
   [harness](https://github.com/emuforge/harness).
 
